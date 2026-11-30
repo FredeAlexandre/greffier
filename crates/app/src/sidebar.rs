@@ -82,30 +82,30 @@ fn record_button(s: &App, k: &Kit) -> El {
 // rune_kit draws a section's title and an unselected row's title in the same `text_muted`, so the
 // periods and their meetings blend together (issue #41). It has no colour setters for them: each
 // is built with a copy of the kit whose tokens moved along the kit's own ramp (`text_base`,
-// `text_muted`, `text_faint`, `icon_faint`), so both appearances follow.
+// `text_muted`, `text_faint`), so both appearances follow. A moved token recolours everything
+// that build draws in it; replace these kits with rune_kit colour setters if it ever gets them.
 
-/// The kit for the sections' headers, one step dimmer: the title in `text_faint`, the count in
-/// `icon_faint` (the disclosure triangle's, unchanged).
+/// The kit for the sections' headers, one step dimmer: the title in `text_faint`, like the count
+/// (`text_faint` keeps 3:1 on the sidebar in both appearances; the count stays there).
 fn section_kit(k: &Kit) -> Kit {
     let mut h = k.clone();
     h.c.text_muted = k.c.text_faint;
-    h.c.text_faint = k.c.icon_faint;
     h
 }
 
-/// The kit for the meetings' rows: an unselected title halfway from `text_muted` to `text_base`,
-/// which stays the selected row's, so the selection still stands out. The subtitle moves up to
-/// `text_muted` with `SidebarRow::subtitle_color`.
+/// The kit for the meetings' rows: an unselected title a third of the way from `text_muted` to
+/// `text_base`, which stays the selected row's, so the selection still stands out where its fill
+/// is faint (dark). The subtitle moves up to `text_muted` with `SidebarRow::subtitle_color`.
 fn meeting_kit(k: &Kit) -> Kit {
     let mut r = k.clone();
-    r.c.text_muted = halfway(k.c.text_muted, k.c.text_base);
+    r.c.text_muted = toward(k.c.text_muted, k.c.text_base, 1.0 / 3.0);
     r
 }
 
-/// The colour halfway between `a` and `b`, in Oklab: halfway as the eye sees it.
-fn halfway(a: Color, b: Color) -> Color {
+/// The colour `t` of the way from `a` to `b`, in Oklab: as far as the eye sees it.
+fn toward(a: Color, b: Color, t: f32) -> Color {
     let (a, b) = (a.to_oklab(), b.to_oklab());
-    Color::from_oklab(std::array::from_fn(|i| (a[i] + b[i]) / 2.0))
+    Color::from_oklab(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t))
 }
 
 /// A meeting's row; `rows` is [`meeting_kit`], `k` the app's kit (its right-click menu).
