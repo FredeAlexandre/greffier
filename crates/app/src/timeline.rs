@@ -1,12 +1,14 @@
 //! The timeline: topics, one track per speaker, decisions and markers, playhead.
 //! Dragging over the tracks moves playback; clicking a topic jumps to it. ⌘ (or Ctrl) + wheel
 //! and a pinch zoom it around the pointer, a horizontal swipe or Shift + wheel then pan it, and
-//! ⌘0 or a double click on the ruler show the whole meeting again (`viewport.rs`).
+//! ⌘0 (also in the « Présentation » menu) or a double click on the ruler show the whole meeting
+//! again (`viewport.rs`).
 
 use rune::{Cx, El, MagnifyEvent, Phase, Spring, Tx, WheelEvent, col, el, row, text};
 use rune_kit::Kit;
 
 use greffier_core::Meeting;
+use crate::viewport::Swipe;
 use crate::ui::{self, dot, spk_color, tnum};
 use crate::App;
 
@@ -30,9 +32,11 @@ impl App {
     fn timeline_length(&self) -> f64 {
         self.meeting().map_or(1.0, length)
     }
-    /// Zooms the timeline in by `factor` (out below 1) around `x`, in a band `w` points wide.
+    /// Zooms the timeline in by `factor` (out below 1) around `x`, in a band `w` points wide;
+    /// from outside the band, around the playhead or the middle (`Viewport::anchor`).
     pub fn zoom_timeline(&mut self, factor: f64, x: f32, w: f32) {
         let len = self.timeline_length();
+        let x = self.timeline.anchor(x, self.pos, len, w);
         self.timeline.zoom_at(factor, x, len, w);
     }
     /// Moves the timeline's content `dx` points right, in a band `w` points wide.
@@ -64,8 +68,9 @@ impl App {
         self.timeline != before
     }
 
-    /// ⌘ or Ctrl + wheel zooms; once zoomed, a horizontal swipe or Shift + wheel pans. A plain
-    /// vertical wheel is left to the page, which scrolls.
+    /// ⌘ or Ctrl + wheel zooms; once zoomed, a horizontal swipe or Shift + wheel pans, a swipe
+    /// keeping on to its end (`Swipe`). A plain vertical wheel is left to the page, which
+    /// scrolls.
     fn timeline_wheel(&mut self, ev: WheelEvent, w: f32, tx: &mut Tx) -> bool {
         if ev.mods.cmd || ev.mods.ctrl {
             let dy = ev.dy.clamp(-30.0, 30.0);
@@ -74,14 +79,10 @@ impl App {
             return true;
         }
         if !self.timeline_zoomed() {
+            self.timeline_swipe = Swipe::default();
             return false;
         }
-        // macOS already turns Shift + a mouse wheel into a horizontal delta; elsewhere it stays
-        // vertical.
-        let dx = if ev.mods.shift && ev.dx == 0.0 { ev.dy } else { ev.dx };
-        if !ev.mods.shift && ev.dx.abs() <= ev.dy.abs() {
-            return false;
-        }
+        let Some(dx) = self.timeline_swipe.pan(&ev, self.clock) else { return false };
         self.pan_timeline(dx, w);
         tx.instant();
         true

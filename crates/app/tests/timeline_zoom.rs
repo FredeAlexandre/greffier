@@ -268,3 +268,75 @@ fn a_meeting_shorter_than_a_few_seconds_does_not_zoom() {
     let pos = state(&mut rt, |s| s.pos);
     assert!((pos - 1.5).abs() < 0.05, "a click mid-band still seeks mid-meeting: {pos}");
 }
+
+#[test]
+fn starting_playback_with_the_playhead_out_of_view_brings_it_into_view_and_follows_it() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let t = m.duration / 2.0;
+    rt.update(|s, _| s.seek(t));
+    // Zoomed far in around the start, the playhead far out of view.
+    let at = over_tracks(&rt, 0.0);
+    for _ in 0..40 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    assert!(!state(&mut rt, |s| s.timeline.contains(t, m.duration.max(1.0))));
+    assert!(!shown(&rt, "playhead"));
+
+    press(&mut rt, key(' '));
+    settle(&mut rt);
+    let pos = state(&mut rt, |s| s.pos);
+    assert!(state(&mut rt, |s| s.timeline.contains(pos, m.duration.max(1.0))), "in view as playback starts");
+    assert!(shown(&rt, "playhead"));
+
+    // And followed: the view is only a few seconds long.
+    wait(&mut rt, 7.0);
+    let pos = state(&mut rt, |s| s.pos);
+    assert!(pos > t + 6.0, "playing: {pos}");
+    assert!(state(&mut rt, |s| s.timeline.contains(pos, m.duration.max(1.0))), "still in view at {pos}: {:?}", view(&mut rt));
+    assert!(shown(&rt, "playhead"));
+}
+
+#[test]
+fn a_swipe_taken_as_a_pan_keeps_panning_as_it_drifts_diagonal() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let (start, span) = view(&mut rt);
+    let (_, w) = band(&rt);
+
+    rt.wheel_event(WheelEvent::new(-40.0, -5.0).at(at.0, at.1).phase(rune::GesturePhase::Began));
+    for _ in 0..5 {
+        rt.wheel_event(WheelEvent::new(-20.0, -30.0).at(at.0, at.1));
+        rt.frame(0.0);
+    }
+    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Ended));
+    settle(&mut rt);
+
+    let (now, _) = view(&mut rt);
+    let expected = start + f64::from(140.0 / w) * span;
+    assert!((now - expected).abs() < 1e-3 * span, "panned by every horizontal part: {now} instead of {expected}");
+}
+
+#[test]
+fn command_wheel_over_the_speakers_names_zooms_around_the_playhead() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let t = m.duration * 0.4;
+    rt.update(|s, _| s.seek(t));
+    let (x0, w) = band(&rt);
+    let names = (x0 - 60.0, over_tracks(&rt, 0.0).1);
+    let before = state(&mut rt, |s| s.timeline.x(t, s.meeting().unwrap().duration.max(1.0), w));
+
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, names, 30.0);
+    }
+
+    assert!(state(&mut rt, |s| s.timeline_zoomed()));
+    let after = state(&mut rt, |s| s.timeline.x(t, s.meeting().unwrap().duration.max(1.0), w));
+    assert!((after - before).abs() < 1.0, "the playhead held still: at {after} instead of {before}");
+    assert!(shown(&rt, "playhead"));
+}

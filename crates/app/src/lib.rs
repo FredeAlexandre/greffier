@@ -94,6 +94,8 @@ pub struct App {
     pub timeline: Viewport,
     /// The user is dragging playback on the timeline: it does not page along meanwhile.
     pub scrubbing: bool,
+    /// Which wheel deltas pan the timeline: a swipe it took pans to its end.
+    pub timeline_swipe: viewport::Swipe,
     /// Frames since the Transcript tab opened (the list must exist before it can scroll).
     pub transcript_frames: u32,
     /// Phase of the recording animation (pulse, levels).
@@ -310,6 +312,7 @@ impl App {
             self.followed = None;
             self.timeline = Viewport::FULL;
             self.scrubbing = false;
+            self.timeline_swipe = viewport::Swipe::default();
             self.picking = None;
             self.doubt = 0;
             self.correction = None;
@@ -385,6 +388,8 @@ impl App {
             p.play();
         }
         self.playing = true;
+        // Playback starts in view: the timeline then pages along (`Viewport::follow`).
+        self.reveal_on_timeline(self.pos);
     }
     fn pause(&mut self) {
         self.listen_until = None;
@@ -816,6 +821,7 @@ impl App {
             followed: None,
             timeline: Viewport::FULL,
             scrubbing: false,
+            timeline_swipe: viewport::Swipe::default(),
             transcript_frames: 0,
             rec_phase: 0.0,
             picking: None,
@@ -1373,14 +1379,25 @@ pub fn spec() -> AppSpec<App> {
     }
 }
 
-/// The app with its window's chrome, its « Fichier » menu and its global shortcuts; in the window,
-/// also its menu bar icon and the click on « Bilan prêt ».
+/// The app with its window's chrome, its « Fichier » and « Présentation » menus and its global
+/// shortcuts; in the window, also its menu bar icon and the click on « Bilan prêt ».
 pub fn app() -> rune::App<App> {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let spec = spec();
     let import = rune::MenuItem::new("Importer…", |s: &mut App, tx: &mut rune::Tx| s.pick_import(tx)).id("import").menu("Fichier").key_equivalent("cmd+i".parse().expect("shortcut"));
+    // The timeline's whole meeting again, where ⌘0 shows. `on_key` sees ⌘0 first (on any
+    // keyboard layout): on a meeting page it takes it and the item stays out of it, so it runs
+    // once; elsewhere the item runs, and there is no timeline to change.
+    let whole = rune::MenuItem::new("Afficher toute la réunion", |s: &mut App, tx: &mut rune::Tx| {
+        s.reset_timeline();
+        tx.instant();
+    })
+    .id("whole-meeting")
+    .menu("Présentation")
+    .key_equivalent("cmd+0".parse().expect("shortcut"))
+    .keys_first();
     // Closing the window keeps the app (and the menu bar icon) running: ⌘Q quits it.
-    let app = rune::App::new(spec).chrome(chrome).menu_item(import).keep_running();
+    let app = rune::App::new(spec).chrome(chrome).menu_item(import).menu_item(whole).keep_running();
     let handle = app.handle();
     let shared = handle.clone();
     let shared_for_clicks = handle.clone();
