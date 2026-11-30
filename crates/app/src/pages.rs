@@ -303,7 +303,7 @@ pub fn recording(s: &App, k: &Kit) -> El {
     let people = r.speaker_count;
     let setup = card(k)
         .child(heading(k, "Sources et réglages"))
-        .child(check_row(k, r.sources.screen, "Écran", if r.sources.screen { "Écran principal · 30 i/s" } else { "coupé" }))
+        .child(check_row(k, r.sources.screen, "Écran", if r.sources.screen { "Écran sous la souris · 30 i/s" } else { "coupé" }))
         .child(check_row(k, r.sources.mac_audio, "Son du Mac", if r.sources.mac_audio { "Meet, Zoom, toute l'audio du système" } else { "coupé" }))
         .child(check_row(k, r.sources.micro, "Micro", if r.sources.micro { "Micro par défaut du Mac" } else { "coupé" }))
         .child(
