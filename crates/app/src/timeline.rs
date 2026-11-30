@@ -4,7 +4,7 @@
 //! ⌘0 (also in the « Présentation » menu) or a double click on the ruler show the whole meeting
 //! again (`viewport.rs`).
 
-use rune::{Cx, El, MagnifyEvent, Phase, Spring, Tx, WheelEvent, col, el, row, text};
+use rune::{Cx, El, MagnifyEvent, Phase, Spring, Transition, Tx, WheelEvent, col, el, row, text};
 use rune_kit::Kit;
 
 use greffier_core::Meeting;
@@ -97,6 +97,14 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     // Zoomed in, the band crops what overflows it; the whole meeting draws as before.
     let crop = move |e: El, radius: f32| if zoomed { e.clip_rounded(radius) } else { e };
     let label = |e: El| row().w(LABEL_W).h_full().pr(10.0).gap(6.0).center_y().child(e);
+    // The frame that moves the view (a zoom, a pan, a seek or playback bringing an instant into
+    // view) lands everything on the timeline in its new place at once, even in a commit that
+    // animates the rest of the window: sliding, blocks and labels would show other instants than
+    // their own on the way. What leaves goes at once too (`El::instant_changes` alone lets it
+    // fade). While the view stays put, the timeline keeps its motion: the playhead's spring, a
+    // marker fading in.
+    let moved = s.timeline != s.timeline_drawn;
+    let lands = move |e: El| if moved { e.child_exit(Transition::none()) } else { e };
     let faint = k.c.text_faint;
 
     // Topics
@@ -132,7 +140,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
                 .on_press(move |s: &mut App| s.seek_and_play(start)),
         );
     }
-    let chapters = crop(chapters, 5.0);
+    let chapters = crop(lands(chapters), 5.0);
     let chapters_row = row().w_full().h(CHAPTER_H).child(label(text("Sujets").font(k.ty.small).color(faint))).child(chapters);
 
     // Speaker tracks
@@ -155,16 +163,17 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
                     .fill(if on { c } else { c.alpha(0.75) }),
             );
         }
-        let lane = crop(lane, 4.0);
+        let lane = crop(lands(lane), 4.0);
         let name = text(spk.display_name()).font(k.ty.small_medium).color(if spk.name.is_some() { k.c.text_base } else { k.c.text_muted }).truncate().min_w(0.0);
         tracks = tracks.child(row().key(format!("lane{si}")).w_full().h(TRACK_H).child(label(dot(c, MARK_W)).child(name)).child(lane));
     }
 
-    // Decisions and markers
-    let mut events = el().h(EVENTS_H).grow(1.0).min_w(0.0);
+    // Decisions and markers: only those whose instant is in view. One just out of it would be
+    // cropped away, yet still take the clicks next to the band's edge.
+    let mut events = el().key("tl-events").h(EVENTS_H).grow(1.0).min_w(0.0);
     for (i, dcs) in m.decisions.iter().enumerate() {
         let at = dcs.instant;
-        if !visible(at, at, 8.0) {
+        if !v.contains(at, d) {
             continue;
         }
         events = events.child(
@@ -181,7 +190,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     }
     for (i, mk) in m.markers.iter().enumerate() {
         let at = mk.instant;
-        if !visible(at, at, 8.0) {
+        if !v.contains(at, d) {
             continue;
         }
         events = events.child(
@@ -198,18 +207,19 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     let diamond = row().size(MARK_W, MARK_W).center()
         .child(el().size(7.0, 7.0).radius(1.5).rotate(std::f32::consts::FRAC_PI_4).fill(k.c.warning.icon));
     let legend = label(diamond).child(text("Décisions").font(k.ty.small).color(faint));
-    tracks = tracks.child(row().w_full().h(EVENTS_H).child(legend).child(crop(events, 0.0)));
+    tracks = tracks.child(row().w_full().h(EVENTS_H).child(legend).child(crop(lands(events), 0.0)));
 
     // Ticks: minutes, or seconds once zoomed far enough in (`Viewport::ticks`).
     let (step, ticks) = v.ticks(d, w);
     let mut ruler = el().h(14.0).grow(1.0).min_w(0.0);
-    for (i, t) in ticks.into_iter().enumerate() {
+    for t in ticks {
         // Zoomed in or not, placed alike: a zoom that keeps the step leaves them where they were.
+        // Keyed by its instant, a label never shows another time than its own.
         let label = text(viewport::label(t, step)).font(tnum(k.ty.text_xsmall)).color(faint);
-        ruler = ruler.child(label.key(format!("tick{i}")).absolute(x(t) - viewport::label_lead(step), 0.0));
+        ruler = ruler.child(label.key(format!("tick{}", t.round() as u64)).absolute(x(t) - viewport::label_lead(step), 0.0));
     }
     // A double click on the ruler shows the whole meeting again.
-    let mut ruler_row = row().key("tl-ruler").w_full().h(14.0).child(el().w(LABEL_W)).child(crop(ruler, 0.0)).on_double_press(|s: &mut App| s.reset_timeline());
+    let mut ruler_row = row().key("tl-ruler").w_full().h(14.0).child(el().w(LABEL_W)).child(crop(lands(ruler), 0.0)).on_double_press(|s: &mut App| s.reset_timeline());
     if zoomed {
         ruler_row = ruler_row.help("Double-cliquer pour revoir toute la réunion (⌘0)");
     }
@@ -229,7 +239,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
                 .inert(),
         );
     }
-    let tracks = tracks
+    let tracks = lands(tracks)
         .cursor(rune::Cursor::Pointer)
         .on_drag(move |s: &mut App, drag, _| {
             // The instant under the pointer, in the stretch of the meeting the band shows.
@@ -239,7 +249,11 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
             s.seek(at);
         });
 
-    col()
+    let mut timeline = col();
+    if moved {
+        timeline = timeline.instant_changes();
+    }
+    timeline
         .key("timeline")
         .w_full()
         .gap(8.0)

@@ -7,11 +7,11 @@ use rune::{GesturePhase, WheelEvent};
 
 /// The shortest stretch a zoom shows: a few seconds fill the band.
 pub const MIN_SPAN: f64 = 5.0;
-/// A stretch within this share of the whole meeting is the whole meeting: zooming back out as
-/// far as in lands there exactly, though its factors' rounding leaves the span a hair short.
-/// A hundredth of a percent: that rounding is about 1e-15 per zoom, while the least zoom a
-/// trackpad asks for (a tenth of a point of ⌘ + scroll, a pinch of a thousandth) is 1e-3, and on
-/// a band of under 1,500 points the difference is at most 0.15 point.
+/// Zooming out to a stretch within this share of the whole meeting shows the whole meeting:
+/// zooming back out as far as in lands there exactly, though its factors' rounding leaves the
+/// span a hair short. A hundredth of a percent: that rounding is about 1e-15 per zoom, and on a
+/// band of under 1,500 points the difference is at most 0.15 point. Only zooming out snaps, so
+/// that any zoom in, however slight (a slow pinch's 1e-4 steps), leaves the whole meeting.
 const WHOLE: f64 = 1e-4;
 /// Where an instant brought back into view lands, as a share of the band from its left edge:
 /// playback then has the rest of the band ahead of it, as a DAW pages forward.
@@ -75,7 +75,11 @@ impl Viewport {
         let at = (f64::from(x) / f64::from(w.max(1.0))).clamp(0.0, 1.0);
         let anchor = start + at * span;
         let next = (span / factor).clamp(min_span(duration), duration.max(0.0));
-        self.set(anchor - at * next, next, duration);
+        if next > span && next >= duration * (1.0 - WHOLE) {
+            *self = Viewport::FULL;
+        } else {
+            self.set(anchor - at * next, next, duration);
+        }
     }
 
     /// Moves the content `dx` points right (earlier instants come into view), as a scroll does.
@@ -159,7 +163,7 @@ impl Viewport {
     }
 
     fn set(&mut self, start: f64, span: f64, duration: f64) {
-        *self = if span >= duration * (1.0 - WHOLE) {
+        *self = if span >= duration {
             Viewport::FULL
         } else {
             Viewport { start: start.clamp(0.0, (duration - span).max(0.0)), span }
@@ -204,14 +208,16 @@ pub fn label(t: f64, step: f64) -> String {
 }
 
 /// The widest a ruler label at `step` is, in points ([`label`] in the ruler's font, under ten
-/// hours).
+/// hours): H:MM:SS measures up to about 45.1 points, H:MM about 26. The app's tests check every
+/// digit against it (`tests/timeline_zoom.rs`).
 pub fn label_width(step: f64) -> f32 {
     if step >= MINUTES { 27.0 } else { 46.0 }
 }
 
-/// How far left of its instant a ruler label at `step` is drawn, in points: about half its
-/// width, so that it stands centred on it. H:MM labels keep the whole meeting's 12 points from
-/// before zooming, and stay put as a zoom starts.
+/// How far left of its instant a ruler label at `step` is drawn, in points: a little under half
+/// its width, so that it stands about its instant, its middle up to a few points right of it
+/// (H:MM:SS labels, 41 to 45 points wide, from 19 points left: 1.5 to 3.5 points right). H:MM
+/// labels keep the whole meeting's 12 points from before zooming, and stay put as a zoom starts.
 pub fn label_lead(step: f64) -> f32 {
     if step >= MINUTES { 12.0 } else { 19.0 }
 }
@@ -719,6 +725,44 @@ mod tests {
             let mut v = Viewport::default();
             v.zoom_at(pinch_zoom(0.001), 300.0, d, W);
             assert!(!v.is_full(d), "a pinch of a thousandth, {d} s");
+        }
+    }
+
+    #[test]
+    fn the_slowest_pinch_still_zooms_in_from_the_whole_meeting() {
+        for d in DURATIONS {
+            for delta in [1e-4, 5e-5, 1e-6] {
+                let mut v = Viewport::default();
+                v.zoom_at(pinch_zoom(delta), 300.0, d, W);
+                assert!(!v.is_full(d), "a pinch of {delta}, {d} s");
+                let mut last = v.range(d).1;
+                for _ in 0..20 {
+                    v.zoom_at(pinch_zoom(delta), 300.0, d, W);
+                    let span = v.range(d).1;
+                    assert!(span < last, "a pinch of {delta} goes on zooming in, {d} s: {span} after {last}");
+                    last = span;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_pinch_in_then_out_returns_exactly_to_the_whole_meeting() {
+        for d in DURATIONS {
+            for delta in [1e-4f32, 1e-3, 0.05] {
+                for at in [0.0, 0.37, 1.0] {
+                    let mut v = Viewport::default();
+                    for _ in 0..30 {
+                        v.zoom_at(pinch_zoom(delta), at * W, d, W);
+                    }
+                    assert!(!v.is_full(d));
+                    // Out by as much, each step undoing one in (their product a hair off 1).
+                    for _ in 0..30 {
+                        v.zoom_at(1.0 / pinch_zoom(delta), at * W, d, W);
+                    }
+                    assert_eq!(v, Viewport::FULL, "a pinch of {delta} around {at}, {d} s");
+                }
+            }
         }
     }
 

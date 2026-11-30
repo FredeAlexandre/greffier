@@ -21,7 +21,7 @@ mod settings;
 mod sidebar;
 mod watch;
 mod timeline;
-mod viewport;
+pub mod viewport;
 mod title;
 mod ui;
 mod check;
@@ -92,6 +92,9 @@ pub struct App {
     pub followed: Option<usize>,
     /// The stretch of the open meeting the timeline shows (zoom and pan).
     pub timeline: Viewport,
+    /// The timeline's view as of the last `poll`: the view differs from it in the frame that
+    /// moves it, whose timeline then lands at once (`timeline::view`).
+    pub timeline_drawn: Viewport,
     /// The user is dragging playback on the timeline: it does not page along meanwhile.
     pub scrubbing: bool,
     /// Which wheel deltas pan the timeline: a swipe it took pans to its end.
@@ -311,6 +314,7 @@ impl App {
             self.current = None;
             self.followed = None;
             self.timeline = Viewport::FULL;
+            self.timeline_drawn = Viewport::FULL;
             self.scrubbing = false;
             self.timeline_swipe = viewport::Swipe::default();
             self.picking = None;
@@ -820,6 +824,7 @@ impl App {
             current: None,
             followed: None,
             timeline: Viewport::FULL,
+            timeline_drawn: Viewport::FULL,
             scrubbing: false,
             timeline_swipe: viewport::Swipe::default(),
             transcript_frames: 0,
@@ -894,6 +899,9 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let mut active = false;
     let mut changed = false;
     let pos_before = s.pos;
+    // The frame that moved the timeline's view has been drawn: what changes on the timeline from
+    // now on moves on its springs again, until the view moves next. No commit is needed for that.
+    s.timeline_drawn = s.timeline;
 
     // The shortcut field left the screen while capturing (a recording started from the menu bar
     // opens its page): the capture ends there, and the global shortcut comes back.
@@ -930,9 +938,9 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         }
         s.current = s.meeting().and_then(|m| m.utterance_at(s.pos));
     }
-    // The timeline pages along with playback when the playhead leaves its view.
+    // The timeline pages along with playback when the playhead leaves its view (it lands at
+    // once, as any move of the view does: `timeline::view`).
     if s.playing && s.follow_on_timeline(pos_before) {
-        tx.instant();
         changed = true;
     }
     // « Écouter » on a passage to check stops at the end of its excerpt.

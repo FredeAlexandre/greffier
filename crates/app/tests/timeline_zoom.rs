@@ -5,6 +5,7 @@
 
 mod support;
 
+use greffier::viewport::{label_lead, label_width};
 use greffier::{App, Viewport};
 use greffier_core::{Meeting, Status};
 use rune::{MagnifyEvent, Mods, Runtime, WheelEvent};
@@ -356,19 +357,10 @@ fn zoomed_in_on_a_fifty_minute_meeting_the_ruler_keeps_at_least_three_labels_on_
     assert!(state(&mut rt, |s| s.timeline_zoomed()));
 
     let (x0, w) = band(&rt);
-    let labels: Vec<f32> = (0..).map_while(|i| find_tick(&rt, i)).collect();
+    let labels: Vec<f32> = ruler_labels(&rt).iter().map(|r| r[0] + r[2] / 2.0).collect();
     assert!(labels.len() >= 3, "{} labels: {labels:?}", labels.len());
-    // Each label is centred on its tick, its middle well inside the band.
+    // Each label stands about its tick (`label_lead`), its middle well inside the band.
     assert!(labels.iter().all(|&x| x > x0 + 10.0 && x < x0 + w - 10.0), "{labels:?} in {x0} + {w}");
-}
-
-/// The middle of the zoomed ruler's `i`th label, if there is one.
-fn find_tick(rt: &Runtime<App>, i: usize) -> Option<f32> {
-    let key = format!("tick{i}");
-    shown(rt, &key).then(|| {
-        let r = rect(rt, &key);
-        r[0] + r[2] / 2.0
-    })
 }
 
 /// A trackpad swipe at `at`: its deltas, from fingers down to fingers up, a frame apart.
@@ -448,9 +440,17 @@ fn zoomed_in_a_vertical_swipe_drifting_sideways_scrolls_the_page() {
     assert_eq!(view(&mut rt), before, "the timeline did not pan");
 }
 
-/// The window rects of the ruler's labels.
+/// The window rects of the ruler's labels, left to right.
 fn ruler_labels(rt: &Runtime<App>) -> Vec<[f32; 4]> {
-    (0..).map_while(|i| shown(rt, &format!("tick{i}")).then(|| rect(rt, &format!("tick{i}")))).collect()
+    let mut out: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("tick"))).map(|e| e.rect).collect();
+    out.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    out
+}
+
+/// The key of the ruler's label for instant `t` (whole seconds): a label keeps its key, and its
+/// text, wherever the view puts it.
+fn tick_key(t: f64) -> String {
+    format!("tick{}", t.round() as u64)
 }
 
 #[test]
@@ -536,4 +536,137 @@ fn only_a_plain_command_zero_shows_the_whole_meeting_again() {
     }
     press(&mut rt, cmd('0'));
     assert!(!state(&mut rt, |s| s.timeline_zoomed()), "⌘0");
+}
+
+#[test]
+fn starting_playback_out_of_view_lands_the_timeline_at_once() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let d = m.duration.max(1.0);
+    let (x0, w) = band(&rt);
+    // The QA's case: 20 notches near the band's right end leave the playhead out of view.
+    let at = over_tracks(&rt, 0.9);
+    for _ in 0..20 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let before = state(&mut rt, |s| s.timeline);
+    assert!(!state(&mut rt, |s| s.timeline.contains(s.pos, d)));
+
+    // Space, then a single frame: the view jumps to the playhead and is drawn there at once.
+    rt.key(key(' '));
+    rt.frame(1.0 / 60.0);
+
+    let (v, pos) = state(&mut rt, |s| (s.timeline, s.pos));
+    assert_ne!(v, before, "the view moved to the playhead");
+    let (step, ticks) = v.ticks(d, w);
+    assert!(ticks.len() >= 3);
+    for &t in &ticks {
+        let r = rect(&rt, &tick_key(t));
+        let x = x0 + v.x(t, d, w) - label_lead(step);
+        assert!((r[0] - x).abs() < 0.5, "the label of {t} s at {}, not {x}: sliding", r[0]);
+    }
+    let r = rect(&rt, "playhead");
+    let x = x0 + v.x(pos, d, w) - 1.0;
+    assert!((r[0] - x).abs() < 2.0, "the playhead at {}, not {x}", r[0]);
+    // Nothing on the timeline is on its way: what left is gone, what stays is where it goes (its
+    // middle: a diamond turns about it).
+    let off: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains("/timeline/") && (e.exiting || (e.rect[0] + e.rect[2] / 2.0 - e.target[0] - e.target[2] / 2.0).abs() > 0.5)).map(|e| (e.key, e.text, e.rect)).collect();
+    assert!(off.is_empty(), "on the timeline, on their way: {off:?}");
+}
+
+#[test]
+fn a_seek_within_the_view_still_moves_the_playhead_on_its_spring() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let d = m.duration.max(1.0);
+    let (x0, w) = band(&rt);
+    // From the speakers' names: around the playhead, which stays in view.
+    let names = (x0 - 60.0, over_tracks(&rt, 0.0).1);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, names, 30.0);
+    }
+    let before = state(&mut rt, |s| s.timeline);
+    let from = rect(&rt, "playhead")[0];
+
+    rt.key(named(rune::Key::Right));
+    rt.frame(1.0 / 60.0);
+
+    let (v, pos) = state(&mut rt, |s| (s.timeline, s.pos));
+    assert_eq!(v, before, "ten seconds on: still in view");
+    let to = x0 + v.x(pos, d, w) - 1.0;
+    let now = rect(&rt, "playhead")[0];
+    assert!(now < to - 1.0 && to - from > 5.0, "on its way from {from} to {to}: at {now}");
+    wait(&mut rt, 0.5);
+    assert!((rect(&rt, "playhead")[0] - to).abs() < 0.5);
+}
+
+#[test]
+fn a_decision_or_marker_just_out_of_view_cannot_be_clicked() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let d = m.duration.max(1.0);
+    let (x0, w) = band(&rt);
+    let i = m.markers.len() - 1;
+    let j = m.decisions.len() - 1;
+    for (key, instant) in [(format!("mk{i}"), m.markers[i].instant), (format!("dec{j}"), m.decisions[j].instant)] {
+        // About a minute shown, the instant 3 points left of the band: drawn, it would be clipped.
+        rt.update(|s, _| {
+            s.timeline.reset();
+            s.timeline.zoom_at(d / 56.0, 0.0, d, w);
+            s.timeline.reveal(instant + 0.05 * 56.0 + 3.0 / f64::from(w) * 56.0, d);
+        });
+        settle(&mut rt);
+        let v = state(&mut rt, |s| s.timeline);
+        assert!((v.x(instant, d, w) + 3.0).abs() < 0.01, "{key} at {}", v.x(instant, d, w));
+        assert!(!shown(&rt, &key), "{key} is not drawn");
+
+        // On the « Décisions » label beside the band, and on the band's left edge: a seek there,
+        // as on any empty stretch of the tracks (beside the band, to the start of the view), and
+        // not to the instant out of view.
+        let y = on_screen(&rt, "tl-events").1;
+        for (x, at) in [(x0 - 4.0, 0.0), (x0 - 1.0, 0.0), (x0 + 1.0, 1.0)] {
+            click_at(&mut rt, x, y);
+            let (pos, playing) = state(&mut rt, |s| (s.pos, s.playing));
+            let expected = v.time(at, d, w);
+            assert!((pos - expected).abs() < 0.02 && !playing, "{key}: a click at {x} seeked to {pos} instead of {expected}");
+        }
+    }
+}
+
+#[test]
+fn the_rulers_labels_are_never_wider_than_it_makes_room_for() {
+    // Ten hours less a second: every hour a ruler labels.
+    let mut long = greffier_core::demo::meetings().into_iter().filter(|m| m.status == Status::Done).max_by(|a, b| a.duration.total_cmp(&b.duration)).expect("a meeting");
+    long.duration = 35999.0;
+    let mut rt = app_on(core_with(vec![long]));
+    let id = state(&mut rt, |s| s.core.meetings()[0].id);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+    let (_, w) = band(&rt);
+    let d = 35999.0;
+    let check = |rt: &mut Runtime<App>, what: &str| {
+        let step = state(rt, |s| s.timeline.ticks(d, w).0);
+        let labels = ruler_labels(rt);
+        assert!(!labels.is_empty(), "{what}");
+        for r in labels {
+            assert!(r[2] <= label_width(step), "{what}: a label {} points wide, room for {}", r[2], label_width(step));
+        }
+    };
+    check(&mut rt, "the whole meeting");
+    // Each hour's five-minute steps (H:MM), then each digit in every place of H:MM:SS
+    // (n:nn:nn, the tens of minutes and seconds stopping at 5).
+    for span in [3000.0, 5.0] {
+        for n in 0..10u32 {
+            let nn = f64::from(n.min(5) * 10 + n);
+            let t = f64::from(n) * 3600.0 + if span < 300.0 { nn * 60.0 + nn } else { 0.0 };
+            let t = t.min(d - span);
+            rt.update(|s, _| {
+                s.timeline.reset();
+                s.timeline.zoom_at(d / span, 0.0, d, w);
+                s.timeline.reveal(t + 0.05 * span, d);
+            });
+            settle(&mut rt);
+            check(&mut rt, &format!("{span} s shown from {t} s"));
+        }
+    }
 }
