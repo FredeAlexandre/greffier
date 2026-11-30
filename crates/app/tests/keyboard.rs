@@ -1,5 +1,6 @@
-//! Who gets the keyboard on a meeting's page: after a click in the sidebar or a tab change,
-//! Space and the arrows drive playback (cycle 1 QA, fixed in `fcd0680`).
+//! Who gets the keyboard on a meeting's page: after a click in the sidebar, a tab change
+//! (cycle 1 QA, fixed in `fcd0680`) or a click on the speed selector (#37), Space and the arrows
+//! drive playback.
 
 mod support;
 
@@ -63,14 +64,16 @@ fn the_arrows_move_playback_ten_seconds() {
 }
 
 /// ⌘2 then Space (#24), with focus first left on a control of the page: the speed
-/// picker keeps it after a click, and would take Space.
+/// selector, reached with Tab, keeps it and would take Space.
 #[test]
 fn space_after_a_tab_change_plays_even_when_a_control_of_the_page_had_focus() {
     let mut rt = app_on(demo_core());
     let id = a_done_meeting(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
-    tap(&mut rt, "speed/segment1");
+    tab_to_the_speed_selector(&mut rt);
+    press(&mut rt, named(Key::Right));
+    assert!(rt.has_focus() && state(&mut rt, |s| s.speed) == 1);
 
     press(&mut rt, cmd('2'));
     press(&mut rt, key(' '));
@@ -105,4 +108,69 @@ fn space_pauses_the_playback_a_decision_started() {
         assert!(!s.playing, "paused");
         assert!(s.pos > decision && s.pos == paused_at, "paused where it was: {} after {decision}", s.pos);
     });
+}
+
+/// The label of the control that has keyboard focus, as an assistive client reads it.
+fn focused_label(rt: &rune::Runtime<greffier::App>) -> Option<String> {
+    let tree = rt.accessibility_tree();
+    tree.nodes.iter().find(|(id, _)| *id == tree.focus).and_then(|(_, n)| n.label().map(str::to_owned))
+}
+
+/// Presses Tab until focus reaches the speed selector, on its selected speed.
+fn tab_to_the_speed_selector(rt: &mut rune::Runtime<greffier::App>) {
+    for _ in 0..100 {
+        press(rt, named(Key::Tab));
+        if matches!(focused_label(rt).as_deref(), Some("1×" | "1,5×" | "2×")) {
+            return;
+        }
+    }
+    panic!("Tab never reached the speed selector");
+}
+
+/// A click on the speed selector (#37) leaves the page its keys: Space plays then pauses at
+/// the speed picked, the arrows move playback.
+#[test]
+fn space_after_a_click_on_the_speed_selector_plays_and_pauses() {
+    let mut rt = app_on(demo_core());
+    let id = a_done_meeting(&mut rt);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+
+    tap(&mut rt, "speed/segment1");
+    press(&mut rt, key(' '));
+    state(&mut rt, |s| {
+        assert!(s.playing, "Space plays");
+        assert_eq!(s.speed, 1, "at 1,5×");
+    });
+    assert!(!rt.has_focus(), "the click left nothing focused");
+
+    press(&mut rt, key(' '));
+    state(&mut rt, |s| {
+        assert!(!s.playing, "Space again pauses");
+        assert_eq!(s.speed, 1);
+    });
+
+    rt.update(|s, _| s.seek(60.0));
+    press(&mut rt, named(Key::Right));
+    state(&mut rt, |s| {
+        assert!((s.pos - 70.0).abs() < 0.01, "→ moves playback, not the speed: {}", s.pos);
+        assert_eq!(s.speed, 1);
+    });
+}
+
+/// Reached with the keyboard, the speed selector keeps focus: the arrows go from speed to speed.
+#[test]
+fn the_arrows_change_the_speed_once_tab_reached_the_speed_selector() {
+    let mut rt = app_on(demo_core());
+    let id = a_done_meeting(&mut rt);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+    tab_to_the_speed_selector(&mut rt);
+
+    press(&mut rt, named(Key::Right));
+    assert_eq!(state(&mut rt, |s| s.speed), 1);
+    press(&mut rt, named(Key::Right));
+    assert_eq!(state(&mut rt, |s| s.speed), 2);
+    assert!(rt.has_focus(), "focus stays on the selector");
+    assert_eq!(focused_label(&rt).as_deref(), Some("2×"));
 }
