@@ -1,5 +1,7 @@
 //! Regressions of the cycle 1 QA and since: each test replays a UI bug as the user met it, and
-//! fails with the fix taken out. The commit (and issue) of the fix is named on each test.
+//! fails with the fix taken out. The commit (and issue) of the fix is named on each test. A few
+//! reference tests, which say so, pin the behaviour without the bug's condition that a
+//! regression test must match: they pass without the fix.
 
 mod support;
 
@@ -392,8 +394,8 @@ fn assert_the_first_press_plays_again(rt: &mut Runtime<App>) {
     });
 }
 
-/// Without a rename, the first « Lire » after the end plays the recording again: what a renamed
-/// meeting must do too.
+/// Reference for #42 (passes without the fix): without a rename, the first « Lire » after the
+/// end plays the recording again, what a renamed meeting must do too.
 #[test]
 fn the_first_press_after_the_end_of_the_recording_plays_it_again() {
     let (mut rt, _) = meeting_with_a_recording_open_at_five_seconds();
