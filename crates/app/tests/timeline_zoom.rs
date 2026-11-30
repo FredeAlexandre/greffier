@@ -1,0 +1,270 @@
+//! Zooming and panning the timeline (issue #44): ⌘ + wheel and pinch zoom around the pointer,
+//! a horizontal swipe or Shift + wheel pans once zoomed, playback pages the view along, ⌘0 and
+//! a double click on the ruler show the whole meeting again. A plain wheel keeps scrolling the
+//! page.
+
+mod support;
+
+use greffier::{App, Viewport};
+use greffier_core::{Meeting, Status};
+use rune::{MagnifyEvent, Mods, Runtime, WheelEvent};
+use support::*;
+
+fn open_meeting(rt: &mut Runtime<App>) -> Meeting {
+    let id = state(rt, |s| s.core.meetings().iter().filter(|m| m.status == Status::Done).max_by(|a, b| a.duration.total_cmp(&b.duration)).expect("a processed meeting").id);
+    tap(rt, &format!("m{id}"));
+    wait(rt, 0.5);
+    state(rt, |s| s.meeting().expect("its page").clone())
+}
+
+/// The band where instants are drawn: its left edge and width, in window points.
+fn band(rt: &Runtime<App>) -> (f32, f32) {
+    let r = rect(rt, "tl-area");
+    (r[0], r[2])
+}
+
+/// A point over the speakers' tracks, `f` of the way along the band.
+fn over_tracks(rt: &Runtime<App>, f: f32) -> (f32, f32) {
+    let (x0, w) = band(rt);
+    let (_, y) = on_screen(rt, "lane0");
+    (x0 + f * w, y)
+}
+
+fn cmd_wheel(rt: &mut Runtime<App>, (x, y): (f32, f32), dy: f32) {
+    rt.wheel_event(WheelEvent::new(0.0, dy).at(x, y).mods(Mods { cmd: true, ..Mods::default() }));
+    settle(rt);
+}
+
+/// The instant drawn at window point `x`.
+fn instant_at(rt: &mut Runtime<App>, x: f32) -> f64 {
+    let (x0, w) = band(rt);
+    state(rt, |s| s.timeline.time(x - x0, s.meeting().unwrap().duration.max(1.0), w))
+}
+
+fn view(rt: &mut Runtime<App>) -> (f64, f64) {
+    state(rt, |s| s.timeline.range(s.meeting().unwrap().duration.max(1.0)))
+}
+
+#[test]
+fn command_wheel_zooms_in_around_the_pointer() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.3);
+    let under = instant_at(&mut rt, at.0);
+
+    for _ in 0..6 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+
+    let (_, span) = view(&mut rt);
+    assert!(span < m.duration / 4.0, "zoomed in: {span} s shown of {}", m.duration);
+    let now = instant_at(&mut rt, at.0);
+    assert!((now - under).abs() < 1.0, "the instant under the pointer stays there: {now} instead of {under}");
+}
+
+#[test]
+fn a_pinch_zooms_and_command_wheel_back_shows_the_whole_meeting_at_most() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.6);
+
+    rt.magnify_event(MagnifyEvent::new(1.0).at(at.0, at.1));
+    settle(&mut rt);
+    let (_, span) = view(&mut rt);
+    assert!((span - m.duration / 2.0).abs() < 1.0, "a pinch of +1 doubles the zoom: {span}");
+
+    for _ in 0..40 {
+        cmd_wheel(&mut rt, at, -30.0);
+    }
+    assert!(state(&mut rt, |s| !s.timeline_zoomed()), "zoomed out to the whole meeting, no further");
+}
+
+#[test]
+fn zoomed_in_a_click_on_the_tracks_seeks_to_the_instant_under_the_pointer() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..40 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let (start, span) = view(&mut rt);
+    assert!(span <= 6.0, "fully zoomed in: {span} s");
+
+    let (x0, w) = band(&rt);
+    let x = x0 + 0.25 * w;
+    click_at(&mut rt, x, at.1);
+
+    let pos = state(&mut rt, |s| s.pos);
+    let expected = start + 0.25 * span;
+    assert!((pos - expected).abs() < 0.05, "seeked to {pos} instead of {expected}");
+}
+
+#[test]
+fn the_decisions_and_topics_out_of_view_are_not_drawn() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.0);
+    for _ in 0..40 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let (start, span) = view(&mut rt);
+    for (i, d) in m.decisions.iter().enumerate() {
+        let inside = (start..=start + span).contains(&d.instant);
+        assert_eq!(shown(&rt, &format!("dec{i}")), inside, "decision {i} at {}", d.instant);
+    }
+    assert!(shown(&rt, "ch0"), "the first topic, under the view");
+    assert!(!shown(&rt, &format!("ch{}", m.topics.len() - 1)), "the last topic, far out of view");
+}
+
+#[test]
+fn zoomed_in_a_horizontal_swipe_or_shift_wheel_pans_and_a_plain_wheel_scrolls_the_page() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let (start, _) = view(&mut rt);
+
+    rt.wheel_event(WheelEvent::new(-60.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Began));
+    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Ended));
+    settle(&mut rt);
+    let (after_swipe, _) = view(&mut rt);
+    assert!(after_swipe > start, "a swipe to the left shows later instants: {after_swipe} after {start}");
+
+    rt.wheel_event(WheelEvent::new(0.0, 40.0).at(at.0, at.1).mods(Mods { shift: true, ..Mods::default() }).precise(false));
+    settle(&mut rt);
+    let (after_shift, _) = view(&mut rt);
+    assert!(after_shift < after_swipe, "Shift + wheel pans back: {after_shift} after {after_swipe}");
+
+    // A moment later (a new turn of the wheel, as Shift is let go):
+    wait(&mut rt, 0.3);
+    let y_before = rect(&rt, "timeline")[1];
+    rt.set_wheel_glide(false);
+    rt.wheel_event(WheelEvent::new(0.0, -120.0).at(at.0, at.1).precise(false));
+    settle(&mut rt);
+    assert!(rect(&rt, "timeline")[1] < y_before, "a plain wheel over the zoomed timeline scrolls the page");
+    assert_eq!(view(&mut rt).0, after_shift, "and leaves the timeline's view alone");
+}
+
+#[test]
+fn not_zoomed_a_plain_wheel_over_the_timeline_scrolls_the_page_and_a_swipe_does_nothing() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    rt.wheel_event(WheelEvent::new(-60.0, 0.0).at(at.0, at.1));
+    settle(&mut rt);
+    assert_eq!(state(&mut rt, |s| s.timeline), Viewport::FULL, "nothing to pan");
+    wait(&mut rt, 0.3);
+    let y_before = rect(&rt, "timeline")[1];
+
+    rt.set_wheel_glide(false);
+    rt.wheel_event(WheelEvent::new(0.0, -120.0).at(at.0, at.1).precise(false));
+    settle(&mut rt);
+
+    assert!(rect(&rt, "timeline")[1] < y_before, "the page scrolled");
+    assert_eq!(state(&mut rt, |s| s.timeline), Viewport::FULL);
+}
+
+#[test]
+fn command_zero_and_a_double_click_on_the_ruler_show_the_whole_meeting_again() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    assert!(state(&mut rt, |s| s.timeline_zoomed()));
+
+    press(&mut rt, cmd('0'));
+    assert!(!state(&mut rt, |s| s.timeline_zoomed()), "⌘0");
+
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let r = rect(&rt, "tl-ruler");
+    let (x, y) = (band(&rt).0 + 5.0, r[1] + r[3] / 2.0);
+    click_at(&mut rt, x, y);
+    click_at(&mut rt, x, y);
+    assert!(!state(&mut rt, |s| s.timeline_zoomed()), "double click on the ruler");
+}
+
+#[test]
+fn playback_pages_the_zoomed_timeline_along() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.0);
+    for _ in 0..40 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let (start, span) = view(&mut rt);
+    // From just before the view's end, playback crosses it within the wait.
+    rt.update(|s, _| s.seek(start + span - 0.5));
+    assert_eq!(view(&mut rt).0, start, "the instant is in view: no move");
+
+    press(&mut rt, key(' '));
+    wait(&mut rt, 1.5);
+
+    let pos = state(&mut rt, |s| s.pos);
+    let (now, _) = view(&mut rt);
+    assert!(now > start && (now..=now + span).contains(&pos), "the view paged to the playhead at {pos}: {now} + {span}");
+}
+
+#[test]
+fn a_seek_out_of_view_brings_it_into_view() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.0);
+    for _ in 0..20 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let i = m.decisions.len() - 1;
+    let target = m.decisions[i].instant;
+    assert!(!state(&mut rt, |s| s.timeline.contains(target, m.duration.max(1.0))));
+
+    rt.update(|s, _| s.seek(target));
+    settle(&mut rt);
+
+    assert!(state(&mut rt, |s| s.timeline.contains(target, m.duration.max(1.0))));
+    assert!(shown(&rt, &format!("dec{i}")));
+}
+
+#[test]
+fn another_meeting_opens_on_its_whole_timeline() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let other = state(&mut rt, |s| s.core.meetings().iter().find(|o| o.id != m.id && o.status == Status::Done).expect("another meeting").id);
+
+    tap(&mut rt, &format!("m{other}"));
+
+    assert_eq!(state(&mut rt, |s| s.timeline), Viewport::FULL);
+}
+
+#[test]
+fn a_meeting_shorter_than_a_few_seconds_does_not_zoom() {
+    let mut short = greffier_core::demo::meetings().into_iter().find(|m| m.status == Status::Done).expect("a meeting");
+    short.duration = 3.0;
+    short.utterances.retain(|u| u.end <= 3.0);
+    short.topics.retain(|t| t.start <= 3.0);
+    short.decisions.clear();
+    short.markers.clear();
+    let mut rt = app_on(core_with(vec![short]));
+    let id = state(&mut rt, |s| s.core.meetings()[0].id);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+    let at = over_tracks(&rt, 0.5);
+
+    cmd_wheel(&mut rt, at, 30.0);
+    rt.magnify_event(MagnifyEvent::new(1.0).at(at.0, at.1));
+    settle(&mut rt);
+
+    assert!(!state(&mut rt, |s| s.timeline_zoomed()));
+    let (x0, w) = band(&rt);
+    click_at(&mut rt, x0 + w / 2.0, at.1);
+    let pos = state(&mut rt, |s| s.pos);
+    assert!((pos - 1.5).abs() < 0.05, "a click mid-band still seeks mid-meeting: {pos}");
+}

@@ -21,6 +21,7 @@ mod settings;
 mod sidebar;
 mod watch;
 mod timeline;
+mod viewport;
 mod title;
 mod ui;
 mod check;
@@ -42,6 +43,7 @@ use record_shortcut::RecordShortcut;
 pub use record_shortcut::{Registrar, Registration};
 pub use sidebar::{Period, period};
 pub use check::Target;
+pub use viewport::Viewport;
 
 pub const SPEEDS: [f64; 3] = [1.0, 1.5, 2.0];
 
@@ -88,6 +90,10 @@ pub struct App {
     pub follow: bool,
     pub current: Option<usize>,
     pub followed: Option<usize>,
+    /// The stretch of the open meeting the timeline shows (zoom and pan).
+    pub timeline: Viewport,
+    /// The user is dragging playback on the timeline: it does not page along meanwhile.
+    pub scrubbing: bool,
     /// Frames since the Transcript tab opened (the list must exist before it can scroll).
     pub transcript_frames: u32,
     /// Phase of the recording animation (pulse, levels).
@@ -302,6 +308,8 @@ impl App {
             self.playing = false;
             self.current = None;
             self.followed = None;
+            self.timeline = Viewport::FULL;
+            self.scrubbing = false;
             self.picking = None;
             self.doubt = 0;
             self.correction = None;
@@ -360,6 +368,7 @@ impl App {
             p.seek(self.pos);
         }
         self.current = self.meeting().and_then(|m| m.utterance_at(self.pos));
+        self.reveal_on_timeline(self.pos);
     }
     pub fn seek_and_play(&mut self, t: f64) {
         self.seek(t);
@@ -805,6 +814,8 @@ impl App {
             follow: true,
             current: None,
             followed: None,
+            timeline: Viewport::FULL,
+            scrubbing: false,
             transcript_frames: 0,
             rec_phase: 0.0,
             picking: None,
@@ -876,6 +887,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut active = false;
     let mut changed = false;
+    let pos_before = s.pos;
 
     // The shortcut field left the screen while capturing (a recording started from the menu bar
     // opens its page): the capture ends there, and the global shortcut comes back.
@@ -911,6 +923,11 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
             s.playing = false;
         }
         s.current = s.meeting().and_then(|m| m.utterance_at(s.pos));
+    }
+    // The timeline pages along with playback when the playhead leaves its view.
+    if s.playing && s.follow_on_timeline(pos_before) {
+        tx.instant();
+        changed = true;
     }
     // « Écouter » on a passage to check stops at the end of its excerpt.
     if s.listen_until.is_some_and(|t| s.playing && s.pos >= t) {
@@ -1024,6 +1041,13 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.show_tab(TABS[i], tx);
             return true;
         }
+    }
+    // ⌘0: the timeline shows the whole meeting again. The physical key too, for a layout (French
+    // AZERTY) where 0 is shifted.
+    if ev.mods.cmd && (ev.is_command('0') || tx.physical_key() == Some(rune::PhysicalKeyCode::Digit0)) && s.meeting().is_some() {
+        s.reset_timeline();
+        tx.instant();
+        return true;
     }
     if s.meeting().is_none() || ev.mods.cmd || s.text_field_open() {
         return false;
