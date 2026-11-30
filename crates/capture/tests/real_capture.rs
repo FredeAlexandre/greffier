@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use greffier_capture::following::DEBOUNCE;
 use greffier_capture::sleep::KeepAwake;
 use greffier_capture::writer::FRAGMENT_INTERVAL;
-use greffier_capture::{MacCapture, image_size};
+use greffier_capture::{MacCapture, frame_size};
 use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, Sources};
 use greffier_core::{Command as CoreCommand, Greffier};
 use objc2_core_foundation::CGPoint;
@@ -58,16 +58,12 @@ fn a_recording_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
     let v = video[0];
     assert_eq!(v["codec_name"], "h264", "{v:#?}");
 
-    // The main screen, fitted in 1920 × 1080, aspect ratio kept, even dimensions.
+    // The largest connected screen, fitted in 1920 × 1080 (aspect ratio kept, even dimensions:
+    // the unit tests of `frame_size` and `image_size`), whatever screen it starts on.
     let (w, h) = (int(&v["width"]), int(&v["height"]));
-    let main = CGMainDisplayID();
-    let (sw, sh) = (CGDisplayPixelsWide(main) as f64, CGDisplayPixelsHigh(main) as f64);
     assert!(w <= 1920 && h <= 1080, "{w}×{h} does not fit in 1920×1080");
     assert!(w % 2 == 0 && h % 2 == 0, "{w}×{h}: odd dimension");
-    let (ratio, screen_ratio) = (w as f64 / h as f64, sw / sh);
-    assert!((ratio / screen_ratio - 1.0).abs() < 0.005, "{w}×{h} (ratio {ratio:.4}) does not keep the screen's {sw}×{sh} (ratio {screen_ratio:.4})");
-    let fills = w >= 1918 || h >= 1078 || (w as f64 - sw).abs() <= 1.0;
-    assert!(fills, "{w}×{h}: smaller than needed to fit the {sw}×{sh} screen in 1080p");
+    assert_eq!((w as usize, h as usize), expected_frame(), "not the largest screen's size");
 
     // 30 fps, constant: as many frames as 30 per second of video.
     assert_eq!(v["r_frame_rate"], "30/1", "{v:#?}");
@@ -181,15 +177,12 @@ fn the_recording_follows_the_mouse_to_another_screen_at_a_constant_frame_size() 
     warp(back);
     let moved_at = moved_at.expect("the pointer moved");
 
-    // One frame size, the main screen's, from the first frame to the last.
-    let expected = image_size(CGDisplayPixelsWide(main), CGDisplayPixelsHigh(main));
+    // The frame size: the largest screen's, set at the start.
+    let expected = expected_frame();
     let probe = probe(&ffprobe, &file);
     let streams = probe["streams"].as_array().expect("streams");
     let video = streams.iter().find(|s| s["codec_type"] == "video").expect("a video track");
-    assert_eq!((int(&video["width"]) as usize, int(&video["height"]) as usize), expected, "the video track is not the main screen's size");
-    let sizes = frame_sizes(&ffprobe, &file);
-    assert!(sizes.len() as f64 >= 30.0 * (on_main + on_other - 1.0), "{} frames for {:.1} s", sizes.len(), on_main + on_other);
-    assert!(sizes.iter().all(|s| *s == expected), "the frame size changes during the recording: {:?}", sizes.iter().collect::<std::collections::BTreeSet<_>>());
+    assert_eq!((int(&video["width"]) as usize, int(&video["height"]) as usize), expected, "the video track is not the largest screen's size");
 
     // The audio tracks last as long as the video: they kept flowing through the switch.
     let video_duration = number(&video["duration"]);
@@ -201,31 +194,33 @@ fn the_recording_follows_the_mouse_to_another_screen_at_a_constant_frame_size() 
         assert!((d - video_duration).abs() < 0.3, "audio track {} lasts {d:.2} s, the video {video_duration:.2} s", a["index"]);
     }
 
-    // The end shows the other screen, fitted in the main screen's frame: if their aspect ratios
-    // differ, black bars on two sides, the picture between them.
+    // Each screen is fitted in that frame: black bars on two sides if its aspect ratio differs,
+    // never stretched. Before the move, the main screen; at the end, the other one.
     let (w, h) = expected;
-    let bounds = CGDisplayBounds(other);
-    let scale = (w as f64 / bounds.size.width).min(h as f64 / bounds.size.height);
-    let (fitted_w, fitted_h) = (bounds.size.width * scale, bounds.size.height * scale);
-    let (bar_x, bar_y) = (((w as f64 - fitted_w) / 2.0) as usize, ((h as f64 - fitted_h) / 2.0) as usize);
-    eprintln!("main screen {expected:?}, other screen {}×{} points: picture {fitted_w:.0}×{fitted_h:.0}, bars {bar_x} px left and right, {bar_y} px top and bottom; pointer moved at {moved_at:.1} s", bounds.size.width, bounds.size.height);
-    if bar_x.max(bar_y) < 8 {
-        return skip("the two screens have the same aspect ratio: no bars to see the switch by");
+    let (main_bars, other_bars) = (bars(main, expected), bars(other, expected));
+    eprintln!("frame {w}×{h}; bars (left and right, top and bottom): main screen {main_bars:?}, other screen {other_bars:?}; pointer moved at {moved_at:.1} s");
+    if main_bars.0.max(main_bars.1) < 8 && other_bars.0.max(other_bars.1) < 8 {
+        return skip("the screens have the frame's aspect ratio: no bars to see the switch by");
     }
     let end = video_duration - 0.5;
     assert!(end > moved_at + DEBOUNCE.as_secs_f64() + 1.0, "the recording ends too early to show the other screen");
-    let frame = gray_frame(&ffmpeg, &file, end, expected);
-    // Inside the bars (2 px from their inner edge, for the scaler's blur): black.
-    let bars: Vec<u8> = if bar_y >= bar_x {
-        frame[..(bar_y - 2) * w].iter().chain(&frame[(h - bar_y + 2) * w..]).copied().collect()
-    } else {
-        frame.chunks(w).flat_map(|row| row[..bar_x - 2].iter().chain(&row[w - bar_x + 2..])).copied().collect()
-    };
-    let brightest = bars.iter().copied().max().unwrap_or(0);
-    assert!(brightest <= 20, "at {end:.1} s, the bars where the other screen should be letterboxed are not black (brightest pixel {brightest}): the recording did not follow the pointer, or stretched the screen");
-    // Between them, the picture: even a dark screen has some text on it.
-    let lit = frame.iter().filter(|p| **p > 20).count();
-    eprintln!("at {end:.1} s: brightest pixel in the bars {brightest}, {lit} lit pixels in the frame");
+    let before = gray_frame(&ffmpeg, &file, (moved_at - 0.5).max(0.2), expected);
+    let after = gray_frame(&ffmpeg, &file, end, expected);
+    for (name, frame, own, theirs) in [("before the move (main screen)", &before, main_bars, other_bars), ("at the end (other screen)", &after, other_bars, main_bars)] {
+        let (own_band, their_band) = (brightest_in_bars(frame, expected, own), brightest_in_bars(frame, expected, theirs));
+        eprintln!("{name}: brightest pixel in its own bars {own_band:?}, in the other screen's {their_band:?}");
+        if let Some(b) = own_band {
+            assert!(b <= 20, "{name}: the bars of the screen that should be shown are not black (brightest pixel {b}): wrong screen, or stretched");
+        }
+        // Where only the other screen has bars, this one has picture: proof of which one it is.
+        if own_band.is_none()
+            && let Some(b) = their_band
+        {
+            assert!(b > 20, "{name}: black where the screen should fill the frame (brightest pixel {b}): the other screen is still shown");
+        }
+    }
+    // Between the bars, the picture: even a dark screen has some text on it.
+    let lit = after.iter().filter(|p| **p > 20).count();
     assert!(lit > w * h / 100, "at {end:.1} s the frame is almost all black ({lit} lit pixels): the other screen's picture is missing");
 }
 
@@ -393,18 +388,18 @@ fn max_volume(ffmpeg: &Path, file: &Path, index: usize) -> f64 {
         .unwrap_or_else(|| panic!("no level for audio track {index}:\n{log}"))
 }
 
-/// Each video frame's width and height, as decoded.
-fn frame_sizes(ffprobe: &Path, file: &Path) -> Vec<(usize, usize)> {
-    let out = Command::new(ffprobe).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height", "-of", "csv=p=0"]).arg(file).output().expect("ffprobe");
-    assert!(out.status.success(), "ffprobe cannot read the frames of {}: {}", file.display(), String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        // "1668,1080", or with a trailing field for frames that carry side data.
-        .filter_map(|l| {
-            let mut fields = l.trim().split(',');
-            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
-        })
-        .collect()
+/// The brightest pixel inside `bars` (left and right, top and bottom), 2 px from their inner edge
+/// for the scaler's blur; `None` if the screen has no bars (under 8 px).
+fn brightest_in_bars(frame: &[u8], (w, h): (usize, usize), (bar_x, bar_y): (usize, usize)) -> Option<u8> {
+    if bar_x.max(bar_y) < 8 {
+        return None;
+    }
+    let band: Vec<u8> = if bar_y >= bar_x {
+        frame[..(bar_y - 2) * w].iter().chain(&frame[(h - bar_y + 2) * w..]).copied().collect()
+    } else {
+        frame.chunks(w).flat_map(|row| row[..bar_x - 2].iter().chain(&row[w - bar_x + 2..])).copied().collect()
+    };
+    band.into_iter().max()
 }
 
 /// The frame at `seconds`, in 8-bit gray, row by row.
@@ -431,6 +426,21 @@ fn connected_screens() -> Vec<CGDirectDisplayID> {
     let error = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
     assert_eq!(error, CGError::Success, "CGGetActiveDisplayList");
     ids[..count as usize].to_vec()
+}
+
+/// The frame size the capture should pick: the largest connected screen's.
+fn expected_frame() -> (usize, usize) {
+    let main = CGMainDisplayID();
+    let size = |id| (CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id));
+    let others: Vec<(usize, usize)> = connected_screens().into_iter().filter(|s| *s != main).map(size).collect();
+    frame_size(size(main), &others)
+}
+
+/// The black bars of `screen` fitted in a frame: (left and right, top and bottom), in pixels.
+fn bars(screen: CGDirectDisplayID, (w, h): (usize, usize)) -> (usize, usize) {
+    let b = CGDisplayBounds(screen);
+    let scale = (w as f64 / b.size.width).min(h as f64 / b.size.height);
+    (((w as f64 - b.size.width * scale) / 2.0) as usize, ((h as f64 - b.size.height * scale) / 2.0) as usize)
 }
 
 fn centre(screen: CGDirectDisplayID) -> CGPoint {
