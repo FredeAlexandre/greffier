@@ -7,7 +7,8 @@ use greffier::{App, Page, Period, Tab, period};
 use greffier_core::fake::FakeTrash;
 use greffier_core::search::{Location, SearchResult};
 use greffier_core::{DateTime, Greffier, MeetingId, Stage, Status, demo};
-use rune::{Key, Runtime};
+use rune::{Color, Key, Runtime};
+use rune_kit::Kit;
 use support::*;
 
 // --- G1: the sidebar's periods ------------------------------------------------------------------
@@ -49,6 +50,44 @@ fn each_meeting_of_the_sidebar_sits_in_the_section_of_its_period() {
     for (id, section) in expected {
         let row = elements.iter().find(|e| e.key.as_deref() == Some(&format!("m{id}"))).unwrap_or_else(|| panic!("meeting {id} in the sidebar"));
         assert!(row.path.contains(&format!("/sec{section}/")), "meeting {id} belongs to section {section}: {}", row.path);
+    }
+}
+
+/// How far `ink` stands out from `bg`: the gap in Oklab lightness once it is laid over it.
+fn stands_out(ink: Color, bg: Color) -> f32 {
+    (ink.to_oklab()[0] - bg.to_oklab()[0]).abs() * ink.a
+}
+
+#[test]
+fn a_section_title_is_dimmer_than_its_meetings_in_both_appearances() {
+    let mut rt = app_on(demo_core());
+    let ids: Vec<MeetingId> = state(&mut rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
+    tap(&mut rt, &format!("m{}", ids[1]));
+    let other = format!("/m{}/", ids[2]);
+    let selected = format!("/m{}/", ids[1]);
+    for dark in [false, true] {
+        rt.set_system_dark(dark);
+        // Colours ease to their new value: let them land.
+        wait_for_motion(&mut rt);
+        let bg = Kit::neutral(dark).c.page;
+        let elements = rt.elements();
+        let ink = |what: &str, found: &dyn Fn(&rune::ElementInfo) -> bool| {
+            let e = elements.iter().find(|e| !e.exiting && e.path.contains("/sidebar-list/") && found(e)).unwrap_or_else(|| panic!("{what} in the sidebar"));
+            stands_out(e.text_color.unwrap_or_else(|| panic!("{what} has a colour")), bg)
+        };
+        let in_title = |e: &rune::ElementInfo| e.parent.is_some_and(|p| elements[p].key.as_deref() == Some("section-title"));
+        let title = ink("a section's title", &|e| e.key.is_none() && e.text.is_some() && in_title(e));
+        let count = ink("a section's count", &|e| e.key.as_deref() == Some("count"));
+        let meeting = ink("a meeting's title", &|e| e.key.as_deref() == Some("label") && e.path.contains(&other));
+        let subtitle = ink("a meeting's subtitle", &|e| e.key.as_deref() == Some("subtitle") && e.path.contains(&other));
+        let open = ink("the open meeting's title", &|e| e.key.as_deref() == Some("label") && e.path.contains(&selected));
+
+        let look = if dark { "dark" } else { "light" };
+        assert!(title < meeting, "{look}: a section's title is dimmer than its meetings' titles");
+        assert!(count <= title,"{look}: a section's count is no brighter than its title");
+        assert!(title < subtitle, "{look}: a section's title is dimmer than a meeting's subtitle");
+        assert!(subtitle < meeting, "{look}: a meeting's subtitle is dimmer than its title");
+        assert!(meeting < open, "{look}: the open meeting's title stands out from the others");
     }
 }
 

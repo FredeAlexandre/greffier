@@ -1,6 +1,6 @@
 //! Sidebar: record button, navigation, meetings by period, right-click menu.
 
-use rune::{El, col, row, text};
+use rune::{Color, El, col, row, text};
 use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection};
 use rune_kit::{Kit, MenuItem, context_menu};
 
@@ -79,7 +79,37 @@ fn record_button(s: &App, k: &Kit) -> El {
         })
 }
 
-fn meeting_row(s: &App, m: &Meeting, k: &Kit, layer: &mut Vec<El>) -> El {
+// rune_kit draws a section's title and an unselected row's title in the same `text_muted`, so the
+// periods and their meetings blend together (issue #41). It has no colour setters for them: each
+// is built with a copy of the kit whose tokens moved along the kit's own ramp (`text_base`,
+// `text_muted`, `text_faint`, `icon_faint`), so both appearances follow.
+
+/// The kit for the sections' headers, one step dimmer: the title in `text_faint`, the count in
+/// `icon_faint` (the disclosure triangle's, unchanged).
+fn section_kit(k: &Kit) -> Kit {
+    let mut h = k.clone();
+    h.c.text_muted = k.c.text_faint;
+    h.c.text_faint = k.c.icon_faint;
+    h
+}
+
+/// The kit for the meetings' rows: an unselected title halfway from `text_muted` to `text_base`,
+/// which stays the selected row's, so the selection still stands out. The subtitle moves up to
+/// `text_muted` with `SidebarRow::subtitle_color`.
+fn meeting_kit(k: &Kit) -> Kit {
+    let mut r = k.clone();
+    r.c.text_muted = halfway(k.c.text_muted, k.c.text_base);
+    r
+}
+
+/// The colour halfway between `a` and `b`, in Oklab: halfway as the eye sees it.
+fn halfway(a: Color, b: Color) -> Color {
+    let (a, b) = (a.to_oklab(), b.to_oklab());
+    Color::from_oklab(std::array::from_fn(|i| (a[i] + b[i]) / 2.0))
+}
+
+/// A meeting's row; `rows` is [`meeting_kit`], `k` the app's kit (its right-click menu).
+fn meeting_row(s: &App, m: &Meeting, k: &Kit, rows: &Kit, layer: &mut Vec<El>) -> El {
     let id = m.id;
     let start = m.start.short_time();
     let subtitle = match &m.status {
@@ -92,6 +122,7 @@ fn meeting_row(s: &App, m: &Meeting, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut r = SidebarRow::new(title)
         .height(46.0)
         .subtitle(subtitle)
+        .subtitle_color(k.c.text_muted)
         .selected(s.page == Page::Meeting(id) || s.menu.is_some_and(|(mid, _)| mid == id))
         .on_select(move |s: &mut App, tx| s.open_from_sidebar(id, tx));
     if m.status.in_queue() {
@@ -101,7 +132,7 @@ fn meeting_row(s: &App, m: &Meeting, k: &Kit, layer: &mut Vec<El>) -> El {
     } else if m.is_new {
         r = r.status(RowStatus::Unread);
     }
-    let el = r.build(k).key(format!("m{id}")).on_secondary_press(move |s: &mut App, p, _| s.menu = Some((id, p)));
+    let el = r.build(rows).key(format!("m{id}")).on_secondary_press(move |s: &mut App, p, _| s.menu = Some((id, p)));
     let point = s.menu.filter(|(mid, _)| *mid == id).map(|(_, p)| p);
     if point.is_none() {
         return el;
@@ -180,19 +211,22 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .footer(nav("Réglages", &ui::SLIDERS, Page::Settings).build(k).key("nav-settings"));
     let today = s.core.today();
+    let (headers, rows_kit) = (section_kit(k), meeting_kit(k));
     let names = ["Aujourd'hui", "Hier", "Cette semaine", "Semaine dernière", "Plus tôt"];
     for (gi, (name, p)) in names.iter().zip(Period::ALL).enumerate() {
-        let rows: Vec<El> = s.core.meetings().iter().filter(|m| period(m.start, today) == p).map(|m| meeting_row(s, m, k, layer)).collect();
+        let rows: Vec<El> = s.core.meetings().iter().filter(|m| period(m.start, today) == p).map(|m| meeting_row(s, m, k, &rows_kit, layer)).collect();
         if rows.is_empty() {
             continue;
         }
-        sb = sb.section(
+        // Built here rather than by `Sidebar::section`, which would build it with the sidebar's kit.
+        sb = sb.child(
             SidebarSection::new(*name)
                 .key(format!("sec{gi}"))
                 .count(rows.len())
                 .collapsed(s.collapsed[gi])
                 .on_toggle(move |s: &mut App, _| s.collapsed[gi] ^= true)
-                .rows(rows),
+                .rows(rows)
+                .build(&headers),
         );
     }
     sb.build(k)
