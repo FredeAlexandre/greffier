@@ -73,7 +73,8 @@ fn space_after_a_tab_change_plays_even_when_a_control_of_the_page_had_focus() {
     wait(&mut rt, 0.5);
     tab_to_the_speed_selector(&mut rt);
     press(&mut rt, named(Key::Right));
-    assert!(rt.has_focus() && state(&mut rt, |s| s.speed) == 1);
+    assert!(rt.has_focus(), "the speed selector has focus");
+    assert_eq!(state(&mut rt, |s| s.speed), 1, "→ picked 1,5×");
 
     press(&mut rt, cmd('2'));
     press(&mut rt, key(' '));
