@@ -29,4 +29,4 @@ pub use trash::MacTrash;
 #[cfg(target_os = "macos")]
 pub use mp4_muxing::MacMp4Muxer;
 #[cfg(target_os = "macos")]
-pub use mac::{MacCapture, image_size};
+pub use mac::{MacCapture, frame_size, image_size};
