@@ -1,13 +1,15 @@
-//! Greffier's real capture, on macOS: ScreenCaptureKit for the screen, the Mac audio and the
-//! microphone; AVAssetWriter for writing fragmented MP4; the IOKit sleep assertion
-//! ([`sleep::KeepAwake`]) that keeps the Mac awake during a recording or processing; the Mac's
-//! Trash ([`MacTrash`]), where deleted meetings go; MP4 muxing of imported media
-//! ([`MacMp4Muxer`]); the notification permission ([`notifications`]).
+//! Greffier's real capture, on macOS: ScreenCaptureKit for the screen (the one where the mouse is
+//! active, followed from screen to screen: [`following`]), the Mac audio and the microphone;
+//! AVAssetWriter for writing fragmented MP4; the IOKit sleep assertion ([`sleep::KeepAwake`]) that
+//! keeps the Mac awake during a recording or processing; the Mac's Trash ([`MacTrash`]), where
+//! deleted meetings go; MP4 muxing of imported media ([`MacMp4Muxer`]); the notification
+//! permission ([`notifications`]).
 //! The capture implements
-//! [`greffier_core::adapters::Capture`]. `cargo test` only covers the mixing, which is
-//! computation; the rest is covered by the smoke tests (`tests/real_capture.rs`, run on purpose
-//! on the Mac with `cargo xtask smoke`).
+//! [`greffier_core::adapters::Capture`]. `cargo test` only covers the mixing and the choice of the
+//! screen to follow, which are computation; the rest is covered by the smoke tests
+//! (`tests/real_capture.rs`, run on purpose on the Mac with `cargo xtask smoke`).
 
+pub mod following;
 pub mod mixing;
 
 #[cfg(target_os = "macos")]
