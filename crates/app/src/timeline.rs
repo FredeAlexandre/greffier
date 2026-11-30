@@ -8,7 +8,7 @@ use rune::{Cx, El, MagnifyEvent, Phase, Spring, Tx, WheelEvent, col, el, row, te
 use rune_kit::Kit;
 
 use greffier_core::Meeting;
-use crate::viewport::Swipe;
+use crate::viewport::{self, Swipe};
 use crate::ui::{self, dot, spk_color, tnum};
 use crate::App;
 
@@ -20,6 +20,8 @@ const GAP: f32 = 6.0;
 /// The column of the speaker dots and the decisions' diamond, before the names.
 const MARK_W: f32 = 8.0;
 const PAD: f32 = 14.0;
+/// The box a ruler label is centred in, zoomed in: wider than any label.
+const TICK_BOX: f32 = 80.0;
 /// Points of ⌘ + wheel per e-fold of zoom; a notch counts for at most 30 of them.
 const WHEEL_ZOOM: f32 = 100.0;
 
@@ -203,12 +205,17 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     let legend = label(diamond).child(text("Décisions").font(k.ty.small).color(faint));
     tracks = tracks.child(row().w_full().h(EVENTS_H).child(legend).child(crop(events, 0.0)));
 
-    // Ticks: minutes, or seconds once zoomed far enough in.
+    // Ticks: minutes, or seconds once zoomed far enough in (`Viewport::ticks`).
     let (step, ticks) = v.ticks(d, w);
     let mut ruler = el().h(14.0).grow(1.0).min_w(0.0);
-    for t in ticks {
-        let (label, half) = if step >= 60.0 { (hm(t), 12.0) } else { (ui::ts(t), 20.0) };
-        ruler = ruler.child(text(label).font(tnum(k.ty.text_xsmall)).color(faint).absolute(x(t) - half, 0.0));
+    for (i, t) in ticks.into_iter().enumerate() {
+        let label = text(viewport::label(t, step)).font(tnum(k.ty.text_xsmall)).color(faint);
+        ruler = ruler.child(if zoomed {
+            // Centred on its instant, whole on the band.
+            row().key(format!("tick{i}")).absolute(x(t) - TICK_BOX / 2.0, 0.0).size(TICK_BOX, 14.0).center().child(label)
+        } else {
+            label.absolute(x(t) - 12.0, 0.0)
+        });
     }
     // A double click on the ruler shows the whole meeting again.
     let mut ruler_row = row().key("tl-ruler").w_full().h(14.0).child(el().w(LABEL_W)).child(crop(ruler, 0.0)).on_double_press(|s: &mut App| s.reset_timeline());
@@ -269,7 +276,3 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
         })
 }
 
-fn hm(t: f64) -> String {
-    let m = (t / 60.0).round() as u64;
-    format!("{}:{:02}", m / 60, m % 60)
-}

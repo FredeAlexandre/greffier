@@ -125,15 +125,21 @@ impl Viewport {
     }
 
     /// The instants to label on the ruler of a band `w` points wide, and their step in seconds.
-    /// The whole meeting keeps its steps of 5, 10 or 30 minutes; zoomed in, the step shrinks
-    /// with the visible span ([`step`]) down to a second.
+    /// The whole meeting keeps its steps of 5, 10 or 30 minutes, its labels a third of a step
+    /// clear of either end. Zoomed in, the step shrinks with the visible span ([`step`]) down to
+    /// a second, and every label centred on its instant lies whole on the band.
     pub fn ticks(&self, duration: f64, w: f32) -> (f64, Vec<f64>) {
         let (start, span) = self.range(duration);
-        let step = if self.is_full(duration) { whole_step(duration) } else { step(span, duration, w) };
-        // Clear of the band's edges by a third of a step, as the labels are centred on their tick.
-        let mut t = ((start + step * 0.3) / step).ceil() * step;
+        let (step, margin) = if self.is_full(duration) {
+            let step = whole_step(duration);
+            (step, step * 0.3)
+        } else {
+            let step = step(span, duration, w);
+            (step, f64::from(label_width(step)) / 2.0 * span / f64::from(w.max(1.0)))
+        };
+        let mut t = ((start + margin) / step).ceil() * step;
         let mut out = Vec::new();
-        while t < start + span - step * 0.3 {
+        while t <= start + span - margin {
             out.push(t);
             t += step;
         }
@@ -149,10 +155,34 @@ impl Viewport {
     }
 }
 
-/// The ruler's steps, in seconds.
+/// The ruler's steps, in seconds: no two next to each other more than 2.5 times apart.
 const STEPS: [f64; 12] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0];
-/// The least room, in points, between two ruler labels (a label in seconds is about 40 wide).
-const LABEL_ROOM: f64 = 48.0;
+/// From this step on, the ruler labels hours and minutes (H:MM), as the whole meeting does;
+/// below, hours, minutes and seconds, so that "1:14" across a few minutes is not read as 1 min
+/// 14 s.
+const MINUTES: f64 = 300.0;
+/// The least room, in points, between two ruler labels.
+const LABEL_GAP: f64 = 12.0;
+/// Zoomed in, labels stand at least this share of the band apart (unless the whole meeting's
+/// stand closer): the next step up being at most 2.5 times longer ([`STEPS`]), the band then
+/// always holds three of them.
+const SPREAD: f64 = 3.0 * 2.5;
+
+/// Instant `t` as the ruler labels it at `step`: H:MM from [`MINUTES`] on, else H:MM:SS.
+pub fn label(t: f64, step: f64) -> String {
+    if step >= MINUTES {
+        let m = (t / 60.0).round() as u64;
+        format!("{}:{:02}", m / 60, m % 60)
+    } else {
+        crate::ui::ts(t)
+    }
+}
+
+/// The widest a ruler label at `step` is, in points ([`label`] in the ruler's font, under ten
+/// hours).
+pub fn label_width(step: f64) -> f32 {
+    if step >= MINUTES { 27.0 } else { 46.0 }
+}
 
 /// The ruler's step for the whole of a meeting of `duration` seconds.
 fn whole_step(duration: f64) -> f64 {
@@ -166,25 +196,42 @@ fn whole_step(duration: f64) -> f64 {
 }
 
 /// The ruler's step for `span` visible seconds of a meeting of `duration` seconds, in a band `w`
-/// points wide: the shortest step that keeps labels as far apart, as a share of the band, as the
-/// whole meeting's are ([`whole_step`] over the duration, at most a third of the band), and at
-/// least [`LABEL_ROOM`] points apart. A span as long as the meeting thus picks the whole
-/// meeting's step (for any meeting of 15 minutes or more), and zooming in shrinks the step only
-/// once labels have room for the next one: the density changes continuously from the whole
-/// meeting on.
+/// points wide: the shortest whose labels stand as far apart as the whole meeting's, or a
+/// [`SPREAD`]th of the band if that is closer, and never closer than a label's width and a
+/// [`LABEL_GAP`]. Zooming in from the whole meeting thus keeps its step at first, and the band
+/// always shows at least three labels.
 fn step(span: f64, duration: f64, w: f32) -> f64 {
+    let w = f64::from(w.max(1.0));
     let whole = whole_step(duration);
-    let share = (whole / duration.max(1.0)).min(1.0 / 3.0);
-    let fitting = (span * share).max(span * LABEL_ROOM / f64::from(w.max(1.0)));
-    STEPS.into_iter().find(|&s| s >= fitting).unwrap_or(whole).min(whole)
+    let whole_apart = whole / duration.max(1.0) * w;
+    STEPS
+        .into_iter()
+        .find(|&s| {
+            let lw = f64::from(label_width(s));
+            let least = whole_apart.min((w - lw) / SPREAD).max(lw + LABEL_GAP);
+            s / span * w >= least
+        })
+        .unwrap_or(whole)
+        .min(whole)
 }
 
 /// Past this pause, a gesture whose end never came is over (as Rune ends a phased one).
 const SWIPE_IDLE: f64 = 1.0;
+/// The least a delta moves across, in points, to start a pan: a finger slipping a point or two
+/// sideways as a vertical swipe begins is not one.
+const SWIPE_ACROSS: f32 = 3.0;
+
+/// Delta (`dx`, `dy`) clearly goes across: more than a slip, and at least twice as far across as
+/// down. Rune hands a whole gesture to the page as soon as the timeline leaves it one delta (its
+/// `WheelOwner`), and never asks again: a doubtful start goes to the page, as a pan missed costs
+/// a new swipe where a page stuck as a pan costs the whole gesture.
+fn across(dx: f32, dy: f32) -> bool {
+    dx.abs() >= SWIPE_ACROSS && dx.abs() >= 2.0 * dy.abs()
+}
 
 /// Which wheel deltas pan the zoomed-in timeline. Rune hands a whole gesture to whoever takes its
-/// first delta, so a gesture's first delta picks: mostly horizontal (or with Shift), the timeline
-/// pans; else the page scrolls. A trackpad gesture the timeline took then pans by its horizontal
+/// first delta, so a gesture's first delta picks: clearly horizontal ([`across`]) or with Shift,
+/// the timeline pans; else the page scrolls. A trackpad gesture the timeline took then pans by its horizontal
 /// part to its end, its momentum included, however it drifts diagonal. A mouse wheel, which
 /// reports no phases, picks at each delta.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -230,7 +277,7 @@ impl Swipe {
             Pan => Some(dx),
             _ if ev.dx == 0.0 && ev.dy == 0.0 => None,
             state => {
-                let horizontal = ev.mods.shift || ev.dx.abs() > ev.dy.abs();
+                let horizontal = ev.mods.shift || across(ev.dx, ev.dy);
                 self.state = if horizontal && state == Touch { Pan } else { Idle };
                 horizontal.then_some(dx)
             }
@@ -444,32 +491,23 @@ mod tests {
     }
 
     #[test]
-    fn a_span_as_long_as_the_meeting_picks_the_whole_meetings_step() {
-        for d in [900.0, 1500.0, 1800.0, 1801.0, 3600.0, 5400.0, 5401.0, 9262.0, 18000.0] {
-            for w in [400.0, 560.0, 1300.0] {
-                assert_eq!(step(d, d, w), whole_step(d), "{d} s in {w} points");
-                assert_eq!(step(d * 0.98, d, w), whole_step(d), "zoomed in by 2%: {d} s in {w} points");
-            }
-        }
+    fn the_whole_meeting_keeps_its_ruler_however_few_labels_it_has() {
+        // As before zooming existed: a third of a step clear of either end.
+        assert_eq!(Viewport::FULL.ticks(1801.0, 884.0), (600.0, vec![600.0, 1200.0]));
+        assert_eq!(Viewport::FULL.ticks(900.0, 500.0), (300.0, vec![300.0, 600.0]));
+        assert_eq!(Viewport::FULL.ticks(8.0, 884.0), (300.0, vec![]));
     }
 
     #[test]
-    fn the_ruler_step_shrinks_steadily_down_to_a_second() {
-        // A 2 h 34 meeting (the demo's longest), its band 1300 points wide.
-        let (d, w) = (9262.0, 1300.0);
-        let mut last = whole_step(d);
-        let mut span = d;
-        while span > MIN_SPAN {
-            let s = step(span, d, w);
-            assert!(s <= last, "the step never grows as the span shrinks: {s} after {last} at {span} s");
-            // Never more labels than the whole meeting has, give or take one at the edges.
-            assert!(span / s <= d / whole_step(d) + 1.0, "{} labels at {span} s", span / s);
-            last = s;
-            span *= 0.97;
+    fn a_span_as_long_as_the_meeting_picks_the_whole_meetings_step() {
+        // 2 h 34, 50 min and 24 min: four labels on the whole meeting, kept as the zoom starts.
+        for d in [9262.0, 3000.0, 1440.0] {
+            for w in [500.0, 884.0, 1400.0] {
+                let mut v = Viewport::default();
+                v.zoom_at(1.02, w / 2.0, d, w);
+                assert_eq!(v.ticks(d, w).0, whole_step(d), "{d} s in {w} points");
+            }
         }
-        assert_eq!(step(MIN_SPAN, d, w), 1.0);
-        // Half the meeting: 15-minute steps, as far apart as the whole meeting's 30-minute ones.
-        assert_eq!(step(d / 2.0, d, w), 900.0);
     }
 
     #[test]
@@ -481,7 +519,62 @@ mod tests {
         v.zoom_at(1.02, w / 2.0, d, w);
         let (step, ticks) = v.ticks(d, w);
         assert_eq!(step, 1800.0);
-        assert!(ticks.len() <= 4, "{ticks:?}");
+        assert!(full.1.iter().all(|t| ticks.contains(t)) && ticks.len() <= full.1.len() + 1, "{ticks:?}");
+    }
+
+    #[test]
+    fn ruler_labels_read_hours_and_minutes_from_five_minute_steps_and_seconds_below() {
+        // The whole meeting's steps, and wider ones zoomed in.
+        assert_eq!(label(4440.0, 300.0), "1:14");
+        assert_eq!(label(4200.0, 1800.0), "1:10");
+        // Below, "1:14" across a few minutes would read as 1 min 14 s.
+        assert_eq!(label(4440.0, 120.0), "1:14:00");
+        assert_eq!(label(4440.0, 60.0), "1:14:00");
+        assert_eq!(label(4445.0, 5.0), "1:14:05");
+        assert_eq!(label(20.0, 1.0), "0:00:20");
+        assert!(label_width(60.0) > label_width(300.0), "a label in seconds is wider");
+    }
+
+    /// Every zoom from the whole meeting of `d` seconds down to the shortest, in a band `w`
+    /// points wide, zooming in by 3% at a time around `at` (a share of the band).
+    fn zoom_sweep(d: f64, w: f32, at: f32) -> Vec<Viewport> {
+        let mut v = Viewport::default();
+        let mut out = Vec::new();
+        while v.range(d).1 > MIN_SPAN + 1e-9 {
+            v.zoom_at(1.03, at * w, d, w);
+            out.push(v);
+        }
+        out
+    }
+
+    #[test]
+    fn zoomed_in_the_ruler_always_shows_a_readable_scale() {
+        // 8 s, 24 min, 50 min, 2 h 34; a narrow window, the default one, a wide one.
+        for d in [8.0, 1440.0, 3000.0, 9262.0] {
+            for w in [500.0, 884.0, 1400.0] {
+                for at in [0.0, 0.37, 1.0] {
+                    let mut last: Option<(f64, usize)> = None;
+                    for v in zoom_sweep(d, w, at) {
+                        let (step, ticks) = v.ticks(d, w);
+                        let what = format!("{d} s in {w} points around {at}, {:.2} s shown, a step of {step} s: {ticks:?}", v.range(d).1);
+                        let lw = f64::from(label_width(step));
+                        let xs: Vec<f64> = ticks.iter().map(|&t| f64::from(v.x(t, d, w))).collect();
+                        assert!(ticks.len() >= 3, "at least three labels: {what}");
+                        assert!(xs.iter().all(|&x| x - lw / 2.0 >= -1e-3 && x + lw / 2.0 <= f64::from(w) + 1e-3), "every label whole on the band: {what}");
+                        assert!(xs.windows(2).all(|p| p[1] - p[0] >= lw + LABEL_GAP - 1e-3), "labels never touch: {what}");
+                        if let Some((last_step, n)) = last {
+                            // The step only ever shrinks. The count of labels changes by one at
+                            // either edge as it passes a label, or with the step: at most 2.5
+                            // times as many (`STEPS`), give or take one at either edge.
+                            assert!(step <= last_step, "the step never grows zooming in: {what}");
+                            let most = if step == last_step { n + 2 } else { ((n + 1) as f64 * last_step / step).floor() as usize + 1 };
+                            assert!(ticks.len() + 2 >= n && ticks.len() <= most, "{n} labels, then: {what}");
+                        }
+                        last = Some((step, ticks.len()));
+                    }
+                }
+            }
+        }
     }
 
     fn wheel(dx: f32, dy: f32, phase: GesturePhase) -> WheelEvent {
@@ -519,6 +612,22 @@ mod tests {
         let mut s = Swipe::default();
         assert_eq!(s.pan(&wheel(1.0, -12.0, Began), 0.0), None, "vertical: the page scrolls");
         assert_eq!(s.pan(&wheel(-30.0, -1.0, Moved), 0.01), Some(-30.0), "(Rune keeps it the page's anyway)");
+    }
+
+    #[test]
+    fn a_swipe_starting_with_a_twitch_or_at_a_slant_is_left_to_the_page() {
+        use GesturePhase::*;
+        // A vertical swipe whose first delta slips a point sideways.
+        let mut s = Swipe::default();
+        assert_eq!(s.pan(&wheel(-1.0, 0.0, Began), 0.0), None, "a twitch: the page's");
+        assert_eq!(s.pan(&wheel(0.0, -20.0, Moved), 0.01), None);
+        // Neither clearly across nor down: the page's, the default.
+        let mut s = Swipe::default();
+        assert_eq!(s.pan(&wheel(-6.0, -4.0, Began), 0.0), None);
+        // Clearly across, even slowly: a pan.
+        let mut s = Swipe::default();
+        assert_eq!(s.pan(&wheel(-3.0, -1.0, Began), 0.0), Some(-3.0));
+        assert_eq!(s.pan(&wheel(-1.0, -4.0, Moved), 0.01), Some(-1.0), "then kept");
     }
 
     #[test]

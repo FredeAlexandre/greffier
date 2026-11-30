@@ -340,3 +340,76 @@ fn command_wheel_over_the_speakers_names_zooms_around_the_playhead() {
     assert!((after - before).abs() < 1.0, "the playhead held still: at {after} instead of {before}");
     assert!(shown(&rt, "playhead"));
 }
+
+#[test]
+fn zoomed_in_on_a_fifty_minute_meeting_the_ruler_keeps_at_least_three_labels_on_the_band() {
+    let mut rt = app_on(demo_core());
+    // The QA's case: 14 small steps of ⌘ + wheel, a third of the way along the band, left one
+    // label across twelve minutes.
+    let id = state(&mut rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done && (m.duration - 3000.0).abs() < 60.0).expect("a 50-minute meeting").id);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+    let at = over_tracks(&rt, 0.37);
+    for _ in 0..14 {
+        cmd_wheel(&mut rt, at, 10.0);
+    }
+    assert!(state(&mut rt, |s| s.timeline_zoomed()));
+
+    let (x0, w) = band(&rt);
+    let labels: Vec<f32> = (0..).map_while(|i| find_tick(&rt, i)).collect();
+    assert!(labels.len() >= 3, "{} labels: {labels:?}", labels.len());
+    // Each label is centred on its tick, its middle well inside the band.
+    assert!(labels.iter().all(|&x| x > x0 + 10.0 && x < x0 + w - 10.0), "{labels:?} in {x0} + {w}");
+}
+
+/// The middle of the zoomed ruler's `i`th label, if there is one.
+fn find_tick(rt: &Runtime<App>, i: usize) -> Option<f32> {
+    let key = format!("tick{i}");
+    shown(rt, &key).then(|| {
+        let r = rect(rt, &key);
+        r[0] + r[2] / 2.0
+    })
+}
+
+#[test]
+fn zoomed_in_a_vertical_swipe_starting_with_a_twitch_sideways_scrolls_the_page() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let before = view(&mut rt);
+    wait(&mut rt, 0.3);
+    let y_before = rect(&rt, "timeline")[1];
+
+    // The fingers' first delta slips a point sideways; the rest goes down the page.
+    rt.wheel_event(WheelEvent::new(-1.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Began));
+    for _ in 0..4 {
+        rt.wheel_event(WheelEvent::new(0.0, -20.0).at(at.0, at.1));
+        rt.frame(0.0);
+    }
+    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Ended));
+    settle(&mut rt);
+
+    assert!(rect(&rt, "timeline")[1] < y_before, "the page scrolled");
+    assert_eq!(view(&mut rt), before, "the timeline did not pan");
+}
+
+#[test]
+fn only_a_plain_command_zero_shows_the_whole_meeting_again() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let zoomed = view(&mut rt);
+
+    for mods in [Mods { cmd: true, alt: true, ..Mods::default() }, Mods { cmd: true, shift: true, ..Mods::default() }, Mods { cmd: true, ctrl: true, logo: true, ..Mods::default() }] {
+        press(&mut rt, rune::KeyEvent { key: rune::Key::Command('0'), mods });
+        assert_eq!(view(&mut rt), zoomed, "{mods:?} + 0 leaves the zoom alone");
+    }
+    press(&mut rt, cmd('0'));
+    assert!(!state(&mut rt, |s| s.timeline_zoomed()), "⌘0");
+}

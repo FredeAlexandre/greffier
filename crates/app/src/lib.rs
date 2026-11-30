@@ -1049,8 +1049,10 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     // ⌘0: the timeline shows the whole meeting again. The physical key too, for a layout (French
-    // AZERTY) where 0 is shifted.
-    if ev.mods.cmd && (ev.is_command('0') || tx.physical_key() == Some(rune::PhysicalKeyCode::Digit0)) && s.meeting().is_some() {
+    // AZERTY) where 0 is shifted. Plain ⌘ only: not with ⌥, ⇧ (⇧⌘0 on AZERTY types 0) or ⌃,
+    // which on macOS comes with ⌘ (elsewhere, Ctrl is the ⌘ key).
+    let plain = ev.mods.cmd && !ev.mods.alt && !ev.mods.shift && !(ev.mods.ctrl && ev.mods.logo);
+    if plain && (ev.is_command('0') || tx.physical_key() == Some(rune::PhysicalKeyCode::Digit0)) && s.meeting().is_some() {
         s.reset_timeline();
         tx.instant();
         return true;
