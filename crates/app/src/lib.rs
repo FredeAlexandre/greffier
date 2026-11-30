@@ -28,7 +28,7 @@ mod check;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{AppHandle, AppSpec, Chrome, Cx, El, FileDialogOptions, Key, KeyEvent, Player, PlayerState, PointerPress, Shortcut, ShortcutError, ShortcutId, Spring, TextEdit, Tx, Waker};
+use rune::{AppHandle, AppSpec, Chrome, Cx, El, FileDialogOptions, Key, KeyEvent, MediaSource, Player, PlayerState, PointerPress, Shortcut, ShortcutError, ShortcutId, Spring, TextEdit, Tx, Waker};
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarToggle, SplitView};
 use rune_kit::{ControlSize, Kit, ShortcutRecorderState};
 
@@ -411,6 +411,10 @@ impl App {
             return;
         }
         let settings = self.core.settings().clone();
+        // The player belongs to the previous folder's meeting: it must not follow a meeting of
+        // the new folder that has the same id.
+        self.video = None;
+        self.playing = false;
         self.core = real_core(&dir, true);
         self.command(Command::ChangeSettings(settings));
         self.folder = Some(dir);
@@ -418,8 +422,6 @@ impl App {
         self.needs_folder = false;
         self.follow_core();
         self.folder_error = None;
-        self.video = None;
-        self.playing = false;
         if self.page == Page::Welcome && resources_missing(&self.core) {
             self.page = Page::Installation;
         } else if matches!(self.page, Page::Welcome | Page::Meeting(_)) {
@@ -451,11 +453,33 @@ impl App {
         });
         self.show_menu_bar();
     }
-    /// What follows the core's state outside the window: the menu bar icon and the keep-awake
-    /// assertion.
+    /// What follows the core's state, after each command and each step of its time: the menu
+    /// bar icon, the keep-awake assertion and the open meeting's player.
     fn follow_core(&mut self) {
         self.show_menu_bar();
         self.keep_awake();
+        self.follow_recording();
+    }
+    /// The open meeting's player follows its recording when the meeting's folder is renamed
+    /// (its title, from the summary or by hand, #42): the player opens its file by path when it
+    /// needs it, so left on the old path it fails at the next « Lire ». Checked without touching
+    /// the disk: the recording is always in the meeting's folder. Playback picks up where it was,
+    /// playing or paused.
+    fn follow_recording(&mut self) {
+        let Page::Meeting(id) = self.page else { return };
+        let Some(player) = self.player() else { return };
+        let Some(folder) = self.core.meeting_folder(id) else { return };
+        if matches!(player.source(), MediaSource::File(file) if file.parent() == Some(folder.as_path())) {
+            return;
+        }
+        let (pos, playing) = (player.time(), player.is_playing());
+        self.load_video(id);
+        if let Some(p) = self.player() {
+            p.seek(pos);
+            if playing {
+                p.play();
+            }
+        }
     }
     /// The Mac does not sleep during a recording (nor does the screen) or a processing: the
     /// assertion follows [`Greffier::keep_mac_awake`] (taken again when the reason changes).
