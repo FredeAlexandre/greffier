@@ -123,8 +123,8 @@ fn controls(s: &App, m: &Meeting, k: &Kit, full: bool) -> El {
         .on_press(|s: &mut App| s.toggle_play())
         .build(k)
         .key("play");
-    let back = Button::new("10 s").icon(&ui::BACK).variant(ButtonVariant::Ghost).help("←").on_press(|s: &mut App| s.seek(s.pos - 10.0)).build(k).key("back10");
-    let fwd = Button::new("10 s").icon(&ui::FORWARD).variant(ButtonVariant::Ghost).help("→").on_press(|s: &mut App| s.seek(s.pos + 10.0)).build(k).key("fwd10");
+    let back = Button::new("10 s").icon(&ui::BACK).variant(ButtonVariant::Ghost).help("←").on_press_tx(|s: &mut App, tx| s.skip(-10.0, tx)).build(k).key("back10");
+    let fwd = Button::new("10 s").icon(&ui::FORWARD).variant(ButtonVariant::Ghost).help("→").on_press_tx(|s: &mut App, tx| s.skip(10.0, tx)).build(k).key("fwd10");
     let speed = SegmentedControl::new(&["1×", "1,5×", "2×"], Some(s.speed)).label("Vitesse").fit().on_pick(|s: &mut App, i, _| s.set_speed(i)).build(k).key("speed");
     let screen = IconButton::new(if full { &ui::SHRINK } else { &ui::EXPAND })
         .variant(IconButtonVariant::Ghost)

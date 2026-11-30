@@ -1,5 +1,6 @@
 //! Who gets the keyboard on a meeting's page: after a click in the sidebar or a tab change,
-//! Space and the arrows drive playback (cycle 1 QA, fixed in `fcd0680`).
+//! Space and the arrows drive playback (cycle 1 QA, fixed in `fcd0680`); after a click on
+//! −10 s or +10 s, Space plays or pauses (#38).
 
 mod support;
 
@@ -105,4 +106,76 @@ fn space_pauses_the_playback_a_decision_started() {
         assert!(!s.playing, "paused");
         assert!(s.pos > decision && s.pos == paused_at, "paused where it was: {} after {decision}", s.pos);
     });
+}
+
+/// Clicks the 10 s button keyed `button` at 60 s, then presses Space twice (#38): the button
+/// keeps no focus, so Space plays then pauses instead of skipping again. Returns the position
+/// after the click.
+fn space_after_a_click_on(button: &str) -> f64 {
+    let mut rt = app_on(demo_core());
+    let id = a_done_meeting(&mut rt);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+    rt.update(|s, _| s.seek(60.0));
+
+    tap(&mut rt, button);
+    let skipped = state(&mut rt, |s| s.pos);
+    press(&mut rt, key(' '));
+
+    state(&mut rt, |s| {
+        assert!(s.playing, "Space plays after a click on {button:?}");
+        assert!((s.pos - skipped).abs() < 0.5, "Space did not skip again: {} after {skipped}", s.pos);
+    });
+    press(&mut rt, key(' '));
+    assert!(!state(&mut rt, |s| s.playing), "a second Space pauses");
+    skipped
+}
+
+#[test]
+fn space_after_a_click_on_forward_ten_seconds_plays() {
+    let skipped = space_after_a_click_on("fwd10");
+    assert!((skipped - 70.0).abs() < 0.01, "the click moved forward 10 s: {skipped}");
+}
+
+#[test]
+fn space_after_a_click_on_back_ten_seconds_plays() {
+    let skipped = space_after_a_click_on("back10");
+    assert!((skipped - 50.0).abs() < 0.01, "the click moved back 10 s: {skipped}");
+}
+
+/// Tabs to the 10 s button keyed `button` at 60 s, then presses Space twice: pressed with Space,
+/// the button keeps focus, so each Space skips again, as on any button, and playback stays
+/// paused at `expected`.
+fn space_on_a_ten_seconds_button_pressed_with_space(button: &str, expected: f64) {
+    let mut rt = app_on(demo_core());
+    let id = a_done_meeting(&mut rt);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+    rt.update(|s, _| s.seek(60.0));
+    let mut path: Vec<String> = Vec::new();
+    while path.last().map(String::as_str) != Some(button) {
+        assert!(path.len() < 50, "Tab never reaches {button:?}: {path:?}");
+        press(&mut rt, named(Key::Tab));
+        let mut focused = String::new();
+        rt.update(|_, tx| focused = tx.focused().unwrap_or_default().to_owned());
+        path.push(focused);
+    }
+
+    press(&mut rt, key(' '));
+    press(&mut rt, key(' '));
+
+    state(&mut rt, |s| {
+        assert!(!s.playing, "Space on the focused {button:?} should skip again, not play");
+        assert!((s.pos - expected).abs() < 0.01, "two skips of 10 s on {button:?}: {}", s.pos);
+    });
+}
+
+#[test]
+fn space_on_forward_ten_seconds_pressed_with_space_skips_again() {
+    space_on_a_ten_seconds_button_pressed_with_space("fwd10", 80.0);
+}
+
+#[test]
+fn space_on_back_ten_seconds_pressed_with_space_skips_again() {
+    space_on_a_ten_seconds_button_pressed_with_space("back10", 40.0);
 }
