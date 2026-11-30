@@ -367,3 +367,51 @@ fn a_meeting_renamed_by_its_summary_while_its_page_is_open_plays_its_renamed_rec
         assert!(!player.is_playing() && !s.playing, "paused, it stays paused");
     });
 }
+
+/// Plays the open meeting's recording to its end: the player has ended there.
+fn play_to_the_end(rt: &mut Runtime<App>) {
+    let duration = state(rt, |s| s.player().and_then(|p| p.duration()).expect("the recording's duration"));
+    rt.update(move |s, _| s.seek(duration - 0.5));
+    press(rt, key(' '));
+    wait(rt, 1.5);
+    state(rt, |s| {
+        let player = s.player().expect("the player");
+        assert_eq!(player.state(), PlayerState::Ended, "played to the end");
+        assert!(!s.playing, "the page shows playback stopped");
+    });
+}
+
+/// After the end of the recording, the first « Lire » plays it again from the beginning.
+fn assert_the_first_press_plays_again(rt: &mut Runtime<App>) {
+    press(rt, key(' '));
+    wait(rt, 0.5);
+    state(rt, |s| {
+        let player = s.player().expect("the player");
+        assert!(player.is_playing() && s.playing, "the first press plays: {:?}", player.state());
+        assert!(player.time() < 1.0, "from the beginning: {}", player.time());
+    });
+}
+
+/// Without a rename, the first « Lire » after the end plays the recording again: what a renamed
+/// meeting must do too.
+#[test]
+fn the_first_press_after_the_end_of_the_recording_plays_it_again() {
+    let (mut rt, _) = meeting_with_a_recording_open_at_five_seconds();
+    play_to_the_end(&mut rt);
+
+    assert_the_first_press_plays_again(&mut rt);
+}
+
+/// #42 (round 2): renamed once its recording had played to the end, the meeting's new player
+/// was put at the end but not ended, so the first « Lire » ended it again and played nothing.
+#[test]
+fn a_meeting_renamed_after_its_recording_played_to_the_end_plays_again_at_the_first_press() {
+    let (mut rt, id) = meeting_with_a_recording_open_at_five_seconds();
+    play_to_the_end(&mut rt);
+
+    rt.update(move |s, _| s.command(Command::ChangeTitle { meeting: id, title: "Environnement démo".into() }));
+    settle(&mut rt);
+    assert_player_on_the_recording(&mut rt, id);
+
+    assert_the_first_press_plays_again(&mut rt);
+}

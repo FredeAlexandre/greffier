@@ -464,7 +464,8 @@ impl App {
     /// (its title, from the summary or by hand, #42): the player opens its file by path when it
     /// needs it, so left on the old path it fails at the next « Lire ». Checked without touching
     /// the disk: the recording is always in the meeting's folder. Playback picks up where it was,
-    /// playing or paused.
+    /// playing or paused; after the end, from the beginning, as an ended player's next « Lire »
+    /// does (put at the end without having ended, the new player would end again at once).
     fn follow_recording(&mut self) {
         let Page::Meeting(id) = self.page else { return };
         let Some(player) = self.player() else { return };
@@ -472,7 +473,8 @@ impl App {
         if matches!(player.source(), MediaSource::File(file) if file.parent() == Some(folder.as_path())) {
             return;
         }
-        let (pos, playing) = (player.time(), player.is_playing());
+        let pos = if player.state() == PlayerState::Ended { 0.0 } else { player.time() };
+        let playing = player.is_playing();
         self.load_video(id);
         if let Some(p) = self.player() {
             p.seek(pos);
