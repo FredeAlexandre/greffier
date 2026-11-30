@@ -32,7 +32,7 @@ use rune::{AppHandle, AppSpec, Chrome, Cx, El, FileDialogOptions, Key, KeyEvent,
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarToggle, SplitView};
 use rune_kit::{ControlSize, Kit, ShortcutRecorderState};
 
-use greffier_menubar::{Choice, MenubarIcon};
+use greffier_menubar::{AppMenu, Choice, MenubarIcon};
 use greffier_capture::sleep::KeepAwake;
 use greffier_core::adapters::{PermissionState, Permissions, ResourceState};
 use greffier_core::fake::FakeResources;
@@ -42,6 +42,7 @@ use record_shortcut::RecordShortcut;
 pub use record_shortcut::{Registrar, Registration};
 pub use sidebar::{Period, period};
 pub use check::Target;
+pub use greffier_menubar::AppChoice;
 
 pub const SPEEDS: [f64; 3] = [1.0, 1.5, 2.0];
 
@@ -146,6 +147,8 @@ pub struct App {
     pub process_imported: Option<MeetingId>,
     /// The menu bar icon (window only, installed at launch).
     pub menu_bar: Option<MenubarIcon>,
+    /// The application menu, the menu bar's « Greffier » menu (window only, installed at launch).
+    pub app_menu: Option<AppMenu>,
     /// The « Changer le titre » window, open when `Some`.
     pub rename: Option<title::Renaming>,
     /// The « Refaire la transcription » window, open when `Some`.
@@ -451,6 +454,31 @@ impl App {
         });
         self.show_menu_bar();
     }
+    /// Puts Greffier's items in the application menu (the menu bar's « Greffier » menu). Its
+    /// choices run on the UI thread (`AppHandle::update`), as the menu bar icon's.
+    fn install_app_menu(&mut self) {
+        let Some(h) = self.handle.clone() else { return };
+        self.app_menu = AppMenu::install(self.menu_bar_state(), move |choice| h.update(move |s: &mut App, _| s.choose_in_app_menu(choice)));
+    }
+    /// A choice in the application menu. « Réglages… » opens the settings page, as the sidebar's
+    /// « Réglages », and shows the window if it was closed (`h.open()`, as the click on « Bilan
+    /// prêt »). « Quitter Greffier » quits as the menu bar icon's does; like it, it is greyed out
+    /// during a recording.
+    pub fn choose_in_app_menu(&mut self, choice: AppChoice) {
+        match choice {
+            AppChoice::Settings => {
+                self.page = Page::Settings;
+                if let Some(h) = &self.handle {
+                    h.open();
+                }
+            }
+            AppChoice::Quit => {
+                if let Some(h) = &self.handle {
+                    h.quit();
+                }
+            }
+        }
+    }
     /// What follows the core's state outside the window: the menu bar icon and the keep-awake
     /// assertion.
     fn follow_core(&mut self) {
@@ -472,14 +500,20 @@ impl App {
             }
         }
     }
-    /// Shows the recording state in the menu bar.
+    /// Shows the recording state in the menu bar: its icon and the application menu.
     fn show_menu_bar(&mut self) {
-        let state = match self.core.recording() {
-            Some(r) => greffier_menubar::State::Recording { duration: r.duration },
-            None => greffier_menubar::State::Ready { possible: !self.needs_folder },
-        };
+        let state = self.menu_bar_state();
         if let Some(b) = &mut self.menu_bar {
             b.show(state);
+        }
+        if let Some(m) = &self.app_menu {
+            m.show(state);
+        }
+    }
+    fn menu_bar_state(&self) -> greffier_menubar::State {
+        match self.core.recording() {
+            Some(r) => greffier_menubar::State::Recording { duration: r.duration },
+            None => greffier_menubar::State::Ready { possible: !self.needs_folder },
         }
     }
     pub fn start_recording(&mut self) {
@@ -834,6 +868,7 @@ impl App {
             import: None,
             process_imported: None,
             menu_bar: None,
+            app_menu: None,
             rename: None,
             redo_transcription: None,
             redo_menu: false,
@@ -1349,9 +1384,32 @@ pub fn spec() -> AppSpec<App> {
     }
 }
 
-/// The app with its window's chrome, its « Fichier » menu and its global shortcuts; in the window,
-/// also its menu bar icon and the click on « Bilan prêt ».
+/// Rune's own words in French: the menu bar's Édition and Fenêtre menus and their items (and the
+/// same Cut, Copy, Paste and Select All in a text field's menu). `None` keeps Rune's English.
+pub fn rune_label(label: rune::Label<'_>) -> Option<String> {
+    use rune::Label;
+    let text = match label {
+        Label::Menu("Edit") => "Édition",
+        Label::Menu("Window") => "Fenêtre",
+        Label::Undo => "Annuler",
+        Label::Redo => "Rétablir",
+        Label::Cut => "Couper",
+        Label::Copy => "Copier",
+        Label::Paste => "Coller",
+        Label::SelectAll => "Tout sélectionner",
+        Label::Minimize => "Placer dans le Dock",
+        Label::Close => "Fermer",
+        _ => return None,
+    };
+    Some(text.into())
+}
+
+/// The app with its window's chrome, its menus (« Greffier », « Fichier », Rune's « Édition » and
+/// « Fenêtre » in French) and its global shortcuts; in the window, also its menu bar icon and the
+/// click on « Bilan prêt ».
 pub fn app() -> rune::App<App> {
+    // Before the window starts: Rune titles its menus then.
+    rune::set_labels(rune_label);
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let spec = spec();
     let import = rune::MenuItem::new("Importer…", |s: &mut App, tx: &mut rune::Tx| s.pick_import(tx)).id("import").menu("Fichier").key_equivalent("cmd+i".parse().expect("shortcut"));
@@ -1366,6 +1424,9 @@ pub fn app() -> rune::App<App> {
         s.register_record_shortcut();
         if s.live {
             s.install_menu_bar();
+            // Once winit's and Rune's menus are in place (the first update runs after the
+            // window started).
+            s.install_app_menu();
             // A click on « Bilan prêt » opens the meeting, even if the window was closed.
             // `h.open()` shows the window, restores it only if minimized and activates the app.
             // Not `rune_notify::bring_to_front()`: it deminiaturizes a window that is not

@@ -89,6 +89,7 @@ Scenes and the app's tests keep fake resources.
 | À vérifier (passages to check) | ↑ ↓ from one passage to the next, E plays the clip (stops at its end), A accepts the hypothesis, G keeps the original, C corrects (↩ saves); "Annuler" reopens a passage |
 | Transcription: right-click on an utterance, or C | corrects its text (↩ saves, esc cancels); `transcription.md` and `.json` are rewritten |
 | ⌘K or "Rechercher" | searches titles, summaries and transcriptions; ↩ opens at the right moment |
+| ⌘, or Greffier › "Réglages…" (settings) | opens the settings page, showing the window if it was closed |
 | Transcription › "Refaire…" | redo the review (current lexicon) then the summary, or redo the transcription with another speaker count, then the review and the summary |
 | Right-click on a meeting | menu: open, read the transcription, redo the summary / the review / the transcription, show in Finder, copy the summary, delete (Mac trash, after confirmation, or ⌘⌫ on the open meeting) |
 
@@ -132,7 +133,8 @@ lives in `crates/`, except `xtask/`.
 - `crates/engines/` (`greffier-engines`): whisper.cpp built from its sources, audio decoded by AVFoundation,
   pyannote (`diarize.py`) and the relisten.
 - `crates/capture/` (`greffier-capture`): ScreenCaptureKit and AVAssetWriter, the keep-awake assertion,
-  the Mac trash, MP4 muxing of imported media. `crates/menubar/` (`greffier-menubar`): the menu bar icon.
+  the Mac trash, MP4 muxing of imported media. `crates/menubar/` (`greffier-menubar`): the menu bar icon
+  and the application menu (the menu bar's « Greffier » menu).
 - `crates/app/` (`greffier`, the binary): the UI around the core.
   - `src/lib.rs`: playback, shortcuts, shell, scenes; `src/main.rs` only runs it.
   - `src/meeting.rs`: meeting page, video, tabs. `src/timeline.rs`: the timeline.
