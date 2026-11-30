@@ -10,15 +10,16 @@
 //! stopping the stream (the audio keeps flowing). The frame size is fixed for the whole recording
 //! ([`frame_size`]: the largest screen's at the start); ScreenCaptureKit scales every screen to fit
 //! in it, with black bars, aspect ratio kept. Reading the pointer and the time since the last
-//! click needs no permission.
+//! click needs no permission. Without the screen (audio only), the stream is on the main screen, as
+//! its filter needs one, and follows nothing.
 //!
-//! When the recorded screen is unplugged, ScreenCaptureKit stops the whole stream (no capture
-//! source) before the watcher sees the screen go. The watcher then opens a new stream, with the
-//! same configuration, output and queue, on the screen under the pointer or else the main one
-//! ([`Follower::fallback`]), for up to [`RESTART_TIMEOUT`]. The writer stays: it repeats the last
-//! frame across the gap and the mixer places the new stream's audio by its timestamps (the same
-//! host clock), so the file goes on, in sync, with a few hundred milliseconds of silence. Any other
-//! stop of the stream (permission revoked…) ends the recording, as before.
+//! When the stream's screen is unplugged, ScreenCaptureKit stops the whole stream (no capture
+//! source) before the watcher sees the screen go. The delegate wakes the watcher at once, which
+//! opens a new stream, with the same configuration, output and queue, on the screen under the
+//! pointer or else the main one ([`Follower::fallback`]), for up to [`RESTART_TIMEOUT`]. The writer
+//! stays: it repeats the last frame across the gap and the mixer places the new stream's audio by
+//! its timestamps (the same host clock), so the file goes on, in sync, after a short silence. Any
+//! other stop of the stream (permission revoked…) ends the recording, as before.
 //!
 //! Permissions: the screen and the Mac audio depend on the same macOS permission ("Screen & System
 //! Audio Recording"); the microphone on its own. They can only be granted to an installed, signed
@@ -55,7 +56,7 @@ use greffier_core::adapters::{Permission, Permissions, Capture, CaptureRequest, 
 
 use crate::writer::{Writer, FRAMES_PER_SECOND};
 use crate::mixing::{self, Mixer, Source, SAMPLE_RATE};
-use crate::following::{Follower, Observation};
+use crate::following::{ClickDetector, Follower, Observation};
 
 /// Maximum frame size: 1080p (spec #1).
 pub const MAX_WIDTH: usize = 1920;
@@ -100,6 +101,10 @@ struct Shared {
     /// ScreenCaptureKit stopped the stream because its screen is gone: the watcher restarts it on
     /// another one.
     source_lost: AtomicBool,
+    /// The app thread asked the watcher to stop.
+    quit: AtomicBool,
+    /// Wakes the watcher up at once, without waiting for its next poll (stop, screen lost).
+    wake: mpsc::Sender<()>,
 }
 
 struct State {
@@ -246,6 +251,8 @@ define_class!(
             let domain = unsafe { SCStreamErrorDomain };
             if error.code() == SCStreamErrorCode::NoCaptureSource.0 && error.domain().isEqualToString(domain) {
                 self.ivars().source_lost.store(true, Ordering::Relaxed);
+                // The restart begins now, not at the next poll.
+                let _ = self.ivars().wake.send(());
                 return;
             }
             eprintln!("greffier-capture: the stream stopped: {}", crate::writer::error(error));
@@ -292,7 +299,7 @@ struct StreamParts {
 
 impl StreamParts {
     /// A started stream on `screen`; the wait for ScreenCaptureKit gives up when `stop` says so.
-    fn open(&self, screen: &SCDisplay, stop: Option<&mpsc::Receiver<()>>) -> Result<Retained<SCStream>, String> {
+    fn open(&self, screen: &SCDisplay, stop: Option<&dyn Fn() -> bool>) -> Result<Retained<SCStream>, String> {
         unsafe {
             let filter = SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), screen, &NSArray::new());
             let delegate = ProtocolObject::from_ref(&*self.output);
@@ -311,9 +318,8 @@ impl StreamParts {
     }
 }
 
-/// The watcher thread: it stops when `stop` is dropped, and gives the stream back.
+/// The watcher thread: it gives the stream back when it stops.
 struct Watcher {
-    stop: mpsc::Sender<()>,
     thread: JoinHandle<Option<SendRetained<SCStream>>>,
 }
 
@@ -325,24 +331,24 @@ unsafe impl Send for SendWatch {}
 impl Watcher {
     /// Starts the thread, before the stream (if it cannot start, nothing is captured yet); it
     /// waits for its state on the returned sender.
-    fn spawn() -> Result<(Watcher, mpsc::Sender<SendWatch>), String> {
-        let (stop, stopped) = mpsc::channel();
+    fn spawn(wake: mpsc::Receiver<()>) -> Result<(Watcher, mpsc::Sender<SendWatch>), String> {
         let (hand_over, handed) = mpsc::channel::<SendWatch>();
         let thread = std::thread::Builder::new()
             .name("greffier-screens".into())
             .spawn(move || {
                 let SendWatch(mut watch) = handed.recv().ok()?;
-                watch.run(&stopped);
+                watch.run(&wake);
                 Some(SendRetained(watch.stream))
             })
             .map_err(|e| format!("fil de surveillance des écrans : {e}"))?;
-        Ok((Watcher { stop, thread }, hand_over))
+        Ok((Watcher { thread }, hand_over))
     }
 
     /// Stops the thread (at most one wait slice if it is waiting for ScreenCaptureKit) and returns
     /// the stream.
-    fn stop(self) -> Option<Retained<SCStream>> {
-        drop(self.stop);
+    fn stop(self, shared: &Shared) -> Option<Retained<SCStream>> {
+        shared.quit.store(true, Ordering::Relaxed);
+        let _ = shared.wake.send(());
         self.thread.join().ok().flatten().map(|s| s.0)
     }
 }
@@ -357,8 +363,10 @@ struct Watch {
     follower: Follower,
     start: Instant,
     screens: Vec<CGDirectDisplayID>,
+    /// The shareable screens as last fetched (at the start, on each switch).
+    shareable: Vec<Retained<SCDisplay>>,
     last_point: Option<CGPoint>,
-    last_at: Duration,
+    clicks: ClickDetector,
     /// Since when the recorded screen is lost, and the last attempt to restart elsewhere.
     lost: Option<(Instant, Instant)>,
     /// The screens tried in vain since then.
@@ -366,16 +374,21 @@ struct Watch {
 }
 
 impl Watch {
-    fn run(&mut self, stopped: &mpsc::Receiver<()>) {
-        while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(POINTER_POLL) {
-            if self.shared.broken.load(Ordering::Relaxed) {
+    /// Polls every [`POINTER_POLL`], or at once when woken up, until asked to stop or the stream
+    /// breaks.
+    fn run(&mut self, wake: &mpsc::Receiver<()>) {
+        loop {
+            if let Err(mpsc::RecvTimeoutError::Disconnected) = wake.recv_timeout(POINTER_POLL) {
+                return;
+            }
+            if self.shared.quit.load(Ordering::Relaxed) || self.shared.broken.load(Ordering::Relaxed) {
                 return;
             }
             autoreleasepool(|_| {
                 if self.shared.source_lost.load(Ordering::Relaxed) {
-                    self.restart(stopped);
+                    self.restart();
                 } else if self.follow {
-                    self.follow_mouse(stopped);
+                    self.follow_mouse();
                 }
             });
         }
@@ -383,9 +396,9 @@ impl Watch {
 
     /// Feeds the follower and applies its decision. A decision that cannot be applied leaves the
     /// stream on its screen.
-    fn follow_mouse(&mut self, stopped: &mpsc::Receiver<()>) {
+    fn follow_mouse(&mut self) {
         let at = self.start.elapsed();
-        let since_last = at.saturating_sub(std::mem::replace(&mut self.last_at, at));
+        let clicked_or_scrolled = self.clicks.read(at, seconds_since_click_or_scroll());
         let now = connected_screens();
         let mut decision = None;
         if now != self.screens {
@@ -396,13 +409,18 @@ impl Watch {
         let moved = self.last_point.is_some() && point != self.last_point;
         self.last_point = point;
         if decision.is_none() {
-            decision = self.follower.observe(Observation { at, display: point.and_then(screen_at), moved, clicked_or_scrolled: mouse_used_within(since_last) });
+            decision = self.follower.observe(Observation { at, display: point.and_then(screen_at), moved, clicked_or_scrolled });
         }
         if let Some(target) = decision
-            && let Err(e) = show_screen(&self.stream, target, stopped)
+            && let Err(e) = self.show_screen(target)
         {
+            // The stream was lost meanwhile (the screen it showed is gone): the restart decides,
+            // and the screen this switch aimed at is not to be held against it.
+            if self.shared.source_lost.load(Ordering::Relaxed) {
+                return;
+            }
             self.follower.failed();
-            if !stopping(stopped) {
+            if !self.shared.quit.load(Ordering::Relaxed) {
                 eprintln!("greffier-capture: the recording stays on screen {}, switching to screen {target} failed: {e}", self.follower.current());
             }
         }
@@ -410,7 +428,7 @@ impl Watch {
 
     /// The recorded screen is gone and the stream with it: a new stream on another screen, every
     /// [`RESTART_INTERVAL`] until it works or [`RESTART_TIMEOUT`] has passed.
-    fn restart(&mut self, stopped: &mpsc::Receiver<()>) {
+    fn restart(&mut self) {
         let now = Instant::now();
         let (since, last_try) = self.lost.get_or_insert((now, now - RESTART_INTERVAL));
         if now.duration_since(*last_try) < RESTART_INTERVAL {
@@ -418,14 +436,14 @@ impl Watch {
         }
         *last_try = now;
         let since = *since;
-        match self.reopen(stopped) {
+        match self.reopen() {
             Ok(target) => {
                 eprintln!("greffier-capture: the stream lost its screen, the recording goes on on screen {target} ({:.0} ms later)", since.elapsed().as_secs_f64() * 1000.0);
                 self.follower.restarted(target);
                 self.lost = None;
                 self.tried.clear();
             }
-            Err(e) if now.duration_since(since) >= RESTART_TIMEOUT && !stopping(stopped) => {
+            Err(e) if now.duration_since(since) >= RESTART_TIMEOUT && !self.shared.quit.load(Ordering::Relaxed) => {
                 if let Ok(mut state) = self.shared.state.lock() {
                     state.error = Some(format!("l'écran enregistré a disparu et aucun autre ne peut être enregistré ({e})"));
                 }
@@ -435,38 +453,48 @@ impl Watch {
         }
     }
 
-    fn reopen(&mut self, stopped: &mpsc::Receiver<()>) -> Result<CGDirectDisplayID, String> {
+    fn reopen(&mut self) -> Result<CGDirectDisplayID, String> {
+        let shared = self.shared.clone();
+        let quit = || shared.quit.load(Ordering::Relaxed);
         let target = self.follower.fallback(&connected_screens(), &self.tried).ok_or("aucun écran")?;
         self.tried.push(target);
-        let content = shareable_content(Some(stopped))?;
-        let screen = unsafe { content.displays() }.iter().find(|d| unsafe { d.displayID() } == target).ok_or("écran introuvable")?;
+        // The screens as last fetched, without waiting for ScreenCaptureKit: the fallback was there
+        // before. Fetched only if it is not among them.
+        let known = self.shareable.iter().find(|d| unsafe { d.displayID() } == target).cloned();
+        let screen = match known {
+            Some(screen) => screen,
+            None => {
+                self.shareable = unsafe { shareable_content(Some(&quit))?.displays() }.iter().collect();
+                self.shareable.iter().find(|d| unsafe { d.displayID() } == target).cloned().ok_or("écran introuvable")?
+            }
+        };
         // Cleared before the new stream starts, so that losing it in turn is not missed.
         self.shared.source_lost.store(false, Ordering::Relaxed);
-        match self.parts.open(&screen, Some(stopped)) {
+        match self.parts.open(&screen, Some(&quit)) {
             Ok(stream) => {
                 self.stream = stream;
                 Ok(target)
             }
             Err(e) => {
                 self.shared.source_lost.store(true, Ordering::Relaxed);
+                // Maybe a stale screen: fetch them again next time.
+                self.shareable.clear();
                 Err(e)
             }
         }
     }
-}
 
-/// The app thread asked the watcher to stop.
-fn stopping(stopped: &mpsc::Receiver<()>) -> bool {
-    matches!(stopped.try_recv(), Err(mpsc::TryRecvError::Disconnected))
-}
-
-/// Points the stream at another screen, without stopping it.
-fn show_screen(stream: &SCStream, id: CGDirectDisplayID, stopped: &mpsc::Receiver<()>) -> Result<(), String> {
-    // Fetched again on each switch: a screen plugged in during the recording is there.
-    let content = shareable_content(Some(stopped))?;
-    let screen = unsafe { content.displays() }.iter().find(|d| unsafe { d.displayID() } == id).ok_or("not a shareable screen")?;
-    let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &screen, &NSArray::new()) };
-    completion(|b| unsafe { stream.updateContentFilter_completionHandler(&filter, Some(b)) }, "changement d'écran", Some(stopped))
+    /// Points the stream at another screen, without stopping it. Gives up as soon as the stream
+    /// is lost: it no longer has a screen to change.
+    fn show_screen(&mut self, id: CGDirectDisplayID) -> Result<(), String> {
+        let shared = self.shared.clone();
+        let interrupted = || shared.quit.load(Ordering::Relaxed) || shared.source_lost.load(Ordering::Relaxed);
+        // Fetched again on each switch: a screen plugged in during the recording is there.
+        self.shareable = unsafe { shareable_content(Some(&interrupted))?.displays() }.iter().collect();
+        let screen = self.shareable.iter().find(|d| unsafe { d.displayID() } == id).ok_or("not a shareable screen")?;
+        let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), screen, &NSArray::new()) };
+        completion(|b| unsafe { self.stream.updateContentFilter_completionHandler(&filter, Some(b)) }, "changement d'écran", Some(&interrupted))
+    }
 }
 
 /// The pointer's position, in global screen coordinates (no permission needed).
@@ -474,9 +502,9 @@ fn pointer() -> Option<CGPoint> {
     CGEvent::new(None).map(|e| CGEvent::location(Some(&e)))
 }
 
-/// A mouse button was pressed, something dragged or the wheel scrolled within the last `within`.
-/// Only the time since the last such event is read: no permission needed.
-fn mouse_used_within(within: Duration) -> bool {
+/// The seconds since a mouse button was last pressed, something dragged or the wheel scrolled,
+/// as macOS counts them (coarsely: see [`ClickDetector`]). No permission needed.
+fn seconds_since_click_or_scroll() -> f64 {
     const KINDS: [CGEventType; 7] = [
         CGEventType::LeftMouseDown,
         CGEventType::RightMouseDown,
@@ -486,7 +514,7 @@ fn mouse_used_within(within: Duration) -> bool {
         CGEventType::OtherMouseDragged,
         CGEventType::ScrollWheel,
     ];
-    KINDS.iter().any(|kind| CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::CombinedSessionState, *kind) < within.as_secs_f64())
+    KINDS.iter().map(|kind| CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::CombinedSessionState, *kind)).fold(f64::INFINITY, f64::min)
 }
 
 /// The screen under a point.
@@ -522,16 +550,16 @@ impl MacCapture {
     }
 }
 
-/// Waits up to `seconds` for ScreenCaptureKit's answer, or until `stop` says to stop (it is
-/// dropped): a late answer then goes nowhere.
-fn wait<T>(rx: mpsc::Receiver<T>, seconds: u64, what: &str, stop: Option<&mpsc::Receiver<()>>) -> Result<T, String> {
+/// Waits up to `seconds` for ScreenCaptureKit's answer, or until `stop` says to give up: a late
+/// answer then goes nowhere.
+fn wait<T>(rx: mpsc::Receiver<T>, seconds: u64, what: &str, stop: Option<&dyn Fn() -> bool>) -> Result<T, String> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
-        let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(50));
+        let slice = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(10));
         match rx.recv_timeout(slice) {
             Ok(answer) => return Ok(answer),
             Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {
-                if stop.is_some_and(stopping) {
+                if stop.is_some_and(|s| s()) {
                     return Err(format!("arrêt demandé ({what})"));
                 }
             }
@@ -541,7 +569,7 @@ fn wait<T>(rx: mpsc::Receiver<T>, seconds: u64, what: &str, stop: Option<&mpsc::
 }
 
 /// The shareable content (the screens); fails if screen recording is not allowed.
-fn shareable_content(stop: Option<&mpsc::Receiver<()>>) -> Result<Retained<SCShareableContent>, String> {
+fn shareable_content(stop: Option<&dyn Fn() -> bool>) -> Result<Retained<SCShareableContent>, String> {
     let (tx, rx) = mpsc::channel();
     let on_done = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
         let r = match unsafe { (Retained::retain(content), Retained::retain(error)) } {
@@ -559,7 +587,7 @@ fn shareable_content(stop: Option<&mpsc::Receiver<()>>) -> Result<Retained<SCSha
 struct SendRetained<T>(Retained<T>);
 unsafe impl<T> Send for SendRetained<T> {}
 
-fn completion(call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>), what: &str, stop: Option<&mpsc::Receiver<()>>) -> Result<(), String> {
+fn completion(call: impl FnOnce(&block2::DynBlock<dyn Fn(*mut NSError)>), what: &str, stop: Option<&dyn Fn() -> bool>) -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     let on_done = RcBlock::new(move |error: *mut NSError| {
         let _ = tx.send(unsafe { Retained::retain(error) }.map(|e| e.localizedDescription().to_string()));
@@ -615,9 +643,10 @@ impl Capture for MacCapture {
         let sources = request.sources;
         let content = shareable_content(None).map_err(|e| format!("Accès à l'écran impossible : {e}. Autorise Greffier dans Réglages Système › Confidentialité et sécurité › Enregistrement de l'écran et de l'audio du système, puis relance Greffier."))?;
         let screens = unsafe { content.displays() };
-        // The screen under the pointer, else the main screen, else any.
+        // The screen under the pointer (if the screen is recorded), else the main screen, else any.
         let shown = |id: Option<CGDirectDisplayID>| screens.iter().find(|d| Some(unsafe { d.displayID() }) == id);
-        let screen: Retained<SCDisplay> = shown(pointer().and_then(screen_at)).or_else(|| shown(Some(CGMainDisplayID()))).or_else(|| screens.firstObject()).ok_or("aucun écran à enregistrer")?;
+        let under_pointer = if sources.screen { shown(pointer().and_then(screen_at)) } else { None };
+        let screen: Retained<SCDisplay> = under_pointer.or_else(|| shown(Some(CGMainDisplayID()))).or_else(|| screens.firstObject()).ok_or("aucun écran à enregistrer")?;
         let id = unsafe { screen.displayID() };
         let main = CGMainDisplayID();
         let size = |id: CGDirectDisplayID| (CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id));
@@ -625,6 +654,7 @@ impl Capture for MacCapture {
         let (width, height) = frame_size(size(main), &others);
 
         let writer = Writer::new(&request.file, sources.screen.then_some((width, height)))?;
+        let (wake, woken) = mpsc::channel();
         let shared = Arc::new(Shared {
             state: Mutex::new(State { writer: Some(writer), mixer: Mixer::new(sources.micro, sources.mac_audio), error: None }),
             duration: AtomicU64::new(0),
@@ -635,6 +665,8 @@ impl Capture for MacCapture {
             stopped: AtomicBool::new(false),
             broken: AtomicBool::new(false),
             source_lost: AtomicBool::new(false),
+            quit: AtomicBool::new(false),
+            wake,
         });
         let output = Output::new(shared.clone());
         unsafe {
@@ -670,7 +702,7 @@ impl Capture for MacCapture {
             if sources.micro {
                 kinds.push(SCStreamOutputType::Microphone);
             }
-            let (watcher, hand_over) = Watcher::spawn().map_err(|e| format!("La capture ne démarre pas : {e}"))?;
+            let (watcher, hand_over) = Watcher::spawn(woken).map_err(|e| format!("La capture ne démarre pas : {e}"))?;
             let parts = StreamParts { config, output: output.clone(), queue: queue.clone(), kinds };
             let stream = parts.open(&screen, None).map_err(|e| format!("La capture ne démarre pas : {e}"))?;
             let watch = Watch {
@@ -681,8 +713,9 @@ impl Capture for MacCapture {
                 follower: Follower::new(id),
                 start: Instant::now(),
                 screens: Vec::new(),
+                shareable: screens.iter().collect(),
                 last_point: None,
-                last_at: Duration::ZERO,
+                clicks: ClickDetector::default(),
                 lost: None,
                 tried: Vec::new(),
             };
@@ -715,7 +748,7 @@ impl Capture for MacCapture {
     fn stop(&mut self) -> Result<f64, String> {
         let c = self.running.take().ok_or("aucune capture en cours")?;
         // No more screen changes or restarts while the stream stops.
-        let stop = match c.watcher.stop() {
+        let stop = match c.watcher.stop(&c.shared) {
             Some(stream) => completion(|b| unsafe { stream.stopCaptureWithCompletionHandler(Some(b)) }, "arrêt", None),
             None => Err("le fil de surveillance des écrans a perdu le flux".into()),
         };

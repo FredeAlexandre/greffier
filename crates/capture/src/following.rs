@@ -11,7 +11,9 @@
 //!   was pressed, something dragged or the wheel scrolled, adds the time since the previous
 //!   observation (at most [`MAX_STEP`], so that a stalled poll does not count as seconds of
 //!   activity). A mouse left alone pauses the countdown, without resetting it; the keyboard does
-//!   not count.
+//!   not count. Clicks, drags and scrolls are read from macOS's "seconds since the last one",
+//!   which it updates only about twice a second: [`ClickDetector`] turns those readings into
+//!   activity.
 //! - Seeing the pointer on any other screen (back on the recorded one, or on a third) resets the
 //!   countdown: crossing a screen edge, or going back and forth near it, never switches.
 //! - A position on no screen (the pointer between two screens during a reconfiguration) is
@@ -144,15 +146,12 @@ impl Follower {
     }
 
     /// The screen to restart the capture on when the recorded one is lost: among `connected`, the
-    /// pointer's screen, else the first one (the main screen). Screens that could not be switched
-    /// to, then those in `avoid` (already tried in vain), come last but are not ruled out: a new
-    /// stream may capture them all the same, and the list of screens may be stale. The screen the
-    /// machine thinks is recorded is not ruled out either: it may have just been decided, as the
-    /// stream was lost.
+    /// pointer's screen, else the first one (the main screen). Those in `avoid` (already tried in
+    /// vain) come last but are not ruled out: the list of screens may be stale. Failed switches do
+    /// not count (they may have failed only because the stream was dying), nor does the screen the
+    /// machine thinks is recorded (it may have just been decided, as the stream was lost).
     pub fn fallback(&self, connected: &[DisplayId], avoid: &[DisplayId]) -> Option<DisplayId> {
-        let fresh = |d: &DisplayId| !avoid.contains(d);
-        let available = |d: &DisplayId| fresh(d) && !self.unavailable.contains(d);
-        self.pick(connected, available).or_else(|| self.pick(connected, fresh)).or_else(|| self.pick(connected, |_| true))
+        self.pick(connected, |d| !avoid.contains(d)).or_else(|| self.pick(connected, |_| true))
     }
 
     /// The capture restarted on `display` on its own (the recorded screen was lost).
@@ -180,6 +179,46 @@ impl Follower {
         self.current = target;
         self.candidate = None;
         target
+    }
+}
+
+/// How much lower than expected a reading must be to mean a new event: the readings follow the
+/// clock to within a few milliseconds.
+pub const READING_MARGIN: f64 = 0.05;
+
+/// How long a detected click or scroll counts as the mouse being used. macOS updates the time of
+/// the last event about every 0.45 s however often it happens (and late: it never reads below
+/// about 0.5 s), so a scroll that lasts shows as one new event every half second: 0.6 s keeps it
+/// active from one to the next.
+pub const CLICK_HOLD: Duration = Duration::from_millis(600);
+
+/// A new click, drag or scroll happened between two readings of "seconds since the last one"
+/// taken `elapsed` seconds apart: without one, the reading grows with the clock; with one, it
+/// starts again from (about) zero.
+pub fn new_click_or_scroll(previous: f64, current: f64, elapsed: f64) -> bool {
+    current + READING_MARGIN < previous + elapsed
+}
+
+/// Turns the successive readings of "seconds since the last click, drag or scroll" into "the mouse
+/// was used", for [`Observation::clicked_or_scrolled`].
+#[derive(Debug, Default)]
+pub struct ClickDetector {
+    /// The previous reading and its time.
+    last: Option<(Duration, f64)>,
+    /// When the last new event was detected.
+    detected: Option<Duration>,
+}
+
+impl ClickDetector {
+    /// Takes the reading at `at`; returns whether the mouse counts as used.
+    pub fn read(&mut self, at: Duration, seconds_since_last: f64) -> bool {
+        if let Some((before, previous)) = self.last
+            && new_click_or_scroll(previous, seconds_since_last, at.saturating_sub(before).as_secs_f64())
+        {
+            self.detected = Some(at);
+        }
+        self.last = Some((at, seconds_since_last));
+        self.detected.is_some_and(|d| at.saturating_sub(d) <= CLICK_HOLD)
     }
 }
 
@@ -421,14 +460,14 @@ mod tests {
     }
 
     #[test]
-    fn the_restart_tries_other_screens_first_but_rules_none_out() {
+    fn the_restart_ignores_failed_switches_and_tries_other_screens_first_but_rules_none_out() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]);
         assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(2_100)), [(ms(2_000), EXTERNAL)]);
         f.failed();
-        // The built-in screen is lost while the pointer is on the external one, which could not
-        // be switched to: the third one first.
-        assert_eq!(f.fallback(&[EXTERNAL, THIRD], &[]), Some(THIRD));
+        // The built-in screen is lost while the pointer is on the external one. Switching to it
+        // failed, but maybe only because the stream was dying: the pointer's screen all the same.
+        assert_eq!(f.fallback(&[EXTERNAL, THIRD], &[]), Some(EXTERNAL));
         // A restart already tried in vain on the third one (a stale list of screens): the others.
         assert_eq!(f.fallback(&[BUILT_IN, EXTERNAL, THIRD], &[BUILT_IN, THIRD]), Some(EXTERNAL));
         // Everything was tried: try again rather than give up (a new stream may work).
@@ -449,5 +488,52 @@ mod tests {
         // And a failure afterwards goes back to the screen of the restart.
         f.failed();
         assert_eq!(f.current(), BUILT_IN);
+    }
+
+    #[test]
+    fn a_reading_lower_than_the_clock_says_means_a_new_event() {
+        // No event: the reading grows with the clock.
+        assert!(!new_click_or_scroll(346.149, 346.252, 0.100));
+        assert!(!new_click_or_scroll(0.51, 0.616, 0.105));
+        // A few milliseconds of jitter either way is not an event.
+        assert!(!new_click_or_scroll(0.616, 0.69, 0.1));
+        assert!(!new_click_or_scroll(0.616, 0.75, 0.1));
+        // An event: the reading starts again (from about 0.5 s on this Mac, never 0).
+        assert!(new_click_or_scroll(347.955, 0.51, 0.05));
+        assert!(new_click_or_scroll(0.992, 0.547, 0.05));
+        // Even when the reading looks larger than before, if less than the time elapsed: a stalled
+        // poll of 2 s during which an event happened 0.5 s ago.
+        assert!(new_click_or_scroll(0.3, 0.5, 2.0));
+    }
+
+    /// Readings taken on this Mac every 100 ms while scroll events were posted every 100 ms from
+    /// 1.5 s to 3.0 s (`CGEventSourceSecondsSinceLastEventType`, scroll wheel).
+    const SCROLLING: [(u64, f64); 25] = [
+        (1_000, 347.149), (1_100, 347.256), (1_200, 347.363), (1_300, 347.469), (1_400, 347.576), (1_500, 347.680), (1_600, 347.795), (1_700, 347.900),
+        (1_800, 0.510), (1_900, 0.616), (2_000, 0.726), (2_100, 0.834), (2_200, 0.940), (2_300, 0.547), (2_400, 0.651), (2_500, 0.760), (2_600, 0.870),
+        (2_700, 0.971), (2_800, 0.577), (2_900, 0.687), (3_000, 0.795), (3_100, 0.899), (3_200, 0.507), (3_300, 0.611), (3_400, 0.716),
+    ];
+
+    #[test]
+    fn a_lasting_scroll_keeps_the_mouse_used_from_one_update_to_the_next() {
+        let mut d = ClickDetector::default();
+        let used: Vec<(u64, bool)> = SCROLLING.iter().map(|&(at, r)| (at, d.read(ms(at), r))).collect();
+        let from_to = |a: u64, b: u64| used.iter().filter(|(at, _)| (a..b).contains(at)).all(|(_, u)| *u);
+        assert!(used.iter().filter(|(at, _)| *at < 1_800).all(|(_, u)| !*u), "before the first update: {used:?}");
+        // From the first update to 0.6 s after the last one (the last update comes 0.2 s after
+        // the scroll, as the first did): used throughout.
+        assert!(from_to(1_800, 3_800), "{used:?}");
+    }
+
+    #[test]
+    fn a_single_click_counts_for_the_hold_only() {
+        let mut d = ClickDetector::default();
+        assert!(!d.read(ms(0), 40.0), "the first reading says nothing");
+        assert!(!d.read(ms(100), 40.1));
+        assert!(d.read(ms(200), 0.5), "a click");
+        assert!(d.read(ms(700), 1.0));
+        assert!(d.read(ms(800), 1.1), "still within 0.6 s of the click's detection");
+        assert!(!d.read(ms(900), 1.2), "the hold is over");
+        assert!(!d.read(ms(5_000), 5.3));
     }
 }
