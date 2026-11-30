@@ -313,8 +313,9 @@ impl App {
             self.playing = false;
             self.current = None;
             self.followed = None;
+            // `timeline_drawn` stays as drawn: a zoomed view giving way to the new meeting's whole
+            // one is a view move, so the timeline lands at once rather than morphing.
             self.timeline = Viewport::FULL;
-            self.timeline_drawn = Viewport::FULL;
             self.scrubbing = false;
             self.timeline_swipe = viewport::Swipe::default();
             self.picking = None;

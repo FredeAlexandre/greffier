@@ -442,7 +442,8 @@ fn zoomed_in_a_vertical_swipe_drifting_sideways_scrolls_the_page() {
 
 /// The window rects of the ruler's labels, left to right.
 fn ruler_labels(rt: &Runtime<App>) -> Vec<[f32; 4]> {
-    let mut out: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("tick"))).map(|e| e.rect).collect();
+    // By its place, not its key: the whole view's labels have none (they did not before zooming).
+    let mut out: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/tl-ruler/") && e.text.is_some()).map(|e| e.rect).collect();
     out.sort_by(|a, b| a[0].total_cmp(&b[0]));
     out
 }
@@ -669,4 +670,39 @@ fn the_rulers_labels_are_never_wider_than_it_makes_room_for() {
             check(&mut rt, &format!("{span} s shown from {t} s"));
         }
     }
+}
+
+/// Nothing on the timeline is on its way: what left is gone, what stays is where it goes.
+fn timeline_at_rest(rt: &Runtime<App>) -> Vec<(Option<String>, Option<String>, [f32; 4])> {
+    rt.elements().into_iter().filter(|e| e.path.contains("/timeline/") && (e.exiting || (e.rect[0] + e.rect[2] / 2.0 - e.target[0] - e.target[2] / 2.0).abs() > 0.5)).map(|e| (e.key, e.text, e.rect)).collect()
+}
+
+#[test]
+fn switching_meetings_while_zoomed_lands_the_new_timeline_at_once() {
+    let mut rt = app_on(demo_core());
+    let m = open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..20 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let other = state(&mut rt, |s| s.core.meetings().iter().find(|o| o.id != m.id && o.status == Status::Done).expect("another meeting").id);
+
+    tap(&mut rt, &format!("m{other}"));
+
+    assert_eq!(state(&mut rt, |s| s.timeline), Viewport::FULL);
+    let off = timeline_at_rest(&rt);
+    assert!(off.is_empty(), "the old zoomed timeline morphs into the new one: {off:?}");
+}
+
+#[test]
+fn the_whole_view_keeps_a_marker_set_just_past_the_end() {
+    // A marker set just before the recording stopped can land a hair past its duration.
+    let mut meeting = greffier_core::demo::meetings().into_iter().find(|m| m.status == Status::Done && !m.markers.is_empty()).expect("a meeting with a marker");
+    meeting.markers[0].instant = meeting.duration + 0.4;
+    let mut rt = app_on(core_with(vec![meeting]));
+    let id = state(&mut rt, |s| s.core.meetings()[0].id);
+    tap(&mut rt, &format!("m{id}"));
+    wait(&mut rt, 0.5);
+
+    assert!(shown(&rt, "mk0"), "the marker past the end is still drawn on the whole view");
 }

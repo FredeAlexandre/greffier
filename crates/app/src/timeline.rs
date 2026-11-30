@@ -168,12 +168,14 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
         tracks = tracks.child(row().key(format!("lane{si}")).w_full().h(TRACK_H).child(label(dot(c, MARK_W)).child(name)).child(lane));
     }
 
-    // Decisions and markers: only those whose instant is in view. One just out of it would be
-    // cropped away, yet still take the clicks next to the band's edge.
+    // Decisions and markers: zoomed in, only those whose instant is in view. One just out of it
+    // would be cropped away, yet still take the clicks next to the band's edge. The whole view
+    // keeps them all, as before zooming existed: a marker set just before the recording stopped
+    // can sit a hair past the end.
     let mut events = el().key("tl-events").h(EVENTS_H).grow(1.0).min_w(0.0);
     for (i, dcs) in m.decisions.iter().enumerate() {
         let at = dcs.instant;
-        if !v.contains(at, d) {
+        if zoomed && !v.contains(at, d) {
             continue;
         }
         events = events.child(
@@ -190,7 +192,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     }
     for (i, mk) in m.markers.iter().enumerate() {
         let at = mk.instant;
-        if !v.contains(at, d) {
+        if zoomed && !v.contains(at, d) {
             continue;
         }
         events = events.child(
@@ -214,9 +216,12 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     let mut ruler = el().h(14.0).grow(1.0).min_w(0.0);
     for t in ticks {
         // Zoomed in or not, placed alike: a zoom that keeps the step leaves them where they were.
-        // Keyed by its instant, a label never shows another time than its own.
+        // Zoomed in, keyed by its instant, a label never shows another time than its own. The
+        // whole view keeps them unkeyed, as before zooming existed, so switching meetings
+        // animates its ruler as it always did.
         let label = text(viewport::label(t, step)).font(tnum(k.ty.text_xsmall)).color(faint);
-        ruler = ruler.child(label.key(format!("tick{}", t.round() as u64)).absolute(x(t) - viewport::label_lead(step), 0.0));
+        let label = if zoomed { label.key(format!("tick{}", t.round() as u64)) } else { label };
+        ruler = ruler.child(label.absolute(x(t) - viewport::label_lead(step), 0.0));
     }
     // A double click on the ruler shows the whole meeting again.
     let mut ruler_row = row().key("tl-ruler").w_full().h(14.0).child(el().w(LABEL_W)).child(crop(lands(ruler), 0.0)).on_double_press(|s: &mut App| s.reset_timeline());
