@@ -7,6 +7,12 @@ use rune::{GesturePhase, WheelEvent};
 
 /// The shortest stretch a zoom shows: a few seconds fill the band.
 pub const MIN_SPAN: f64 = 5.0;
+/// A stretch within this share of the whole meeting is the whole meeting: zooming back out as
+/// far as in lands there exactly, though its factors' rounding leaves the span a hair short.
+/// A hundredth of a percent: that rounding is about 1e-15 per zoom, while the least zoom a
+/// trackpad asks for (a tenth of a point of ⌘ + scroll, a pinch of a thousandth) is 1e-3, and on
+/// a band of under 1,500 points the difference is at most 0.15 point.
+const WHOLE: f64 = 1e-4;
 /// Where an instant brought back into view lands, as a share of the band from its left edge:
 /// playback then has the rest of the band ahead of it, as a DAW pages forward.
 const LEAD: f64 = 0.05;
@@ -56,7 +62,7 @@ impl Viewport {
     /// The instant drawn at `x` in a band `w` points wide.
     pub fn time(&self, x: f32, duration: f64, w: f32) -> f64 {
         let (start, span) = self.range(duration);
-        start + f64::from(x / w.max(1.0)) * span
+        start + f64::from(x) / f64::from(w.max(1.0)) * span
     }
 
     /// Zooms in by `factor` (out below 1), the instant at `x` staying at `x`, within the limits:
@@ -66,7 +72,7 @@ impl Viewport {
             return;
         }
         let (start, span) = self.range(duration);
-        let at = f64::from((x / w.max(1.0)).clamp(0.0, 1.0));
+        let at = (f64::from(x) / f64::from(w.max(1.0))).clamp(0.0, 1.0);
         let anchor = start + at * span;
         let next = (span / factor).clamp(min_span(duration), duration.max(0.0));
         self.set(anchor - at * next, next, duration);
@@ -75,7 +81,7 @@ impl Viewport {
     /// Moves the content `dx` points right (earlier instants come into view), as a scroll does.
     pub fn pan(&mut self, dx: f32, duration: f64, w: f32) {
         let (start, span) = self.range(duration);
-        self.set(start - f64::from(dx / w.max(1.0)) * span, span, duration);
+        self.set(start - f64::from(dx) / f64::from(w.max(1.0)) * span, span, duration);
     }
 
     /// Brings instant `t` into view when it is out of it, near the band's left edge.
@@ -125,21 +131,27 @@ impl Viewport {
     }
 
     /// The instants to label on the ruler of a band `w` points wide, and their step in seconds.
-    /// The whole meeting keeps its steps of 5, 10 or 30 minutes, its labels a third of a step
-    /// clear of either end. Zoomed in, the step shrinks with the visible span ([`step`]) down to
-    /// a second, and every label centred on its instant lies whole on the band.
+    /// The whole meeting keeps its ruler from before zooming: steps of 5, 10 or 30 minutes, its
+    /// labels from one step in, while more than 0.3 of a step clear of the end. Zoomed in, the step shrinks with the
+    /// visible span ([`step`]) down to a second, and every label, drawn from [`label_lead`] left
+    /// of its instant, lies whole on the band.
     pub fn ticks(&self, duration: f64, w: f32) -> (f64, Vec<f64>) {
         let (start, span) = self.range(duration);
-        let (step, margin) = if self.is_full(duration) {
-            let step = whole_step(duration);
-            (step, step * 0.3)
-        } else {
-            let step = step(span, duration, w);
-            (step, f64::from(label_width(step)) / 2.0 * span / f64::from(w.max(1.0)))
-        };
-        let mut t = ((start + margin) / step).ceil() * step;
         let mut out = Vec::new();
-        while t <= start + span - margin {
+        if self.is_full(duration) {
+            let step = whole_step(duration);
+            let mut t = step;
+            while t < duration - step * 0.3 {
+                out.push(t);
+                t += step;
+            }
+            return (step, out);
+        }
+        let step = step(span, duration, w);
+        let per_point = span / f64::from(w.max(1.0));
+        let (lead, width) = (f64::from(label_lead(step)), f64::from(label_width(step)));
+        let mut t = ((start + lead * per_point) / step).ceil() * step;
+        while t <= start + span - (width - lead) * per_point {
             out.push(t);
             t += step;
         }
@@ -147,12 +159,25 @@ impl Viewport {
     }
 
     fn set(&mut self, start: f64, span: f64, duration: f64) {
-        *self = if span >= duration {
+        *self = if span >= duration * (1.0 - WHOLE) {
             Viewport::FULL
         } else {
             Viewport { start: start.clamp(0.0, (duration - span).max(0.0)), span }
         };
     }
+}
+
+/// Points of ⌘ + wheel per e-fold of zoom.
+const WHEEL_ZOOM: f64 = 100.0;
+
+/// The zoom factor for `dy` points of ⌘ + wheel; a delta counts for at most 30 points (a notch).
+pub fn wheel_zoom(dy: f32) -> f64 {
+    (f64::from(dy.clamp(-30.0, 30.0)) / WHEEL_ZOOM).exp()
+}
+
+/// The zoom factor for a pinch of `delta` (macOS's magnification: +1 doubles).
+pub fn pinch_zoom(delta: f32) -> f64 {
+    (1.0 + f64::from(delta)).max(0.01)
 }
 
 /// The ruler's steps, in seconds: no two next to each other more than 2.5 times apart.
@@ -182,6 +207,13 @@ pub fn label(t: f64, step: f64) -> String {
 /// hours).
 pub fn label_width(step: f64) -> f32 {
     if step >= MINUTES { 27.0 } else { 46.0 }
+}
+
+/// How far left of its instant a ruler label at `step` is drawn, in points: about half its
+/// width, so that it stands centred on it. H:MM labels keep the whole meeting's 12 points from
+/// before zooming, and stay put as a zoom starts.
+pub fn label_lead(step: f64) -> f32 {
+    if step >= MINUTES { 12.0 } else { 19.0 }
 }
 
 /// The ruler's step for the whole of a meeting of `duration` seconds.
@@ -217,23 +249,21 @@ fn step(span: f64, duration: f64, w: f32) -> f64 {
 
 /// Past this pause, a gesture whose end never came is over (as Rune ends a phased one).
 const SWIPE_IDLE: f64 = 1.0;
-/// The least a delta moves across, in points, to start a pan: a finger slipping a point or two
-/// sideways as a vertical swipe begins is not one.
-const SWIPE_ACROSS: f32 = 3.0;
 
-/// Delta (`dx`, `dy`) clearly goes across: more than a slip, and at least twice as far across as
-/// down. Rune hands a whole gesture to the page as soon as the timeline leaves it one delta (its
-/// `WheelOwner`), and never asks again: a doubtful start goes to the page, as a pan missed costs
-/// a new swipe where a page stuck as a pan costs the whole gesture.
+/// Delta (`dx`, `dy`) goes more across than down, however little. Rune hands a whole gesture to
+/// whoever takes its first delta (its `WheelOwner`) and never asks again, and a slow pan on a
+/// trackpad starts with deltas of a point or two: any threshold on that first delta hands such a
+/// pan to the page, which has nothing to scroll across, and loses it. The cost: a vertical swipe
+/// whose very first delta goes sideways pans the zoomed timeline instead of scrolling the page.
 fn across(dx: f32, dy: f32) -> bool {
-    dx.abs() >= SWIPE_ACROSS && dx.abs() >= 2.0 * dy.abs()
+    dx.abs() > dy.abs()
 }
 
 /// Which wheel deltas pan the zoomed-in timeline. Rune hands a whole gesture to whoever takes its
-/// first delta, so a gesture's first delta picks: clearly horizontal ([`across`]) or with Shift,
-/// the timeline pans; else the page scrolls. A trackpad gesture the timeline took then pans by its horizontal
-/// part to its end, its momentum included, however it drifts diagonal. A mouse wheel, which
-/// reports no phases, picks at each delta.
+/// first delta, so a gesture's first delta picks: more across than down ([`across`]) or with
+/// Shift, the timeline pans; else the page scrolls. A trackpad gesture the timeline took then
+/// pans by its horizontal part to its end, its momentum included, however it drifts diagonal. A
+/// mouse wheel, which reports no phases, picks at each delta.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Swipe {
     state: SwipeState,
@@ -557,10 +587,10 @@ mod tests {
                     for v in zoom_sweep(d, w, at) {
                         let (step, ticks) = v.ticks(d, w);
                         let what = format!("{d} s in {w} points around {at}, {:.2} s shown, a step of {step} s: {ticks:?}", v.range(d).1);
-                        let lw = f64::from(label_width(step));
+                        let (lw, lead) = (f64::from(label_width(step)), f64::from(label_lead(step)));
                         let xs: Vec<f64> = ticks.iter().map(|&t| f64::from(v.x(t, d, w))).collect();
                         assert!(ticks.len() >= 3, "at least three labels: {what}");
-                        assert!(xs.iter().all(|&x| x - lw / 2.0 >= -1e-3 && x + lw / 2.0 <= f64::from(w) + 1e-3), "every label whole on the band: {what}");
+                        assert!(xs.iter().all(|&x| x - lead >= -1e-3 && x - lead + lw <= f64::from(w) + 1e-3), "every label whole on the band: {what}");
                         assert!(xs.windows(2).all(|p| p[1] - p[0] >= lw + LABEL_GAP - 1e-3), "labels never touch: {what}");
                         if let Some((last_step, n)) = last {
                             // The step only ever shrinks. The count of labels changes by one at
@@ -615,19 +645,104 @@ mod tests {
     }
 
     #[test]
-    fn a_swipe_starting_with_a_twitch_or_at_a_slant_is_left_to_the_page() {
+    fn a_swipe_whose_first_delta_goes_more_across_than_down_pans_however_slow() {
         use GesturePhase::*;
-        // A vertical swipe whose first delta slips a point sideways.
+        // A slow, deliberate pan: a point or two at a time from the start.
         let mut s = Swipe::default();
-        assert_eq!(s.pan(&wheel(-1.0, 0.0, Began), 0.0), None, "a twitch: the page's");
-        assert_eq!(s.pan(&wheel(0.0, -20.0, Moved), 0.01), None);
-        // Neither clearly across nor down: the page's, the default.
+        assert_eq!(s.pan(&wheel(-1.0, 0.0, Began), 0.0), Some(-1.0), "a point across: a pan");
+        for i in 1..60 {
+            assert_eq!(s.pan(&wheel(-2.0, 0.0, Moved), 0.016 * f64::from(i)), Some(-2.0));
+        }
+        // Slightly slanted, then straightening out.
         let mut s = Swipe::default();
-        assert_eq!(s.pan(&wheel(-6.0, -4.0, Began), 0.0), None);
-        // Clearly across, even slowly: a pan.
+        assert_eq!(s.pan(&wheel(-4.0, -3.0, Began), 0.0), Some(-4.0), "more across than down");
+        assert_eq!(s.pan(&wheel(-8.0, -1.0, Moved), 0.01), Some(-8.0));
         let mut s = Swipe::default();
-        assert_eq!(s.pan(&wheel(-3.0, -1.0, Began), 0.0), Some(-3.0));
+        assert_eq!(s.pan(&wheel(-2.0, -1.0, Began), 0.0), Some(-2.0));
         assert_eq!(s.pan(&wheel(-1.0, -4.0, Moved), 0.01), Some(-1.0), "then kept");
+        // The accepted cost: a vertical swipe whose very first delta goes sideways pans, to its end.
+        let mut s = Swipe::default();
+        assert_eq!(s.pan(&wheel(-1.0, 0.0, Began), 0.0), Some(-1.0));
+        assert_eq!(s.pan(&wheel(0.0, -20.0, Moved), 0.01), Some(0.0), "kept, by nothing");
+    }
+
+    #[test]
+    fn a_swipe_whose_first_delta_goes_as_far_down_as_across_or_further_is_the_pages() {
+        use GesturePhase::*;
+        for (dx, dy) in [(-3.0, -3.0), (-1.0, -2.0), (0.0, -1.0), (2.0, 6.0), (-6.0, -20.0)] {
+            let mut s = Swipe::default();
+            assert_eq!(s.pan(&wheel(dx, dy, Began), 0.0), None, "({dx}, {dy})");
+        }
+    }
+
+    /// The meetings and bands the zoom is checked on: 8 s, 24 min, 50 min, the demo's 2 h 34,
+    /// ten hours; a narrow window, the default one, a wide one.
+    const DURATIONS: [f64; 5] = [8.0, 1440.0, 3000.0, 9261.932479627472, 36000.0];
+    const BANDS: [f32; 3] = [500.0, 884.0, 1400.0];
+
+    #[test]
+    fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_meeting() {
+        for d in DURATIONS {
+            for w in BANDS {
+                for at in [0.0, 0.37, 0.5, 1.0] {
+                    // n notches of a mouse wheel in, then n out.
+                    for n in 1..=10 {
+                        let mut v = Viewport::default();
+                        for _ in 0..n {
+                            v.zoom_at(wheel_zoom(40.0), at * w, d, w);
+                        }
+                        for _ in 0..n {
+                            v.zoom_at(wheel_zoom(-40.0), at * w, d, w);
+                        }
+                        assert_eq!(v, Viewport::FULL, "{n} notches in and out around {at} of {w} points, {d} s");
+                    }
+                    // A trackpad's ⌘ + scroll of 140 points and back, in uneven deltas.
+                    let mut v = Viewport::default();
+                    for dy in [3.7, 12.0, 30.0, 0.3, 24.0, 30.0, 30.0, 10.0] {
+                        v.zoom_at(wheel_zoom(dy), at * w, d, w);
+                    }
+                    for dy in [-1.5, -28.5, -30.0, -30.0, -30.0, -20.0] {
+                        v.zoom_at(wheel_zoom(dy), at * w, d, w);
+                    }
+                    assert_eq!(v, Viewport::FULL, "±140 points around {at} of {w} points, {d} s");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_least_zoom_a_trackpad_asks_for_still_leaves_the_whole_meeting() {
+        for d in DURATIONS {
+            let mut v = Viewport::default();
+            v.zoom_at(wheel_zoom(0.1), 300.0, d, W);
+            assert!(!v.is_full(d), "a tenth of a point of ⌘ + scroll, {d} s");
+            let mut v = Viewport::default();
+            v.zoom_at(pinch_zoom(0.001), 300.0, d, W);
+            assert!(!v.is_full(d), "a pinch of a thousandth, {d} s");
+        }
+    }
+
+    #[test]
+    fn the_whole_meetings_ruler_is_the_one_from_before_zooming_for_every_duration() {
+        // origin/main's ruler, as it was: every step from the first, while a third of a step
+        // clear of the end.
+        fn before(duration: f64) -> (f64, Vec<f64>) {
+            let step = if duration > 5400.0 { 1800.0 } else if duration > 1800.0 { 600.0 } else { 300.0 };
+            let mut out = Vec::new();
+            let mut t = step;
+            while t < duration - step * 0.3 {
+                out.push(t);
+                t += step;
+            }
+            (step, out)
+        }
+        // Those landing exactly a third of a step past a label: 43:00, 53:00, 21:30, 1:39:00.
+        for d in [2580.0, 3180.0, 1290.0, 5940.0] {
+            assert_eq!(Viewport::FULL.ticks(d, W), before(d), "{d} s");
+        }
+        for d in (1..=36000).map(|s| f64::from(s) / 2.0) {
+            assert_eq!(Viewport::FULL.ticks(d, W), before(d), "{d} s");
+        }
     }
 
     #[test]

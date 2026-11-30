@@ -371,8 +371,64 @@ fn find_tick(rt: &Runtime<App>, i: usize) -> Option<f32> {
     })
 }
 
+/// A trackpad swipe at `at`: its deltas, from fingers down to fingers up, a frame apart.
+fn swipe(rt: &mut Runtime<App>, at: (f32, f32), deltas: &[(f32, f32)]) {
+    for (i, &(dx, dy)) in deltas.iter().enumerate() {
+        let ev = WheelEvent::new(dx, dy).at(at.0, at.1);
+        rt.wheel_event(if i == 0 { ev.phase(rune::GesturePhase::Began) } else { ev });
+        rt.frame(0.0);
+    }
+    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Ended));
+    settle(rt);
+}
+
 #[test]
-fn zoomed_in_a_vertical_swipe_starting_with_a_twitch_sideways_scrolls_the_page() {
+fn zoomed_in_a_slow_horizontal_swipe_pans() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let (start, span) = view(&mut rt);
+    let (_, w) = band(&rt);
+    let y_before = rect(&rt, "timeline")[1];
+
+    // A point or two at a time, from the start: how a deliberate pan begins on a trackpad.
+    let mut deltas = vec![(-1.0, 0.0); 30];
+    deltas.extend([(-2.0, 0.0); 30]);
+    swipe(&mut rt, at, &deltas);
+
+    let (now, _) = view(&mut rt);
+    let expected = start + f64::from(90.0 / w) * span;
+    assert!((now - expected).abs() < 1e-3 * span, "panned by 90 points: {now} instead of {expected}");
+    assert_eq!(rect(&rt, "timeline")[1], y_before, "the page stayed put");
+}
+
+#[test]
+fn zoomed_in_a_swipe_starting_slightly_slanted_pans() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let at = over_tracks(&rt, 0.5);
+    for _ in 0..10 {
+        cmd_wheel(&mut rt, at, 30.0);
+    }
+    let (start, span) = view(&mut rt);
+    let (_, w) = band(&rt);
+    let y_before = rect(&rt, "timeline")[1];
+
+    let mut deltas = vec![(-4.0, -3.0)];
+    deltas.extend([(-8.0, -1.0); 20]);
+    swipe(&mut rt, at, &deltas);
+
+    let (now, _) = view(&mut rt);
+    let expected = start + f64::from(164.0 / w) * span;
+    assert!((now - expected).abs() < 1e-3 * span, "panned by 164 points: {now} instead of {expected}");
+    assert_eq!(rect(&rt, "timeline")[1], y_before, "the page stayed put");
+}
+
+#[test]
+fn zoomed_in_a_vertical_swipe_drifting_sideways_scrolls_the_page() {
     let mut rt = app_on(demo_core());
     open_meeting(&mut rt);
     let at = over_tracks(&rt, 0.5);
@@ -383,17 +439,85 @@ fn zoomed_in_a_vertical_swipe_starting_with_a_twitch_sideways_scrolls_the_page()
     wait(&mut rt, 0.3);
     let y_before = rect(&rt, "timeline")[1];
 
-    // The fingers' first delta slips a point sideways; the rest goes down the page.
-    rt.wheel_event(WheelEvent::new(-1.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Began));
-    for _ in 0..4 {
-        rt.wheel_event(WheelEvent::new(0.0, -20.0).at(at.0, at.1));
-        rt.frame(0.0);
-    }
-    rt.wheel_event(WheelEvent::new(0.0, 0.0).at(at.0, at.1).phase(rune::GesturePhase::Ended));
-    settle(&mut rt);
+    // Its first delta goes more down than across; later ones drift sideways.
+    let mut deltas = vec![(-2.0, -6.0)];
+    deltas.extend([(-10.0, -20.0), (-25.0, -5.0), (0.0, -20.0)]);
+    swipe(&mut rt, at, &deltas);
 
     assert!(rect(&rt, "timeline")[1] < y_before, "the page scrolled");
     assert_eq!(view(&mut rt), before, "the timeline did not pan");
+}
+
+/// The window rects of the ruler's labels.
+fn ruler_labels(rt: &Runtime<App>) -> Vec<[f32; 4]> {
+    (0..).map_while(|i| shown(rt, &format!("tick{i}")).then(|| rect(rt, &format!("tick{i}")))).collect()
+}
+
+#[test]
+fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_meeting() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let whole = ruler_labels(&rt);
+    assert_eq!(whole.len(), 4, "the 2 h 34 meeting's ruler");
+    let notch = |rt: &mut Runtime<App>, at: (f32, f32), dy: f32| {
+        rt.wheel_event(WheelEvent::new(0.0, dy).at(at.0, at.1).mods(Mods { cmd: true, ..Mods::default() }).precise(false));
+        settle(rt);
+    };
+
+    for (n, f) in [(1, 0.5), (3, 0.37), (10, 0.5), (7, 1.0)] {
+        let at = over_tracks(&rt, f);
+        for _ in 0..n {
+            notch(&mut rt, at, 40.0);
+        }
+        assert!(state(&mut rt, |s| s.timeline_zoomed()));
+        for _ in 0..n {
+            notch(&mut rt, at, -40.0);
+        }
+        assert_eq!(state(&mut rt, |s| s.timeline), Viewport::FULL, "{n} notches in and out at {f}");
+        assert_eq!(ruler_labels(&rt), whole, "the whole meeting's ruler again");
+    }
+
+    // A trackpad's ⌘ + scroll of 140 points and back, in uneven deltas.
+    let at = over_tracks(&rt, 0.3);
+    for dy in [3.7, 12.0, 30.0, 0.3, 24.0, 30.0, 30.0, 10.0] {
+        cmd_wheel(&mut rt, at, dy);
+    }
+    for dy in [-1.5, -28.5, -30.0, -30.0, -30.0, -20.0] {
+        cmd_wheel(&mut rt, at, dy);
+    }
+    assert_eq!(state(&mut rt, |s| s.timeline), Viewport::FULL, "±140 points");
+    assert_eq!(ruler_labels(&rt), whole);
+}
+
+#[test]
+fn the_rulers_labels_stay_put_as_a_zoom_starts() {
+    let mut rt = app_on(demo_core());
+    open_meeting(&mut rt);
+    let (x0, w) = band(&rt);
+    let whole = ruler_labels(&rt);
+    let ticks = state(&mut rt, |s| s.timeline.ticks(s.meeting().unwrap().duration.max(1.0), w));
+    assert_eq!(whole.len(), ticks.1.len());
+
+    // As before zooming existed: each label drawn from 12 points left of its instant.
+    let d = state(&mut rt, |s| s.meeting().unwrap().duration.max(1.0));
+    for (r, &t) in whole.iter().zip(&ticks.1) {
+        assert!((r[0] - (x0 + Viewport::FULL.x(t, d, w) - 12.0)).abs() < 0.01, "{t} s at {r:?}");
+    }
+
+    // A hair of zoom around the second label: its step stays, and so do its labels.
+    let at = (whole[1][0] + 12.0, over_tracks(&rt, 0.0).1);
+    cmd_wheel(&mut rt, at, 1.0);
+    assert!(state(&mut rt, |s| s.timeline_zoomed()));
+    let zoomed = ruler_labels(&rt);
+    let (step, now) = state(&mut rt, |s| s.timeline.ticks(d, w));
+    assert_eq!(step, ticks.0, "the whole meeting's step");
+    let v = state(&mut rt, |s| s.timeline);
+    for (r, &t) in zoomed.iter().zip(&now) {
+        assert_eq!(r[1], whole[0][1], "{t} s: at the same height as the whole meeting's labels");
+        assert!((r[0] - (x0 + v.x(t, d, w) - 12.0)).abs() < 0.01, "{t} s: drawn from 12 points left of it, at {r:?}");
+    }
+    let i = now.iter().position(|&t| t == ticks.1[1]).expect("the second label still there");
+    assert!((zoomed[i][0] - whole[1][0]).abs() < 0.05, "the label under the pointer held still: {:?} then {:?}", whole[1], zoomed[i]);
 }
 
 #[test]

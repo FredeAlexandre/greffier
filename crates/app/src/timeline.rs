@@ -20,10 +20,6 @@ const GAP: f32 = 6.0;
 /// The column of the speaker dots and the decisions' diamond, before the names.
 const MARK_W: f32 = 8.0;
 const PAD: f32 = 14.0;
-/// The box a ruler label is centred in, zoomed in: wider than any label.
-const TICK_BOX: f32 = 80.0;
-/// Points of ⌘ + wheel per e-fold of zoom; a notch counts for at most 30 of them.
-const WHEEL_ZOOM: f32 = 100.0;
 
 /// A meeting's length on the timeline.
 fn length(m: &Meeting) -> f64 {
@@ -75,8 +71,7 @@ impl App {
     /// scrolls.
     fn timeline_wheel(&mut self, ev: WheelEvent, w: f32, tx: &mut Tx) -> bool {
         if ev.mods.cmd || ev.mods.ctrl {
-            let dy = ev.dy.clamp(-30.0, 30.0);
-            self.zoom_timeline(f64::from((dy / WHEEL_ZOOM).exp()), ev.x - PAD - LABEL_W, w);
+            self.zoom_timeline(viewport::wheel_zoom(ev.dy), ev.x - PAD - LABEL_W, w);
             tx.instant();
             return true;
         }
@@ -209,13 +204,9 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     let (step, ticks) = v.ticks(d, w);
     let mut ruler = el().h(14.0).grow(1.0).min_w(0.0);
     for (i, t) in ticks.into_iter().enumerate() {
+        // Zoomed in or not, placed alike: a zoom that keeps the step leaves them where they were.
         let label = text(viewport::label(t, step)).font(tnum(k.ty.text_xsmall)).color(faint);
-        ruler = ruler.child(if zoomed {
-            // Centred on its instant, whole on the band.
-            row().key(format!("tick{i}")).absolute(x(t) - TICK_BOX / 2.0, 0.0).size(TICK_BOX, 14.0).center().child(label)
-        } else {
-            label.absolute(x(t) - 12.0, 0.0)
-        });
+        ruler = ruler.child(label.key(format!("tick{i}")).absolute(x(t) - viewport::label_lead(step), 0.0));
     }
     // A double click on the ruler shows the whole meeting again.
     let mut ruler_row = row().key("tl-ruler").w_full().h(14.0).child(el().w(LABEL_W)).child(crop(ruler, 0.0)).on_double_press(|s: &mut App| s.reset_timeline());
@@ -261,7 +252,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
         .child(ruler_row)
         .on_wheel(move |s: &mut App, ev, tx| s.timeline_wheel(ev, w, tx))
         .on_magnify(move |s: &mut App, ev: MagnifyEvent, tx| {
-            s.zoom_timeline(f64::from(1.0 + ev.delta).max(0.01), ev.x - PAD - LABEL_W, w);
+            s.zoom_timeline(viewport::pinch_zoom(ev.delta), ev.x - PAD - LABEL_W, w);
             tx.instant();
             true
         })
