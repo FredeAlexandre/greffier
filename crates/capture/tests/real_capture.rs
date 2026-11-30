@@ -5,8 +5,9 @@
 //! They need the "Screen & System Audio Recording" and "Microphone" permissions for the app that
 //! runs them (Terminal, the IDE: macOS asks the app at the top of the process tree), and ffprobe /
 //! ffmpeg (`brew install ffmpeg`): without ffprobe they are skipped, without a permission they
-//! fail and say which one to grant. They record the main screen and the microphone, and one of
-//! them plays a short tone on the Mac's output.
+//! fail and say which one to grant. They record the screen under the pointer and the microphone,
+//! one of them plays a short tone on the Mac's output, and with two screens or more one moves the
+//! pointer to another screen to check that the recording follows it.
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
@@ -14,12 +15,14 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use greffier_capture::following::DEBOUNCE;
 use greffier_capture::sleep::KeepAwake;
 use greffier_capture::writer::FRAGMENT_INTERVAL;
-use greffier_capture::MacCapture;
+use greffier_capture::{MacCapture, image_size};
 use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, Sources};
 use greffier_core::{Command as CoreCommand, Greffier};
-use objc2_core_graphics::{CGDisplayPixelsHigh, CGDisplayPixelsWide, CGMainDisplayID};
+use objc2_core_foundation::CGPoint;
+use objc2_core_graphics::{CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGEvent, CGGetActiveDisplayList, CGMainDisplayID, CGWarpMouseCursorPosition};
 use serde_json::Value;
 
 /// How long each recording lasts.
@@ -42,7 +45,10 @@ fn a_recording_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
     let _one = one_capture();
     let temp = TempDir::new("format");
     let file = temp.0.join("recording.mp4");
+    // The recording starts on the screen under the pointer: put it on the main screen.
+    let back = pointer_to(CGMainDisplayID());
     let returned = record(&file, Sources::default(), || ());
+    warp(back);
     let probe = probe(&ffprobe, &file);
 
     let streams = probe["streams"].as_array().expect("streams");
@@ -133,6 +139,94 @@ fn the_mac_audio_goes_to_the_mix_and_to_its_own_track_only() {
         responsible_app()
     );
     assert!(mix > -40.0, "the mix (first track) is silent ({mix} dB) while the Mac audio track carries the tone ({mac_audio} dB)");
+}
+
+#[test]
+#[ignore = "real Mac: records the screen and the microphone, moves the pointer to another screen (cargo xtask smoke)"]
+fn the_recording_follows_the_mouse_to_another_screen_at_a_constant_frame_size() {
+    let Some(ffprobe) = program("ffprobe") else { return skip("ffprobe not found (brew install ffmpeg)") };
+    let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
+    let screens = connected_screens();
+    let main = CGMainDisplayID();
+    let Some(&other) = screens.iter().find(|s| **s != main) else { return skip("a single screen: nothing to follow") };
+    let _one = one_capture();
+    require_permissions(Sources::default());
+    let temp = TempDir::new("following");
+    let file = temp.0.join("recording.mp4");
+
+    // Starts on the main screen, then the pointer moves to the other one and stays active there
+    // (a small move every 100 ms) well past the debounce.
+    let back = pointer_to(main);
+    let (on_main, on_other) = (1.5, DEBOUNCE.as_secs_f64() + 3.0);
+    let mut capture = MacCapture::new();
+    capture.start(CaptureRequest { file: file.clone(), sources: Sources::default() }).unwrap_or_else(|e| panic!("the capture does not start: {e}"));
+    let start = Instant::now();
+    let mut moved_at = None;
+    let mut i = 0;
+    while start.elapsed().as_secs_f64() < on_main + on_other {
+        let target = if start.elapsed().as_secs_f64() < on_main { main } else { other };
+        if target == other && moved_at.is_none() {
+            moved_at = Some(start.elapsed().as_secs_f64());
+        }
+        let c = centre(target);
+        warp(CGPoint { x: c.x + f64::from(i % 2) * 20.0, y: c.y + f64::from(i % 3) * 10.0 });
+        i += 1;
+        std::thread::sleep(Duration::from_millis(100));
+        if let Some(e) = capture.poll(0.1).error {
+            warp(back);
+            panic!("{e}");
+        }
+    }
+    let returned = capture.stop().unwrap_or_else(|e| panic!("the capture does not stop: {e}"));
+    warp(back);
+    let moved_at = moved_at.expect("the pointer moved");
+
+    // One frame size, the main screen's, from the first frame to the last.
+    let expected = image_size(CGDisplayPixelsWide(main), CGDisplayPixelsHigh(main));
+    let probe = probe(&ffprobe, &file);
+    let streams = probe["streams"].as_array().expect("streams");
+    let video = streams.iter().find(|s| s["codec_type"] == "video").expect("a video track");
+    assert_eq!((int(&video["width"]) as usize, int(&video["height"]) as usize), expected, "the video track is not the main screen's size");
+    let sizes = frame_sizes(&ffprobe, &file);
+    assert!(sizes.len() as f64 >= 30.0 * (on_main + on_other - 1.0), "{} frames for {:.1} s", sizes.len(), on_main + on_other);
+    assert!(sizes.iter().all(|s| *s == expected), "the frame size changes during the recording: {:?}", sizes.iter().collect::<std::collections::BTreeSet<_>>());
+
+    // The audio tracks last as long as the video: they kept flowing through the switch.
+    let video_duration = number(&video["duration"]);
+    assert!((returned - video_duration).abs() < 0.3, "stop() announced {returned:.2} s, the video lasts {video_duration:.2} s");
+    let audio: Vec<&Value> = streams.iter().filter(|s| s["codec_type"] == "audio").collect();
+    assert_eq!(audio.len(), 3, "three audio tracks: {streams:#?}");
+    for a in audio {
+        let d = number(&a["duration"]);
+        assert!((d - video_duration).abs() < 0.3, "audio track {} lasts {d:.2} s, the video {video_duration:.2} s", a["index"]);
+    }
+
+    // The end shows the other screen, fitted in the main screen's frame: if their aspect ratios
+    // differ, black bars on two sides, the picture between them.
+    let (w, h) = expected;
+    let bounds = CGDisplayBounds(other);
+    let scale = (w as f64 / bounds.size.width).min(h as f64 / bounds.size.height);
+    let (fitted_w, fitted_h) = (bounds.size.width * scale, bounds.size.height * scale);
+    let (bar_x, bar_y) = (((w as f64 - fitted_w) / 2.0) as usize, ((h as f64 - fitted_h) / 2.0) as usize);
+    eprintln!("main screen {expected:?}, other screen {}×{} points: picture {fitted_w:.0}×{fitted_h:.0}, bars {bar_x} px left and right, {bar_y} px top and bottom; pointer moved at {moved_at:.1} s", bounds.size.width, bounds.size.height);
+    if bar_x.max(bar_y) < 8 {
+        return skip("the two screens have the same aspect ratio: no bars to see the switch by");
+    }
+    let end = video_duration - 0.5;
+    assert!(end > moved_at + DEBOUNCE.as_secs_f64() + 1.0, "the recording ends too early to show the other screen");
+    let frame = gray_frame(&ffmpeg, &file, end, expected);
+    // Inside the bars (2 px from their inner edge, for the scaler's blur): black.
+    let bars: Vec<u8> = if bar_y >= bar_x {
+        frame[..(bar_y - 2) * w].iter().chain(&frame[(h - bar_y + 2) * w..]).copied().collect()
+    } else {
+        frame.chunks(w).flat_map(|row| row[..bar_x - 2].iter().chain(&row[w - bar_x + 2..])).copied().collect()
+    };
+    let brightest = bars.iter().copied().max().unwrap_or(0);
+    assert!(brightest <= 20, "at {end:.1} s, the bars where the other screen should be letterboxed are not black (brightest pixel {brightest}): the recording did not follow the pointer, or stretched the screen");
+    // Between them, the picture: even a dark screen has some text on it.
+    let lit = frame.iter().filter(|p| **p > 20).count();
+    eprintln!("at {end:.1} s: brightest pixel in the bars {brightest}, {lit} lit pixels in the frame");
+    assert!(lit > w * h / 100, "at {end:.1} s the frame is almost all black ({lit} lit pixels): the other screen's picture is missing");
 }
 
 #[test]
@@ -299,12 +393,60 @@ fn max_volume(ffmpeg: &Path, file: &Path, index: usize) -> f64 {
         .unwrap_or_else(|| panic!("no level for audio track {index}:\n{log}"))
 }
 
+/// Each video frame's width and height, as decoded.
+fn frame_sizes(ffprobe: &Path, file: &Path) -> Vec<(usize, usize)> {
+    let out = Command::new(ffprobe).args(["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height", "-of", "csv=p=0"]).arg(file).output().expect("ffprobe");
+    assert!(out.status.success(), "ffprobe cannot read the frames of {}: {}", file.display(), String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        // "1668,1080", or with a trailing field for frames that carry side data.
+        .filter_map(|l| {
+            let mut fields = l.trim().split(',');
+            Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// The frame at `seconds`, in 8-bit gray, row by row.
+fn gray_frame(ffmpeg: &Path, file: &Path, seconds: f64, (w, h): (usize, usize)) -> Vec<u8> {
+    let out = Command::new(ffmpeg).args(["-v", "error", "-ss", &format!("{seconds:.3}"), "-i"]).arg(file).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().expect("ffmpeg");
+    assert_eq!(out.stdout.len(), w * h, "frame at {seconds:.2} s: {}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
 fn number(v: &Value) -> f64 {
     v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_f64()).unwrap_or_else(|| panic!("not a number: {v}"))
 }
 
 fn int(v: &Value) -> i64 {
     v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or_else(|| panic!("not an integer: {v}"))
+}
+
+// --- Screens and pointer ---
+
+/// The connected screens, the main one first.
+fn connected_screens() -> Vec<CGDirectDisplayID> {
+    let mut ids = [0; 16];
+    let mut count = 0;
+    let error = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    assert_eq!(error, CGError::Success, "CGGetActiveDisplayList");
+    ids[..count as usize].to_vec()
+}
+
+fn centre(screen: CGDirectDisplayID) -> CGPoint {
+    let b = CGDisplayBounds(screen);
+    CGPoint { x: b.origin.x + b.size.width / 2.0, y: b.origin.y + b.size.height / 2.0 }
+}
+
+fn warp(point: CGPoint) {
+    assert_eq!(CGWarpMouseCursorPosition(point), CGError::Success, "CGWarpMouseCursorPosition");
+}
+
+/// Puts the pointer in the middle of `screen`; returns where it was, to put it back.
+fn pointer_to(screen: CGDirectDisplayID) -> CGPoint {
+    let back = CGEvent::new(None).map(|e| CGEvent::location(Some(&e))).expect("pointer position");
+    warp(centre(screen));
+    back
 }
 
 // --- Keep awake ---
