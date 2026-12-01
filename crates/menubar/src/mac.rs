@@ -1,16 +1,18 @@
-//! The icon in the macOS menu bar: an `NSStatusItem` and its `NSMenu`, built and changed from the
-//! main thread. All of the menu bar's `unsafe` is here.
+//! The icon in the macOS menu bar: an `NSStatusItem` and its `NSMenu`; and the application menu,
+//! the first menu of `NSApp.mainMenu`. Built and changed from the main thread. All of the menu
+//! bar's `unsafe` is here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSBitmapImageRep, NSColor, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
+use objc2::runtime::Sel;
+use objc2_app_kit::{NSApplication, NSBitmapImageRep, NSColor, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{NSData, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer};
 
-use crate::{Choice, State, Icon, Line, menu, duration_text};
+use crate::{AppChoice, AppLine, Choice, Key, Standard, State, Icon, Line, app_menu, menu, duration_text};
 
 const CHOICES: [Choice; 4] = [Choice::Start, Choice::Stop, Choice::Open, Choice::Quit];
 
@@ -203,4 +205,140 @@ impl Drop for MenubarIcon {
         }
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
     }
+}
+
+const APP_CHOICES: [AppChoice; 2] = [AppChoice::Settings, AppChoice::Quit];
+
+/// The target of the application menu's own items.
+struct AppTarget {
+    choose: Box<dyn Fn(AppChoice)>,
+    /// Whether each of [`APP_CHOICES`] can be picked now.
+    active: Cell<[bool; 2]>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements; the class doesn't override dealloc.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "GreffierAppMenuTarget"]
+    #[ivars = AppTarget]
+    struct AppMenuTarget;
+
+    impl AppMenuTarget {
+        #[unsafe(method(choose:))]
+        fn choose(&self, item: &NSMenuItem) {
+            if let Some(&c) = APP_CHOICES.get(item.tag() as usize) {
+                (self.ivars().choose)(c);
+            }
+        }
+
+        /// AppKit asks before showing the menu and before a key equivalent picks an item: a
+        /// greyed out item doesn't run, from the menu or the keyboard.
+        #[unsafe(method(validateMenuItem:))]
+        fn validate(&self, item: &NSMenuItem) -> bool {
+            self.ivars().active.get().get(item.tag() as usize).copied().unwrap_or(false)
+        }
+    }
+);
+
+/// The application menu (the menu bar's « Greffier » menu), Greffier's own.
+///
+/// It is not Rune's: Rune keeps the menu winit makes (About, Hide, Quit, in English, with the
+/// executable's name) or, for an app that starts as an accessory, the empty one AppKit or Rune
+/// made, and its public API can neither take items out of it nor title them. So its items are
+/// replaced here, once the window's menus are in place; Rune's own menus (Édition, Fichier,
+/// Fenêtre) are left alone.
+pub struct AppMenu {
+    target: Retained<AppMenuTarget>,
+}
+
+impl AppMenu {
+    /// Puts Greffier's items in the application menu, for `state`. `choose` receives Greffier's
+    /// choices, on the main thread. `None` off the main thread.
+    pub fn install(state: State, choose: impl Fn(AppChoice) + 'static) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        let app = NSApplication::sharedApplication(mtm);
+        let target = AppMenuTarget::alloc(mtm).set_ivars(AppTarget { choose: Box::new(choose), active: Cell::new([true; 2]) });
+        // SAFETY: NSObject's `init`, on a freshly allocated instance.
+        let target: Retained<AppMenuTarget> = unsafe { msg_send![super(target), init] };
+        let root = app.mainMenu().unwrap_or_else(|| {
+            let root = NSMenu::new(mtm);
+            app.setMainMenu(Some(&root));
+            root
+        });
+        let first = if root.numberOfItems() > 0 { root.itemAtIndex(0) } else { None };
+        let top = match first {
+            Some(top) => top,
+            None => {
+                let top = NSMenuItem::new(mtm);
+                root.insertItem_atIndex(&top, 0);
+                top
+            }
+        };
+        // A new menu rather than the old one emptied: an app started as an accessory gets
+        // Rune's app items in the old one when it shows its Dock icon (`set_dock_icon`).
+        let menu = NSMenu::new(mtm);
+        menu.setTitle(&NSString::from_str("Greffier"));
+        let lines = app_menu(state);
+        for l in &lines {
+            let item = match l {
+                AppLine::Separator => NSMenuItem::separatorItem(mtm),
+                AppLine::Services(text) => {
+                    let services = NSMenu::new(mtm);
+                    services.setTitle(&NSString::from_str(text));
+                    let item = app_menu_item(mtm, text, None, None);
+                    item.setSubmenu(Some(&services));
+                    app.setServicesMenu(Some(&services));
+                    item
+                }
+                AppLine::Standard { text, action, key } => {
+                    let selector = match action {
+                        Standard::About => sel!(orderFrontStandardAboutPanel:),
+                        Standard::Hide => sel!(hide:),
+                        Standard::HideOthers => sel!(hideOtherApplications:),
+                        Standard::ShowAll => sel!(unhideAllApplications:),
+                    };
+                    // No target: AppKit sends it to the application, which answers all four.
+                    app_menu_item(mtm, text, Some(selector), *key)
+                }
+                AppLine::Choice { text, choice, key, .. } => {
+                    let item = app_menu_item(mtm, text, Some(sel!(choose:)), *key);
+                    item.setTag(APP_CHOICES.iter().position(|c| c == choice).unwrap_or(0) as isize);
+                    // SAFETY: the target lives as long as the `AppMenu`, which the app keeps as
+                    // long as it runs.
+                    unsafe { item.setTarget(Some(&target as &AnyObject)) };
+                    item
+                }
+            };
+            menu.addItem(&item);
+        }
+        top.setSubmenu(Some(&menu));
+        let app_menu = AppMenu { target };
+        app_menu.show(state);
+        Some(app_menu)
+    }
+
+    /// Follows the app's state: Quit is greyed out during a recording.
+    pub fn show(&self, state: State) {
+        let mut active = [false; 2];
+        for l in app_menu(state) {
+            if let AppLine::Choice { choice, active: a, .. } = l
+                && let Some(i) = APP_CHOICES.iter().position(|&c| c == choice)
+            {
+                active[i] = a;
+            }
+        }
+        self.target.ivars().active.set(active);
+    }
+}
+
+fn app_menu_item(mtm: MainThreadMarker, text: &str, action: Option<Sel>, key: Option<Key>) -> Retained<NSMenuItem> {
+    let equivalent = key.map(|k| NSString::from_str(&k.key.to_string())).unwrap_or_default();
+    // SAFETY: each action exists on its receiver (the application, or the target) and takes the
+    // NSMenuItem that sends it.
+    let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(text), action, &equivalent) };
+    if key.is_some_and(|k| k.option) {
+        item.setKeyEquivalentModifierMask(NSEventModifierFlags::Option | NSEventModifierFlags::Command);
+    }
+    item
 }

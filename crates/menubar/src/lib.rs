@@ -1,9 +1,10 @@
-//! Greffier's icon in the menu bar. Rune doesn't provide it on macOS yet, so it is written in
-//! `objc2` (NSStatusItem), from the main thread (ADR 0004).
+//! Greffier's icon in the menu bar, and its application menu (the menu bar's « Greffier » menu).
+//! Rune doesn't provide either on macOS, so they are written in `objc2` (NSStatusItem, NSMenu),
+//! from the main thread (ADR 0004).
 //!
-//! What it shows is computed here, without AppKit ([`menu`]); the macOS adapter
-//! ([`MenubarIcon`]) only displays it and returns the user's [`Choice`]s. Neither the core nor
-//! the Rune UI sees `objc2`.
+//! What they show is computed here, without AppKit ([`menu`], [`app_menu`]); the macOS adapters
+//! ([`MenubarIcon`], [`AppMenu`]) only display it and return the user's [`Choice`]s and
+//! [`AppChoice`]s. Neither the core nor the Rune UI sees `objc2`.
 
 /// What the app tells the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,10 +54,71 @@ pub fn menu(state: State) -> Menu {
         State::Ready { possible } => (Icon::Idle, vec![line("Démarrer l'enregistrement", Choice::Start, possible)]),
         State::Recording { duration } => (Icon::Recording, vec![Line::Info(duration_text(duration)), line("Arrêter l'enregistrement", Choice::Stop, true)]),
     };
-    // Quitting during a recording would cut it off: stop it first.
-    let can_quit = matches!(state, State::Ready { .. });
-    lines.extend([Line::Separator, line("Ouvrir Greffier", Choice::Open, true), Line::Separator, line("Quitter Greffier", Choice::Quit, can_quit)]);
+    lines.extend([Line::Separator, line("Ouvrir Greffier", Choice::Open, true), Line::Separator, line("Quitter Greffier", Choice::Quit, can_quit(state))]);
     Menu { icon, lines }
+}
+
+/// Whether Greffier can be quit: quitting during a recording would cut it off, stop it first.
+fn can_quit(state: State) -> bool {
+    matches!(state, State::Ready { .. })
+}
+
+/// What the user picks in the application menu that Greffier does itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppChoice {
+    /// Opens the settings page, showing the window if it was closed.
+    Settings,
+    Quit,
+}
+
+/// What macOS does itself in the application menu (AppKit's standard actions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standard {
+    /// The About panel: name, version and icon of the app.
+    About,
+    Hide,
+    HideOthers,
+    ShowAll,
+}
+
+/// A key equivalent: ⌘ and `key`, with ⌥ when `option`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub key: char,
+    pub option: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AppLine {
+    /// One of Greffier's choices (greyed out if `active` is false).
+    Choice { text: String, choice: AppChoice, key: Option<Key>, active: bool },
+    /// One of macOS's actions, greyed out by macOS when it can't be done (« Tout afficher » with
+    /// no app hidden).
+    Standard { text: String, action: Standard, key: Option<Key> },
+    /// The Services submenu, which macOS fills.
+    Services(String),
+    Separator,
+}
+
+/// The application menu for a state of the app: the items of every Mac app's, in French, with
+/// « Réglages… ». Quit is greyed out during a recording, as in the menu bar icon's menu.
+pub fn app_menu(state: State) -> Vec<AppLine> {
+    let cmd = |key| Some(Key { key, option: false });
+    let choice = |text: &str, choice, key, active| AppLine::Choice { text: text.into(), choice, key, active };
+    let standard = |text: &str, action, key| AppLine::Standard { text: text.into(), action, key };
+    vec![
+        standard("À propos de Greffier", Standard::About, None),
+        AppLine::Separator,
+        choice("Réglages…", AppChoice::Settings, cmd(','), true),
+        AppLine::Separator,
+        AppLine::Services("Services".into()),
+        AppLine::Separator,
+        standard("Masquer Greffier", Standard::Hide, cmd('h')),
+        standard("Masquer les autres", Standard::HideOthers, Some(Key { key: 'h', option: true })),
+        standard("Tout afficher", Standard::ShowAll, None),
+        AppLine::Separator,
+        choice("Quitter Greffier", AppChoice::Quit, cmd('q'), can_quit(state)),
+    ]
 }
 
 /// The recording's information line: "Enregistrement en cours · 0:12:34".
@@ -68,4 +130,4 @@ pub fn duration_text(duration: f64) -> String {
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::MenubarIcon;
+pub use mac::{AppMenu, MenubarIcon};
