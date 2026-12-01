@@ -7,7 +7,8 @@ use greffier::{App, Page, Period, Tab, period};
 use greffier_core::fake::FakeTrash;
 use greffier_core::search::{Location, SearchResult};
 use greffier_core::{DateTime, Greffier, MeetingId, Stage, Status, demo};
-use rune::{Key, Runtime};
+use rune::color::{srgb_decode, srgb_encode};
+use rune::{Color, ElementInfo, Key, Runtime};
 use support::*;
 
 // --- G1: the sidebar's periods ------------------------------------------------------------------
@@ -49,6 +50,55 @@ fn each_meeting_of_the_sidebar_sits_in_the_section_of_its_period() {
     for (id, section) in expected {
         let row = elements.iter().find(|e| e.key.as_deref() == Some(&format!("m{id}"))).unwrap_or_else(|| panic!("meeting {id} in the sidebar"));
         assert!(row.path.contains(&format!("/sec{section}/")), "meeting {id} belongs to section {section}: {}", row.path);
+    }
+}
+
+/// The contrast ratio (WCAG) of `ink` laid over the opaque `bg`, blended in sRGB as the window does.
+fn contrast(ink: Color, bg: Color) -> f32 {
+    let laid = |i: f32, b: f32| srgb_decode(srgb_encode(i) * ink.a + srgb_encode(b) * (1.0 - ink.a));
+    let ink = Color { r: laid(ink.r, bg.r), g: laid(ink.g, bg.g), b: laid(ink.b, bg.b), a: 1.0 };
+    let (hi, lo) = if ink.luminance() > bg.luminance() { (ink, bg) } else { (bg, ink) };
+    (hi.luminance() + 0.05) / (lo.luminance() + 0.05)
+}
+
+#[test]
+fn a_section_title_is_dimmer_than_its_meetings_in_both_appearances() {
+    let mut rt = app_on(demo_core());
+    let ids: Vec<MeetingId> = state(&mut rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
+    tap(&mut rt, &format!("m{}", ids[1]));
+    let other = format!("/m{}/", ids[2]);
+    let selected = format!("/m{}/", ids[1]);
+    for dark in [false, true] {
+        rt.set_system_dark(dark);
+        // Colours ease to their new value: let them land.
+        wait_for_motion(&mut rt);
+        let elements = rt.elements();
+        // What a text is drawn on: its nearest opaque ancestor (the open meeting's fill is not).
+        let backdrop = |mut i: usize| loop {
+            match elements[i].parent {
+                Some(p) if elements[p].fill.a < 1.0 => i = p,
+                Some(p) => break elements[p].fill,
+                None => panic!("{} lies on nothing opaque", elements[i].path),
+            }
+        };
+        let ink = |what: &str, found: &dyn Fn(&ElementInfo) -> bool| {
+            let i = elements.iter().position(|e| !e.exiting && e.path.contains("/sidebar-list/") && found(e)).unwrap_or_else(|| panic!("{what} in the sidebar"));
+            contrast(elements[i].text_color.unwrap_or_else(|| panic!("{what} has a colour")), backdrop(i))
+        };
+        let in_title = |e: &ElementInfo| e.parent.is_some_and(|p| elements[p].key.as_deref() == Some("section-title"));
+        let title = ink("a section's title", &|e| e.key.is_none() && e.text.is_some() && in_title(e));
+        let count = ink("a section's count", &|e| e.key.as_deref() == Some("count"));
+        let meeting = ink("a meeting's title", &|e| e.key.as_deref() == Some("label") && e.path.contains(&other));
+        let subtitle = ink("a meeting's subtitle", &|e| e.key.as_deref() == Some("subtitle") && e.path.contains(&other));
+        let open = ink("the open meeting's title", &|e| e.key.as_deref() == Some("label") && e.path.contains(&selected));
+
+        let look = if dark { "dark" } else { "light" };
+        assert!(title < meeting, "{look}: a section's title is dimmer than its meetings' titles");
+        assert!(count <= title, "{look}: a section's count is no brighter than its title");
+        assert!(title < subtitle, "{look}: a section's title is dimmer than a meeting's subtitle");
+        assert!(subtitle < meeting, "{look}: a meeting's subtitle is dimmer than its title");
+        assert!(meeting < open, "{look}: the open meeting's title stands out from the others");
+        assert!(title >= 3.0 && count >= 3.0, "{look}: a section's title ({title:.2}:1) and count ({count:.2}:1) stay readable");
     }
 }
 
