@@ -5,23 +5,102 @@
 //! setting from a newer version survives a round trip through this one).
 //!
 //! It is also the only place that knows where the home folder and the app's folder are.
+//!
+//! Only the installed app (an app bundle in `/Applications` or `~/Applications`) lives in the
+//! user's home. Every other build (`cargo run`, `cargo test`, `target/debug/…`, a copied binary or
+//! bundle) lives in its worktree's sandbox, `<worktree>/.sandbox/home`: agents and tests run in
+//! parallel on the user's Mac (docs/agents/isolation.md). `GREFFIER_REAL_HOME=1` opts out.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
 use crate::Settings;
 use crate::adapters::Sources;
 
-/// The user's home folder (`$HOME`).
+/// The home folder Greffier reads and writes: the sandbox's (see [`sandbox`]) or the user's.
 pub fn home() -> PathBuf {
+    sandbox().map(|s| s.join("home")).unwrap_or_else(real_home)
+}
+
+/// The user's real home folder (`$HOME`), sandbox or not: the `claude` CLI and the user's own
+/// files live there.
+pub fn real_home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
+
+/// The worktree's sandbox (`<worktree>/.sandbox`), unless this process is the installed app or
+/// `GREFFIER_REAL_HOME` is `1`.
+pub fn sandbox() -> Option<PathBuf> {
+    static SANDBOX: OnceLock<Option<PathBuf>> = OnceLock::new();
+    SANDBOX
+        .get_or_init(|| {
+            if std::env::var_os("GREFFIER_REAL_HOME").is_some_and(|v| v == "1") {
+                return None;
+            }
+            let exe = std::env::current_exe().ok()?;
+            if installed(&exe, &real_home()) {
+                return None;
+            }
+            // The worktree whose `target/` holds the executable, else the one it was built in.
+            let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            Some(sandbox_of(&exe).unwrap_or_else(|| built_in.canonicalize().unwrap_or(built_in).join(".sandbox")))
+        })
+        .clone()
+}
+
+/// `exe` is the installed app: the executable of an app bundle in `/Applications` or
+/// `<home>/Applications`.
+pub fn installed(exe: &Path, home: &Path) -> bool {
+    let in_bundle = exe.parent().is_some_and(|macos| macos.ends_with("Contents/MacOS")) && exe.ancestors().nth(3).is_some_and(|b| b.extension().is_some_and(|e| e == "app"));
+    let bundle_folder = exe.ancestors().nth(4);
+    in_bundle && bundle_folder.is_some_and(|f| f == Path::new("/Applications") || f == home.join("Applications"))
+}
+
+/// `<worktree>/.sandbox` when `exe` lies in `<worktree>/target/`, a cargo build of the repository
+/// (the worktree holds a `Cargo.toml`).
+pub fn sandbox_of(exe: &Path) -> Option<PathBuf> {
+    let target = exe.ancestors().find(|a| a.file_name().is_some_and(|n| n == "target") && a.parent().is_some_and(|w| w.join("Cargo.toml").is_file()))?;
+    Some(target.parent()?.join(".sandbox"))
+}
+
+/// The sandbox's app folder made usable: the heavy resources (`models`, `python`) are links to
+/// the real app folder's, the lexicon a copy of the user's. Does nothing outside the sandbox;
+/// returns the sandbox.
+pub fn prepare_sandbox() -> std::io::Result<Option<PathBuf>> {
+    let Some(sandbox) = sandbox() else { return Ok(None) };
+    prepare_app_folder(&app_folder(), &real_home().join(APP_FOLDER))?;
+    Ok(Some(sandbox))
+}
+
+/// Links `models` and `python` of `real` into `app` and copies its lexicon, leaving what `app`
+/// already has.
+pub fn prepare_app_folder(app: &Path, real: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(app)?;
+    for shared in ["models", "python"] {
+        let (from, to) = (real.join(shared), app.join(shared));
+        if from.is_dir() && to.symlink_metadata().is_err() {
+            std::os::unix::fs::symlink(&from, &to)?;
+        }
+    }
+    let (from, to) = (real.join(LEXICON), app.join(LEXICON));
+    if from.is_file() && !to.exists() {
+        std::fs::copy(&from, &to)?;
+    }
+    Ok(())
+}
+
+/// The app's folder, relative to the home folder.
+const APP_FOLDER: &str = "Library/Application Support/Greffier";
+
+/// The user's lexicon, in the app's folder (see `lexicon::install`).
+const LEXICON: &str = "lexique.md";
 
 /// The app's folder: `~/Library/Application Support/Greffier` (models, private Python,
 /// lexicon, search cache, settings).
 pub fn app_folder() -> PathBuf {
-    home().join("Library/Application Support/Greffier")
+    home().join(APP_FOLDER)
 }
 
 /// The meetings folder suggested on first launch.

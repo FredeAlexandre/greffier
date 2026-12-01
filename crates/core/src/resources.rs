@@ -304,6 +304,15 @@ impl Shared {
     }
 }
 
+/// An installation refused at once, with its reason.
+struct Refused(Option<String>);
+
+impl crate::adapters::Task<()> for Refused {
+    fn poll(&mut self, _elapsed: f64) -> TaskProgress<()> {
+        TaskProgress::Failed(self.0.take().unwrap_or_default())
+    }
+}
+
 /// The app's resources adapter, over an app folder and a catalogue.
 pub struct AppResources {
     shared: Rc<RefCell<Shared>>,
@@ -323,6 +332,12 @@ impl Resources for AppResources {
     }
 
     fn install(&mut self) -> BoxedTask<()> {
+        // In a worktree's sandbox, `models` and `python` link to the user's real ones: installing
+        // would rewrite the user's resources from a branch's code (docs/agents/isolation.md).
+        let root = self.shared.borrow().root.clone();
+        if ["models", "python"].iter().any(|r| root.join(r).is_symlink()) {
+            return Box::new(Refused(Some("Les ressources sont partagées avec l'app installée : installe-les depuis Greffier.app.".into())));
+        }
         Box::new(Installation::start(self.shared.clone(), true))
     }
 

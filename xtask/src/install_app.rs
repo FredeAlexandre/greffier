@@ -31,10 +31,39 @@ pub fn main(args: &[String]) -> Result<()> {
         }
     }
 
-    let keychain = keychain();
-    let identity = match identity_hash(&keychain)? {
-        Some(identity) => identity,
-        None => create_identity(&keychain)?,
+    let target = root().join("target");
+    let app = signed_bundle(binary, &target, Signer::Dev)?;
+    install(&app)?;
+    // A second Greffier.app in target/ would be one more app for Spotlight and Launch Services.
+    let _ = std::fs::remove_dir_all(&app);
+    if !no_launch {
+        launch()?;
+    }
+    println!("{} installed ({IDENTITY}).", live().display());
+    Ok(())
+}
+
+/// Who signs a bundle.
+pub enum Signer {
+    /// The "Greffier Dev" identity of the login keychain: what macOS ties the user's permissions to.
+    Dev,
+    /// An ad hoc signature, without the keychain (so without a password prompt): enough for the VM,
+    /// whose permissions are granted to the bundle identifier.
+    AdHoc,
+}
+
+/// Builds `Greffier.app` in `dir` (release build unless `binary` is given) and signs it: what
+/// `install-app` installs (`Signer::Dev`), and what `vm run --app` installs in the VM.
+pub fn signed_bundle(binary: Option<PathBuf>, dir: &Path, signer: Signer) -> Result<PathBuf> {
+    let identity = match signer {
+        Signer::AdHoc => "-".to_string(),
+        Signer::Dev => {
+            let keychain = keychain();
+            match identity_hash(&keychain)? {
+                Some(identity) => identity,
+                None => create_identity(&keychain)?,
+            }
+        }
     };
     let binary = match binary {
         Some(binary) => binary,
@@ -43,22 +72,21 @@ pub fn main(args: &[String]) -> Result<()> {
     if std::fs::metadata(&binary).map(|m| m.permissions().mode() & 0o111 == 0).unwrap_or(true) {
         return Err(Failure(format!("no executable at {}", binary.display())));
     }
-    let target = root().join("target");
-    let uv = fetch_uv(&target)?;
+    let uv = fetch_uv(&root().join("target"))?;
     step("Building the bundle");
-    let app = target.join(format!("{NAME}.app"));
-    let entitlements = target.join(format!("{NAME}.entitlements"));
+    std::fs::create_dir_all(dir)?;
+    let app = dir.join(format!("{NAME}.app"));
+    let entitlements = dir.join(format!("{NAME}.entitlements"));
     let _ = std::fs::remove_dir_all(&app);
     write_bundle(&app, &binary, &project_version()?, Some(&uv))?;
     write_entitlements(&entitlements)?;
     sign(&app, &entitlements, &identity)?;
-    install(&app)?;
-    if !no_launch {
-        launch()?;
-    }
-    println!("{} installed ({identity}).", live().display());
-    Ok(())
+    let _ = std::fs::remove_file(&entitlements);
+    Ok(app)
 }
+
+/// The bundle identifier, which the VM image grants the capture permissions to.
+pub const BUNDLE_IDENTIFIER: &str = BUNDLE_ID;
 
 // --- The bundle --------------------------------------------------------------------------------
 
@@ -241,7 +269,11 @@ fn create_identity(keychain: &Path) -> Result<String> {
 }
 
 fn sign(app: &Path, entitlements: &Path, identity: &str) -> Result<()> {
-    step(&format!("Signing with \"{IDENTITY}\" ({identity})"));
+    if identity == "-" {
+        step("Signing ad hoc");
+    } else {
+        step(&format!("Signing with \"{IDENTITY}\" ({identity})"));
+    }
     let codesign = |extra: &[&std::ffi::OsStr], path: &Path| {
         let mut args: Vec<&std::ffi::OsStr> = vec!["--force".as_ref(), "--options".as_ref(), "runtime".as_ref(), "--timestamp=none".as_ref()];
         args.extend_from_slice(extra);

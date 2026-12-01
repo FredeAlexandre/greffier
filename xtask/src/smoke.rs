@@ -52,6 +52,11 @@ pub fn main(args: &[String]) -> Result<()> {
     }
     let chosen: Vec<&Suite> = SUITES.iter().filter(|s| only.as_deref().map_or(s.name != "claude" || with_claude, |o| o == s.name)).collect();
 
+    // The tests run from target/, so in this worktree's sandbox: its app folder links to the real
+    // models and Python.
+    if let Some(sandbox) = greffier_core::settings::prepare_sandbox()? {
+        step(&format!("Sandbox: {}", sandbox.display()));
+    }
     let mut outcomes = Vec::new();
     for suite in &chosen {
         step(&format!("Smoke tests: {} ({})", suite.name, suite.test));

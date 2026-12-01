@@ -26,10 +26,10 @@ const FRENCH: [&str; 30] = [
 #[test]
 #[ignore = "real Mac: whisper large-v3 on a real meeting excerpt (cargo xtask smoke)"]
 fn whisper_transcribes_an_excerpt_into_timed_french_words() {
-    let app = greffier_core::resources::app_folder();
+    let app = app_folder();
     for model in [WHISPER_MODEL, VAD_MODEL] {
         if !app.join(model).is_file() {
-            return skip(&format!("{} is not installed: launch Greffier once to install its resources", app.join(model).display()));
+            return skip(&format!("{} is not installed: the sandbox links to the real app folder, where the user installs resources from the installed app", app.join(model).display()));
         }
     }
     let Some(excerpt) = Excerpt::cut("whisper") else { return };
@@ -61,13 +61,13 @@ fn whisper_transcribes_an_excerpt_into_timed_french_words() {
 #[test]
 #[ignore = "real Mac: pyannote in the private Python on a real meeting excerpt (cargo xtask smoke)"]
 fn pyannote_splits_an_excerpt_between_the_two_requested_speakers() {
-    let app = greffier_core::resources::app_folder();
+    let app = app_folder();
     let engine = PyannoteDiarizer::from_app(&app);
     if !greffier_tools::mac::python(&engine.python).is_file() {
-        return skip(&format!("the private Python is not installed in {}: launch Greffier once to install its resources", engine.python.display()));
+        return skip(&format!("the private Python is not installed in {}: the sandbox links to the real app folder, where the user installs resources from the installed app", engine.python.display()));
     }
     if !app.join(PYANNOTE_MODEL).is_dir() {
-        return skip(&format!("{} is not installed: launch Greffier once to install its resources", app.join(PYANNOTE_MODEL).display()));
+        return skip(&format!("{} is not installed: the sandbox links to the real app folder, where the user installs resources from the installed app", app.join(PYANNOTE_MODEL).display()));
     }
     let Some(excerpt) = Excerpt::cut("pyannote") else { return };
 
@@ -125,7 +125,7 @@ struct Excerpt {
 impl Excerpt {
     /// `None` (and says why) if the meeting or ffmpeg is missing.
     fn cut(name: &str) -> Option<Excerpt> {
-        let media = std::env::var_os("GREFFIER_SMOKE_AUDIO").map(PathBuf::from).unwrap_or_else(|| greffier_core::settings::home().join("Bench-Transcription/audio/A.wav"));
+        let media = std::env::var_os("GREFFIER_SMOKE_AUDIO").map(PathBuf::from).unwrap_or_else(|| greffier_core::settings::real_home().join("Bench-Transcription/audio/A.wav"));
         if !media.is_file() {
             skip(&format!("no meeting to transcribe at {}: set GREFFIER_SMOKE_AUDIO=<media of a meeting with at least two people>", media.display()));
             return None;
@@ -166,4 +166,13 @@ fn skip(why: &str) {
 fn program(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
     path.into_iter().chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from)).map(|d| d.join(name)).find(|p: &PathBuf| Path::is_file(p))
+}
+
+/// The app folder, the sandbox's made ready when the tests run from `target/` (links to the real
+/// models and Python).
+fn app_folder() -> PathBuf {
+    if let Err(e) = greffier_core::settings::prepare_sandbox() {
+        eprintln!("sandbox: {e}");
+    }
+    greffier_core::resources::app_folder()
 }
