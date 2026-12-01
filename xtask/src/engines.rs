@@ -42,19 +42,24 @@ fn locks_folder() -> Result<PathBuf> {
     Ok(folder)
 }
 
-/// Waits for one of `slots` lock files in `folder`, and holds it as long as the file is open
-/// (the lock goes with the process, even if it is killed).
+/// Waits for one of `slots` engine lock files in `folder`, and holds it as long as the file is
+/// open (the lock goes with the process, even if it is killed).
 pub fn take_slot(folder: &std::path::Path, slots: usize) -> Result<(usize, File)> {
+    take_named_slot(folder, "engines", slots)
+}
+
+/// Waits for one of the `slots` lock files `<name>-<n>.lock` in `folder` (see [`take_slot`]).
+pub fn take_named_slot(folder: &std::path::Path, name: &str, slots: usize) -> Result<(usize, File)> {
     let mut told = false;
     loop {
         for slot in 0..slots {
-            let file = File::create(folder.join(format!("engines-{slot}.lock")))?;
+            let file = File::create(folder.join(format!("{name}-{slot}.lock")))?;
             if file.try_lock().is_ok() {
                 return Ok((slot, file));
             }
         }
         if !told {
-            eprintln!("engines: the {slots} slots are taken by other agents, waiting…");
+            eprintln!("{name}: the {slots} slot(s) are taken by other agents, waiting…");
             told = true;
         }
         std::thread::sleep(Duration::from_millis(500));

@@ -42,6 +42,18 @@ permissions for the app that runs them (Terminal, the IDE), ffmpeg, the installe
 meeting's audio (`GREFFIER_SMOKE_AUDIO`, default `~/Bench-Transcription/audio/A.wav`); a missing
 prerequisite is skipped and listed in the summary.
 
+## The macOS VM
+
+Checks that need macOS itself (a window, the Dock, the menu bar, real capture) run in a throwaway
+macOS 27 virtual machine instead of on your desktop (docs/agents/isolation.md). Set it up once:
+
+```sh
+brew install openai/tools/tart
+tart clone ghcr.io/cirruslabs/macos-golden-gate-base:latest greffier-base   # about 38 GB
+cargo xtask vm image                  # greffier-qa: BlackHole, Greffier's capture permissions (~1.5 min)
+cargo xtask vm run --app -- <command> # a fresh clone per run, with this checkout's Greffier.app
+```
+
 ## Install the app
 
 ```sh

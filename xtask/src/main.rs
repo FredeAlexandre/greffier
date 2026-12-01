@@ -8,6 +8,7 @@
 //!     cargo xtask sandbox [--reset] [--seed fixtures|PATH]
 //!     cargo xtask engines -- <command>
 //!     cargo xtask snap-diff [--base REV] [--scene NAME]… [--theme light|dark] [--size WxH]
+//!     cargo xtask vm image | vm run [--app] [--dir PATH] -- <command>
 //!
 //! (`cargo xtask` is an alias defined in `.cargo/config.toml`.) The pinned versions and sha256s are
 //! read from the crates that use them, never copied here.
@@ -19,6 +20,7 @@ mod publish_pyannote;
 mod sandbox;
 mod smoke;
 mod snap_diff;
+mod vm;
 mod vendor_whisper;
 
 use std::ffi::OsStr;
@@ -37,7 +39,9 @@ const USAGE: &str = "usage:
     cargo xtask sandbox [--reset] [--seed fixtures|PATH]    ready this worktree's sandbox home (.sandbox/home), seed its meetings
     cargo xtask engines -- <command>                        run a command using whisper, pyannote or claude once an engine slot is free
     cargo xtask snap-diff [--base REV] [--scene NAME]… [--theme light|dark] [--size WxH]
-                                                            render the headless scenes here and on REV (origin/main), report the diffs";
+                                                            render the headless scenes here and on REV (origin/main), report the diffs
+    cargo xtask vm image                                    build the greffier-qa macOS VM image (once, from greffier-base)
+    cargo xtask vm run [--app] [--dir PATH] -- <command>    run a command in a throwaway clone of it (--app: with this worktree's Greffier.app)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
         "sandbox" => sandbox::main(rest),
         "engines" => engines::main(rest),
         "snap-diff" => snap_diff::main(rest),
+        "vm" => vm::main(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
