@@ -402,6 +402,15 @@ impl App {
         self.seek(t);
         self.play();
     }
+    /// Moves playback `by` seconds, from the −10 s and +10 s buttons. A click leaves nothing
+    /// focused, so Space plays or pauses at once rather than pressing the button again; pressed
+    /// with Space, the button keeps focus and Space skips again.
+    pub fn skip(&mut self, by: f64, tx: &mut Tx) {
+        self.seek(self.pos + by);
+        if !tx.by_keys() {
+            tx.blur();
+        }
+    }
     fn play(&mut self) {
         // A video the player cannot open ignores `play`: say why rather than flicker.
         if let Some(PlayerState::Failed(e)) = self.player().map(Player::state) {
