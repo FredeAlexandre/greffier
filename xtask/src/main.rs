@@ -4,10 +4,12 @@
 //!     cargo xtask vendor-whisper
 //!     cargo xtask publish-pyannote <pyannote-community-1 folder>
 //!     cargo xtask smoke [--with-claude] [--only capture|engines|claude]
+//!     cargo xtask bench [--only TEXT] [--upload]
 //!
 //! (`cargo xtask` is an alias defined in `.cargo/config.toml`.) The pinned versions and sha256s are
 //! read from the crates that use them, never copied here.
 
+mod bench;
 mod install_app;
 mod publish_pyannote;
 mod smoke;
@@ -24,7 +26,8 @@ const USAGE: &str = "usage:
     cargo xtask install-app [--binary PATH] [--no-launch]   build, sign and install Greffier.app
     cargo xtask vendor-whisper                              copy the pinned whisper.cpp sources into crates/engines/whisper.cpp/
     cargo xtask publish-pyannote <folder>                   publish the pyannote-community-1 release
-    cargo xtask smoke [--with-claude] [--only SUITE]        run the ignored tests against the real Mac (capture, engines; claude costs tokens)";
+    cargo xtask smoke [--with-claude] [--only SUITE]        run the ignored tests against the real Mac (capture, engines; claude costs tokens)
+    cargo xtask bench [--only TEXT] [--upload]              run the benchmark scenarios (time, heap), send them to Bencher";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +40,7 @@ fn main() -> ExitCode {
         "vendor-whisper" => vendor_whisper::main(rest),
         "publish-pyannote" => publish_pyannote::main(rest),
         "smoke" => smoke::main(rest),
+        "bench" => bench::main(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;

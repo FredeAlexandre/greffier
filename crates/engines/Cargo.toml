@@ -16,3 +16,11 @@ objc2-core-media = { version = "0.3", default-features = false, features = ["std
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"] }
+
+[dev-dependencies]
+greffier-measure = { path = "../measure" }
+
+# Benchmarks: `cargo xtask bench` (docs/agents/benchmarks.md).
+[[bench]]
+name = "resampling"
+harness = false

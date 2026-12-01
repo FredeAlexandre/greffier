@@ -28,6 +28,7 @@ cargo run            # the window (first build: ~2 min)
 cargo test           # the core on its fake adapters, the UI driven headless (crates/app/tests), the rest
 cargo xtask smoke    # the real adapters on this Mac: capture (records 5 s, plays a tone), whisper, pyannote
 cargo xtask smoke --with-claude   # and the review and summary by `claude` (costs Claude tokens)
+cargo xtask bench    # the benchmark scenarios (time, heap): docs/agents/benchmarks.md
 ```
 
 The smoke tests are `#[ignore]`d by `cargo test` (and CI). They need the screen and microphone

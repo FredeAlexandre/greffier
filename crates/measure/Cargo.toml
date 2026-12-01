@@ -1,0 +1,9 @@
+[package]
+name = "greffier-measure"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Measures for Greffier's tests and benchmarks (never in the app): the heap a piece of code uses, its duration, written for Bencher."
+
+[dependencies]
+serde_json = "1"

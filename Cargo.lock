@@ -1244,11 +1244,19 @@ version = "0.0.1"
 dependencies = [
  "cc",
  "greffier-core",
+ "greffier-measure",
  "greffier-tools",
  "objc2 0.6.5",
  "objc2-av-foundation",
  "objc2-core-media",
  "objc2-foundation 0.3.2",
+ "serde_json",
+]
+
+[[package]]
+name = "greffier-measure"
+version = "0.0.1"
+dependencies = [
  "serde_json",
 ]
 
