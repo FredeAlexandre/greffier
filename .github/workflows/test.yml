@@ -30,3 +30,5 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
       - run: cargo test --workspace --locked
+      # The benchmarks run on the developer's machine (cargo xtask bench); here they only have to build.
+      - run: cargo check --workspace --bench '*' --locked
