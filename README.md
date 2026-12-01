@@ -31,6 +31,12 @@ cargo xtask smoke --with-claude   # and the review and summary by `claude` (cost
 cargo xtask bench    # the benchmark scenarios (time, heap): docs/agents/benchmarks.md
 ```
 
+Except the installed app, every build (`cargo run`, the tests) keeps its settings, meetings and
+caches in this worktree's sandbox, `.sandbox/home`, not in your home folder: agents work in
+parallel on this Mac (docs/agents/isolation.md). The sandbox's app folder links to your real models
+and Python, which it uses but never installs; `cargo xtask sandbox --seed fixtures` gives it
+meetings. `GREFFIER_REAL_HOME=1 cargo run` opens your real meetings and settings.
+
 The smoke tests are `#[ignore]`d by `cargo test` (and CI). They need the screen and microphone
 permissions for the app that runs them (Terminal, the IDE), ffmpeg, the installed resources and a
 meeting's audio (`GREFFIER_SMOKE_AUDIO`, default `~/Bench-Transcription/audio/A.wav`); a missing
@@ -100,6 +106,8 @@ Scenes render a screen of the app on demo data, to look at it:
 ```sh
 target/debug/greffier --list-scenes
 target/debug/greffier --snap out.png --scene meeting --theme dark
+target/debug/greffier --scene meeting --script input.json --video out.mp4 --keys   # replays input
+cargo xtask snap-diff                 # every scene here and on origin/main, with diff images
 ```
 
 What the UI does is tested in `crates/app/tests/` (the app driven without a window, see
