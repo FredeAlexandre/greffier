@@ -233,3 +233,18 @@ fn without_claude_transcription_proceeds_but_review_waits() {
     assert_eq!(stages, [Stage::Transcription]);
     assert_eq!(bench.meeting(id).status, Status::Failed { stage: Stage::Review, message: "Ressources manquantes : Claude Code.".into() });
 }
+
+#[test]
+fn installing_through_the_sandbox_links_is_refused() {
+    // A worktree's sandbox: `models` links to the user's real resources (docs/agents/isolation.md).
+    let real = AppFolder::new();
+    let app = AppFolder::new();
+    std::fs::create_dir_all(real.0.join("models")).unwrap();
+    std::fs::create_dir_all(&app.0).unwrap();
+    std::os::unix::fs::symlink(real.0.join("models"), app.0.join("models")).unwrap();
+
+    let mut bench = bench_on(&app.0, tools());
+    let events = install_to_completion(&mut bench);
+    assert!(events.iter().any(|e| matches!(e, Event::InstallationFailed(m) if m.contains("app installée"))), "{events:?}");
+    assert_eq!(std::fs::read_dir(real.0.join("models")).unwrap().count(), 0, "nothing written into the real resources");
+}

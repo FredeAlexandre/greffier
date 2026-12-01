@@ -3,3 +3,6 @@
 /--*
 # Gridlines captures (the /gridlines alignment skill).
 /.gridlines
+
+# Each worktree's sandbox: the home folder of builds run from target/ (docs/agents/isolation.md).
+/.sandbox

@@ -17,10 +17,19 @@ pub fn remembered() -> PersistedSettings {
 
 /// The chosen meetings folder, if one was chosen.
 pub fn meetings_folder() -> Option<PathBuf> {
-    match std::env::var_os("GREFFIER_FOLDER") {
-        Some(d) => Some(PathBuf::from(d)),
+    match std::env::var_os("GREFFIER_FOLDER").map(PathBuf::from) {
+        Some(d) if outside_sandbox(&d) => {
+            eprintln!("greffier: GREFFIER_FOLDER {} ignored: outside the sandbox (GREFFIER_REAL_HOME=1 to open it)", d.display());
+            remembered().meetings_folder
+        }
+        Some(d) => Some(d),
         None => remembered().meetings_folder,
     }
+}
+
+/// In the sandbox, `folder` lies outside it: the user's meetings, or another worktree's.
+fn outside_sandbox(folder: &Path) -> bool {
+    settings::sandbox().is_some_and(|s| !folder.starts_with(&s) && !folder.canonicalize().is_ok_and(|f| s.canonicalize().is_ok_and(|s| f.starts_with(s))))
 }
 
 /// Remembers the meetings folder (and creates it if it does not exist); with `GREFFIER_FOLDER`,

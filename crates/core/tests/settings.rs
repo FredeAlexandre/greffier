@@ -133,6 +133,70 @@ fn core_reads_the_lexicon_and_its_people() {
 }
 
 #[test]
+fn a_build_in_a_worktrees_target_lives_in_its_sandbox() {
+    let worktree = AppFolder::new("worktree");
+    std::fs::create_dir_all(worktree.0.join("target/debug/deps")).unwrap();
+    std::fs::write(worktree.0.join("Cargo.toml"), "[workspace]\n").unwrap();
+    let sandbox = Some(worktree.0.join(".sandbox"));
+    assert_eq!(settings::sandbox_of(&worktree.0.join("target/debug/greffier")), sandbox);
+    assert_eq!(settings::sandbox_of(&worktree.0.join("target/debug/deps/settings-0123abcd")), sandbox);
+    // Outside a cargo build of a repository: `sandbox` falls back on the worktree it was built in.
+    assert_eq!(settings::sandbox_of(std::path::Path::new("/Applications/Greffier.app/Contents/MacOS/greffier")), None);
+    assert_eq!(settings::sandbox_of(&worktree.0.join("elsewhere/target/greffier")), None);
+}
+
+#[test]
+fn only_the_app_bundle_in_applications_is_the_installed_app() {
+    let home = std::path::Path::new("/Users/someone");
+    let installed = |p: &str| settings::installed(std::path::Path::new(p), home);
+    assert!(installed("/Applications/Greffier.app/Contents/MacOS/greffier"));
+    assert!(installed("/Users/someone/Applications/Greffier.app/Contents/MacOS/greffier"));
+    // The bundle install-app stages in target/, a copy in a scratchpad, a bare binary: sandboxed.
+    assert!(!installed("/Users/someone/greffier/target/Greffier.app/Contents/MacOS/greffier"));
+    assert!(!installed("/private/tmp/scratchpad/Greffier.app/Contents/MacOS/greffier"));
+    assert!(!installed("/Applications/greffier"));
+    assert!(!installed("/Applications/Other/Greffier.app/Contents/MacOS/greffier"));
+}
+
+#[test]
+fn this_test_runs_in_its_worktrees_sandbox() {
+    let worktree = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let sandbox = settings::sandbox().map(|s| s.canonicalize().unwrap_or(s));
+    if std::env::var_os("GREFFIER_REAL_HOME").is_some_and(|v| v == "1") {
+        assert_eq!(sandbox, None);
+    } else {
+        assert_eq!(sandbox.map(|s| s.parent().unwrap().to_path_buf()), Some(worktree));
+        assert!(settings::home().ends_with(".sandbox/home"));
+    }
+}
+
+#[test]
+fn the_sandbox_shares_the_heavy_resources_and_copies_the_lexicon() {
+    let real = AppFolder::new("real");
+    let app = AppFolder::new("sandboxed");
+    std::fs::create_dir_all(real.0.join("models")).unwrap();
+    std::fs::create_dir_all(real.0.join("python")).unwrap();
+    std::fs::write(real.0.join("lexique.md"), "# Lexique\n").unwrap();
+
+    settings::prepare_app_folder(&app.0, &real.0).unwrap();
+    for shared in ["models", "python"] {
+        assert_eq!(std::fs::read_link(app.0.join(shared)).unwrap(), real.0.join(shared));
+    }
+    assert!(!app.0.join("lexique.md").symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(app.0.join("lexique.md")).unwrap(), "# Lexique\n");
+
+    // Again: what the sandbox already has stays (its own lexicon), nothing fails.
+    std::fs::write(app.0.join("lexique.md"), "# Mien\n").unwrap();
+    settings::prepare_app_folder(&app.0, &real.0).unwrap();
+    assert_eq!(std::fs::read_to_string(app.0.join("lexique.md")).unwrap(), "# Mien\n");
+
+    // Without real resources (a fresh Mac), nothing to link.
+    let bare = AppFolder::new("bare");
+    settings::prepare_app_folder(&bare.0, &real.0.join("missing")).unwrap();
+    assert!(bare.0.join("models").symlink_metadata().is_err());
+}
+
+#[test]
 fn app_folder_is_in_the_users_library() {
     assert_eq!(settings::app_folder(), settings::home().join("Library/Application Support/Greffier"));
     assert_eq!(settings::suggested_folder(), settings::home().join("Documents/Réunions"));

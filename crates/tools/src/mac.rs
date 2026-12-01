@@ -175,7 +175,7 @@ fn output_of(program: &Path, arguments: &[&str], timeout: Duration) -> Result<(b
 /// The `claude` CLI: an app launched from the Finder does not have the terminal's PATH, so we look
 /// where its installers put it before the PATH.
 pub(crate) fn find_claude() -> Option<PathBuf> {
-    let home = greffier_core::settings::home();
+    let home = greffier_core::settings::real_home();
     let known = [home.join(".local/bin/claude"), home.join(".claude/local/claude"), "/opt/homebrew/bin/claude".into(), "/usr/local/bin/claude".into()];
     let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.join("claude")).collect::<Vec<_>>()).unwrap_or_default();
     known.into_iter().chain(path).find(|p| p.is_file())

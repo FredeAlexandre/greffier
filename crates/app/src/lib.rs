@@ -730,9 +730,25 @@ impl App {
     }
 }
 
-/// The prototype's meetings folder: a temporary directory, emptied at each launch.
+/// The prototype's meetings folder: a temporary directory of this process, empty.
 fn prototype_folder() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("greffier-prototype");
+    process_temp("greffier-prototype")
+}
+
+/// An empty temporary folder of this process, `<tmp>/<name>-<pid>`: headless runs of several
+/// agents at once each get their own (docs/agents/isolation.md). Those left by launches more than a
+/// day old are removed.
+fn process_temp(name: &str) -> std::path::PathBuf {
+    let tmp = std::env::temp_dir();
+    let prefix = format!("{name}-");
+    for e in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
+        let file = e.file_name();
+        let stale = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86_400));
+        if file.to_string_lossy().strip_prefix(&prefix).is_some_and(|pid| !pid.is_empty() && pid.chars().all(|c| c.is_ascii_digit())) && stale {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let dir = tmp.join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -765,6 +781,14 @@ fn init() -> App {
     // Headless (scenes, snapshots), the app starts from the fake data: deterministic rendering,
     // and never a write to the real meetings folder or to the app folder.
     let live = !rune::is_headless();
+    if live {
+        // Run from the repository's `target/`: the worktree's sandbox, never the user's data.
+        match greffier_core::settings::prepare_sandbox() {
+            Ok(Some(sandbox)) => eprintln!("greffier: sandbox {} (GREFFIER_REAL_HOME=1 for your real data)", sandbox.display()),
+            Ok(None) => {}
+            Err(e) => eprintln!("greffier: sandbox: {e}"),
+        }
+    }
     let folder = if live { settings::meetings_folder() } else { None };
     let (mut core, page) = match &folder {
         _ if !live => (prototype(), Page::Overview),
@@ -1283,8 +1307,7 @@ fn scene_import(s: &mut App) {
     scene_folder(s);
     s.page = Page::Overview;
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder/2026-11-18 09h15 - Réunion");
-    let dir = std::env::temp_dir().join("greffier-prototype-import");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = process_temp("greffier-prototype-import");
     let _ = std::fs::create_dir_all(&dir);
     let media = dir.join("Point banc de test.mp4");
     let transcription = dir.join("Point banc de test.json");
