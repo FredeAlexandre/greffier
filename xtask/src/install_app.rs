@@ -53,6 +53,8 @@ pub fn main(args: &[String]) -> Result<()> {
     write_entitlements(&entitlements)?;
     sign(&app, &entitlements, &identity)?;
     install(&app)?;
+    // A second Greffier.app in target/ would be one more app for Spotlight and Launch Services.
+    let _ = std::fs::remove_dir_all(&app);
     if !no_launch {
         launch()?;
     }
