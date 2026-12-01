@@ -1,13 +1,15 @@
-//! Regressions of the cycle 1 QA: each test replays a UI bug fixed during the QA as the user met
-//! it, and fails with the fix taken out. The commit (and issue) of the fix is named on each test.
+//! Regressions of the cycle 1 QA and since: each test replays a UI bug as the user met it, and
+//! fails with the fix taken out. The commit (and issue) of the fix is named on each test. A few
+//! reference tests, which say so, pin the behaviour without the bug's condition that a
+//! regression test must match: they pass without the fix.
 
 mod support;
 
 use greffier::{App, Page, Tab};
 use greffier_core::adapters::{Permission, PermissionState, Permissions};
 use greffier_core::fake::FakeCapture;
-use greffier_core::{Greffier, MeetingId, Status, demo};
-use rune::{Key, Runtime, Shortcut};
+use greffier_core::{Command, Greffier, MeetingId, Stage, Status, demo};
+use rune::{Key, MediaSource, PlayerState, Runtime, Shortcut};
 use rune_kit::ShortcutRecorderState;
 use support::*;
 
@@ -281,4 +283,137 @@ fn an_interrupted_recording_can_be_processed_from_its_page() {
     tap(&mut rt, "process");
 
     assert!(status(&mut rt, id).as_ref().and_then(queued_at).is_some(), "the interrupted recording is processed");
+}
+
+// --- The player after a rename ----------------------------------------------------------------
+
+/// The core tests' sample meetings, on disk, with the meeting to process (recording and
+/// transcription, no summary) open from the sidebar, and its player at 5 s, paused.
+fn meeting_with_a_recording_open_at_five_seconds() -> (Runtime<App>, MeetingId) {
+    let mut rt = app_on(Greffier::open(fixtures_folder(), demo::adapters()));
+    let id = state(&mut rt, |s| {
+        s.core.meetings().iter().find(|m| m.summary.is_empty() && !m.utterances.is_empty() && s.core.recording_file(m.id).is_some()).expect("a meeting to process with a recording").id
+    });
+    tap(&mut rt, &format!("m{id}"));
+    wait_for_motion(&mut rt);
+    rt.update(|s, _| s.seek(5.0));
+    settle(&mut rt);
+    (rt, id)
+}
+
+/// The open meeting's player plays its recording as it is now on disk.
+fn assert_player_on_the_recording(rt: &mut Runtime<App>, id: MeetingId) {
+    state(rt, |s| {
+        let file = s.core.recording_file(id).expect("the recording, renamed with its folder");
+        let player = s.player().expect("the open meeting has its player");
+        assert_eq!(player.source(), &MediaSource::File(file), "the player follows the renamed recording");
+        assert!(!matches!(player.state(), PlayerState::Failed(_)), "the player can read the recording: {:?}", player.state());
+    });
+}
+
+/// #42: a title changed by hand while the meeting's page was open left its player on the
+/// recording's old path: the next « Lire » failed with « Impossible de lire l'enregistrement de
+/// cette réunion. » until the page was left.
+#[test]
+fn a_meeting_renamed_by_hand_while_its_page_is_open_plays_its_renamed_recording_from_where_it_was() {
+    let (mut rt, id) = meeting_with_a_recording_open_at_five_seconds();
+    let before = state(&mut rt, |s| s.core.recording_file(id).expect("the recording"));
+
+    rt.update(move |s, _| s.command(Command::ChangeTitle { meeting: id, title: "Environnement démo".into() }));
+    settle(&mut rt);
+
+    assert_ne!(state(&mut rt, |s| s.core.recording_file(id)), Some(before), "the recording moved with the title");
+    assert_player_on_the_recording(&mut rt, id);
+    state(&mut rt, |s| {
+        let player = s.player().expect("the player");
+        assert!((player.time() - 5.0).abs() < 0.05, "the position is kept: {}", player.time());
+        assert!((s.pos - 5.0).abs() < 0.05, "the page's position is kept: {}", s.pos);
+        assert!(!player.is_playing() && !s.playing, "paused, it stays paused");
+    });
+}
+
+/// #42: renamed by hand during playback, the meeting goes on playing its renamed recording.
+#[test]
+fn a_meeting_renamed_by_hand_during_playback_goes_on_playing() {
+    let (mut rt, id) = meeting_with_a_recording_open_at_five_seconds();
+    press(&mut rt, key(' '));
+    assert!(state(&mut rt, |s| s.playing), "space plays");
+
+    rt.update(move |s, _| s.command(Command::ChangeTitle { meeting: id, title: "Environnement démo".into() }));
+    settle(&mut rt);
+
+    assert_player_on_the_recording(&mut rt, id);
+    state(&mut rt, |s| {
+        let player = s.player().expect("the player");
+        assert!(player.is_playing() && s.playing, "playback goes on");
+        assert!(player.time() >= 5.0 - 0.05, "from where it was, not from the start: {}", player.time());
+    });
+}
+
+/// #42, as it was met: the summary that lands while the meeting's page is open gives its title
+/// to the meeting, which renames the folder and the recording; the player follows.
+#[test]
+fn a_meeting_renamed_by_its_summary_while_its_page_is_open_plays_its_renamed_recording_from_where_it_was() {
+    let (mut rt, id) = meeting_with_a_recording_open_at_five_seconds();
+    let before = state(&mut rt, |s| s.core.recording_file(id).expect("the recording"));
+    tap(&mut rt, "process");
+    let all_stages: f64 = Stage::ALL.into_iter().map(demo::simulated_duration).sum();
+    wait(&mut rt, all_stages + 1.0);
+    assert_eq!(status(&mut rt, id), Some(Status::Done), "the summary is ready");
+    assert_ne!(state(&mut rt, |s| s.core.recording_file(id)), Some(before), "the summary's title renamed the recording");
+
+    assert_player_on_the_recording(&mut rt, id);
+    state(&mut rt, |s| {
+        let player = s.player().expect("the player");
+        assert!((player.time() - 5.0).abs() < 0.05, "the position is kept: {}", player.time());
+        assert!(!player.is_playing() && !s.playing, "paused, it stays paused");
+    });
+}
+
+/// Plays the open meeting's recording to its end: the player has ended there.
+fn play_to_the_end(rt: &mut Runtime<App>) {
+    let duration = state(rt, |s| s.player().and_then(|p| p.duration()).expect("the recording's duration"));
+    rt.update(move |s, _| s.seek(duration - 0.5));
+    press(rt, key(' '));
+    wait(rt, 1.5);
+    state(rt, |s| {
+        let player = s.player().expect("the player");
+        assert_eq!(player.state(), PlayerState::Ended, "played to the end");
+        assert!(!s.playing, "the page shows playback stopped");
+    });
+}
+
+/// After the end of the recording, the first « Lire » plays it again from the beginning.
+fn assert_the_first_press_plays_again(rt: &mut Runtime<App>) {
+    press(rt, key(' '));
+    wait(rt, 0.5);
+    state(rt, |s| {
+        let player = s.player().expect("the player");
+        assert!(player.is_playing() && s.playing, "the first press plays: {:?}", player.state());
+        assert!(player.time() < 1.0, "from the beginning: {}", player.time());
+    });
+}
+
+/// Reference for #42 (passes without the fix): without a rename, the first « Lire » after the
+/// end plays the recording again, what a renamed meeting must do too.
+#[test]
+fn the_first_press_after_the_end_of_the_recording_plays_it_again() {
+    let (mut rt, _) = meeting_with_a_recording_open_at_five_seconds();
+    play_to_the_end(&mut rt);
+
+    assert_the_first_press_plays_again(&mut rt);
+}
+
+/// #42 (round 2): renamed once its recording had played to the end, the meeting's new player
+/// was put at the end but not ended, so the first « Lire » ended it again and played nothing.
+#[test]
+fn a_meeting_renamed_after_its_recording_played_to_the_end_plays_again_at_the_first_press() {
+    let (mut rt, id) = meeting_with_a_recording_open_at_five_seconds();
+    play_to_the_end(&mut rt);
+
+    rt.update(move |s, _| s.command(Command::ChangeTitle { meeting: id, title: "Environnement démo".into() }));
+    settle(&mut rt);
+    assert_player_on_the_recording(&mut rt, id);
+
+    assert_the_first_press_plays_again(&mut rt);
 }
