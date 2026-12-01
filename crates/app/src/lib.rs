@@ -31,6 +31,7 @@ mod settings;
 mod sidebar;
 mod watch;
 mod timeline;
+pub mod viewport;
 mod title;
 mod ui;
 mod check;
@@ -54,6 +55,7 @@ pub use record_shortcut::{Registrar, Registration};
 pub use sidebar::{Period, period};
 pub use check::Target;
 pub use command_line::{IDLE_QUIT_VARIABLE, Launch, idle_quit_delay, run};
+pub use viewport::Viewport;
 
 pub const SPEEDS: [f64; 3] = [1.0, 1.5, 2.0];
 
@@ -100,6 +102,15 @@ pub struct App {
     pub follow: bool,
     pub current: Option<usize>,
     pub followed: Option<usize>,
+    /// The stretch of the open meeting the timeline shows (zoom and pan).
+    pub timeline: Viewport,
+    /// The timeline's view as of the last `poll`: the view differs from it in the frame that
+    /// moves it, whose timeline then lands at once (`timeline::view`).
+    pub timeline_drawn: Viewport,
+    /// The user is dragging playback on the timeline: it does not page along meanwhile.
+    pub scrubbing: bool,
+    /// Which wheel deltas pan the timeline: a swipe it took pans to its end.
+    pub timeline_swipe: viewport::Swipe,
     /// Frames since the Transcript tab opened (the list must exist before it can scroll).
     pub transcript_frames: u32,
     /// Phase of the recording animation (pulse, levels).
@@ -319,6 +330,11 @@ impl App {
             self.playing = false;
             self.current = None;
             self.followed = None;
+            // `timeline_drawn` stays as drawn: a zoomed view giving way to the new meeting's whole
+            // one is a view move, so the timeline lands at once rather than morphing.
+            self.timeline = Viewport::FULL;
+            self.scrubbing = false;
+            self.timeline_swipe = viewport::Swipe::default();
             self.picking = None;
             self.doubt = 0;
             self.correction = None;
@@ -377,6 +393,7 @@ impl App {
             p.seek(self.pos);
         }
         self.current = self.meeting().and_then(|m| m.utterance_at(self.pos));
+        self.reveal_on_timeline(self.pos);
     }
     pub fn seek_and_play(&mut self, t: f64) {
         self.seek(t);
@@ -393,6 +410,8 @@ impl App {
             p.play();
         }
         self.playing = true;
+        // Playback starts in view: the timeline then pages along (`Viewport::follow`).
+        self.reveal_on_timeline(self.pos);
     }
     fn pause(&mut self) {
         self.listen_until = None;
@@ -855,6 +874,10 @@ impl App {
             follow: true,
             current: None,
             followed: None,
+            timeline: Viewport::FULL,
+            timeline_drawn: Viewport::FULL,
+            scrubbing: false,
+            timeline_swipe: viewport::Swipe::default(),
             transcript_frames: 0,
             rec_phase: 0.0,
             picking: None,
@@ -929,6 +952,10 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut active = false;
     let mut changed = false;
+    let pos_before = s.pos;
+    // The frame that moved the timeline's view has been drawn: what changes on the timeline from
+    // now on moves on its springs again, until the view moves next. No commit is needed for that.
+    s.timeline_drawn = s.timeline;
 
     // The shortcut field left the screen while capturing (a recording started from the menu bar
     // opens its page): the capture ends there, and the global shortcut comes back.
@@ -964,6 +991,11 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
             s.playing = false;
         }
         s.current = s.meeting().and_then(|m| m.utterance_at(s.pos));
+    }
+    // The timeline pages along with playback when the playhead leaves its view (it lands at
+    // once, as any move of the view does: `timeline::view`).
+    if s.playing && s.follow_on_timeline(pos_before) {
+        changed = true;
     }
     // « Écouter » on a passage to check stops at the end of its excerpt.
     if s.listen_until.is_some_and(|t| s.playing && s.pos >= t) {
@@ -1079,6 +1111,15 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.show_tab(TABS[i], tx);
             return true;
         }
+    }
+    // ⌘0: the timeline shows the whole meeting again. The physical key too, for a layout (French
+    // AZERTY) where 0 is shifted. Plain ⌘ only: not with ⌥, ⇧ (⇧⌘0 on AZERTY types 0) or ⌃,
+    // which on macOS comes with ⌘ (elsewhere, Ctrl is the ⌘ key).
+    let plain = ev.mods.cmd && !ev.mods.alt && !ev.mods.shift && !(ev.mods.ctrl && ev.mods.logo);
+    if plain && (ev.is_command('0') || tx.physical_key() == Some(rune::PhysicalKeyCode::Digit0)) && s.meeting().is_some() {
+        s.reset_timeline();
+        tx.instant();
+        return true;
     }
     if s.meeting().is_none() || ev.mods.cmd || s.text_field_open() {
         return false;
@@ -1403,11 +1444,11 @@ pub fn spec() -> AppSpec<App> {
     }
 }
 
-/// The app with its window's chrome, its « Fichier » menu and its global shortcuts; in the window,
-/// also its menu bar icon, the click on « Bilan prêt » and, if `launch` serves, the command
-/// line's socket. Started in the background, it has no window nor Dock icon until it is opened
-/// (the menu bar's « Ouvrir », the Finder or the Dock, a second launch), and quits on its own
-/// once idle.
+/// The app with its window's chrome, its « Fichier » and « Présentation » menus and its global
+/// shortcuts; in the window, also its menu bar icon, the click on « Bilan prêt » and, if `launch`
+/// serves, the command line's socket. Started in the background, it has no window nor Dock icon
+/// until it is opened (the menu bar's « Ouvrir », the Finder or the Dock, a second launch), and
+/// quits on its own once idle.
 pub fn app(launch: Launch) -> rune::App<App> {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let spec = spec();
@@ -1415,12 +1456,24 @@ pub fn app(launch: Launch) -> rune::App<App> {
     // `--background` is ours: Rune gets the other arguments.
     let rune_args = std::env::args().skip(1).filter(|a| a != "--background");
     let idle_quit = idle_quit_delay();
+    // The timeline's whole meeting again, where ⌘0 shows. `on_key` sees ⌘0 first (on any
+    // keyboard layout): on a meeting page it takes it and the item stays out of it, so it runs
+    // once; elsewhere the item runs, and there is no timeline to change.
+    let whole = rune::MenuItem::new("Afficher toute la réunion", |s: &mut App, tx: &mut rune::Tx| {
+        s.reset_timeline();
+        tx.instant();
+    })
+    .id("whole-meeting")
+    .menu("Présentation")
+    .key_equivalent("cmd+0".parse().expect("shortcut"))
+    .keys_first();
     // Closing the window keeps the app (and the menu bar icon) running: ⌘Q quits it.
     let mut app = rune::App::new(spec)
         .init(move || if launch.background { init().in_background(idle_quit) } else { init() })
         .args(rune_args)
         .chrome(chrome)
         .menu_item(import)
+        .menu_item(whole)
         .keep_running()
         .on_reopen(command_line::on_reopen)
         .on_quit(|s: &mut App, _| s.listener = None);
