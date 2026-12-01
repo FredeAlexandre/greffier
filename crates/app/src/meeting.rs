@@ -125,7 +125,19 @@ fn controls(s: &App, m: &Meeting, k: &Kit, full: bool) -> El {
         .key("play");
     let back = Button::new("10 s").icon(&ui::BACK).variant(ButtonVariant::Ghost).help("←").on_press(|s: &mut App| s.seek(s.pos - 10.0)).build(k).key("back10");
     let fwd = Button::new("10 s").icon(&ui::FORWARD).variant(ButtonVariant::Ghost).help("→").on_press(|s: &mut App| s.seek(s.pos + 10.0)).build(k).key("fwd10");
-    let speed = SegmentedControl::new(&["1×", "1,5×", "2×"], Some(s.speed)).label("Vitesse").fit().on_pick(|s: &mut App, i, _| s.set_speed(i)).build(k).key("speed");
+    let speed = SegmentedControl::new(&["1×", "1,5×", "2×"], Some(s.speed))
+        .label("Vitesse")
+        .fit()
+        // Picked with the pointer, focus leaves the selector so Space plays or pauses at once;
+        // the arrows keep it there, to go on from speed to speed.
+        .on_pick(|s: &mut App, i, tx| {
+            s.set_speed(i);
+            if !tx.by_keys() {
+                tx.blur();
+            }
+        })
+        .build(k)
+        .key("speed");
     let screen = IconButton::new(if full { &ui::SHRINK } else { &ui::EXPAND })
         .variant(IconButtonVariant::Ghost)
         .label(if full { "Quitter le plein écran" } else { "Plein écran" })
