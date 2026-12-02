@@ -273,10 +273,10 @@ pub fn recording(s: &App, k: &Kit) -> El {
     };
     let phase = s.rec_phase;
     let pulse = 0.5 + 0.5 * (phase * 3.0).cos().abs() as f32;
-    let timer = card(k)
-        .key("rec-card")
+    let status = col()
+        .grow(1.0)
+        .min_w(0.0)
         .gap(18.0)
-        .padding(24.0)
         .child(
             row().w_full().gap(14.0).center_y()
                 .child(el().size(14.0, 14.0).radius(7.0).fill(red()).opacity(pulse))
@@ -291,6 +291,11 @@ pub fn recording(s: &App, k: &Kit) -> El {
                 .child(Button::new("Arrêter l'enregistrement").icon(&ui::STOP).variant(ButtonVariant::Danger).on_press(|s: &mut App| s.stop_recording()).build(k).key("stop"))
                 .child(Button::new("Poser un repère").icon(&ui::FLAG).variant(ButtonVariant::Outline).shortcut("⌘M").on_press(|s: &mut App| s.add_marker()).build(k).key("marker")),
         );
+    let mut inside = row().w_full().gap(24.0).items_start().child(status);
+    if r.sources.screen {
+        inside = inside.child(screen_preview(s, k));
+    }
+    let timer = card(k).key("rec-card").padding(24.0).child(inside);
 
     let mut markers = card(k).child(heading(k, "Repères"));
     if r.markers.is_empty() {
@@ -319,6 +324,22 @@ pub fn recording(s: &App, k: &Kit) -> El {
 
     page("recording", "Enregistrement", "La réunion arrive dans la liste à l'arrêt, avec son traitement.", k,
         col().w_full().gap(16.0).child(timer).child(row().w_full().gap(16.0).items_start().child(col().grow(1.0).min_w(0.0).child(setup)).child(col().grow(1.0).min_w(0.0).child(markers))))
+}
+
+/// The screen as it is being recorded, a few pictures a second: the user sees which screen the
+/// recording follows. Greffier's own windows are left out of the recording, this one included.
+fn screen_preview(s: &App, k: &Kit) -> El {
+    let picture = el()
+        .key("rec-preview")
+        .w_full()
+        .aspect_ratio(s.preview.aspect())
+        .radius(k.radius.md)
+        .fill(rune::oklch(0.0, 0.0, 0.0))
+        .border(1.0, k.c.border_muted)
+        .pixels_fit(&s.preview.pixels, rune::SurfaceFit::Fit)
+        .label("Écran enregistré");
+    let caption = row().gap(6.0).center_y().child(glyph(&ui::MONITOR, 13.0, k.c.text_faint)).child(text("Écran enregistré").font(k.ty.text_xsmall).color(k.c.text_faint));
+    col().key("rec-preview-card").w_frac(0.42).max_w(360.0).shrink().gap(8.0).child(picture).child(caption)
 }
 
 /// The recording shortcut's field. rune-kit words its empty field in English ("Record

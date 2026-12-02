@@ -25,6 +25,7 @@ mod speakers;
 mod meeting;
 mod overlays;
 mod pages;
+pub mod preview;
 mod record_shortcut;
 mod redo;
 mod settings;
@@ -116,6 +117,8 @@ pub struct App {
     pub transcript_frames: u32,
     /// Phase of the recording animation (pulse, levels).
     pub rec_phase: f64,
+    /// The recording page's preview of the recorded screen.
+    pub preview: preview::Preview,
     /// Correcting a speaker's name or merging a speaker, in the Speakers tab.
     pub picking: Option<speakers::Picking>,
     pub toast: Option<Toast>,
@@ -488,6 +491,13 @@ impl App {
     }
     pub fn recorded(&self) -> bool {
         self.core.recording().is_some()
+    }
+    /// The recording page shows the recorded screen: a recording of the screen, its page open, the
+    /// window on screen (always, headless).
+    pub fn preview_shown(&self) -> bool {
+        self.page == Page::Recording
+            && self.core.recording().is_some_and(|r| r.sources.screen)
+            && self.handle.as_ref().is_none_or(rune::AppHandle::is_visible)
     }
     /// Installs the menu bar icon. Its choices do the same as the global shortcut, on the UI
     /// thread (`AppHandle::update`), like it.
@@ -947,6 +957,7 @@ impl App {
             timeline_swipe: viewport::Swipe::default(),
             transcript_frames: 0,
             rec_phase: 0.0,
+            preview: preview::Preview::default(),
             picking: None,
             toast: None,
             clock: 0.0,
@@ -1121,6 +1132,12 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
     s.handle(events);
     s.follow_core();
+    // The preview follows the recorded screen while its page is on screen, and only then.
+    if s.preview_shown() {
+        changed |= s.preview.refresh(&mut s.core, clock);
+    } else if !s.recorded() {
+        s.preview.clear();
+    }
 
     if let Some(t) = &s.toast {
         if clock > t.until {
@@ -1299,13 +1316,15 @@ fn scene_info(s: &mut App) {
     scene_meeting(s);
     s.tab = Tab::Info;
 }
-/// 12 min 34 of recording (time sped up ×20), a marker at 5 min 12.
+/// 12 min 34 of recording (time sped up ×20), a marker at 5 min 12, the preview showing the
+/// recorded screen.
 fn scene_recording(s: &mut App) {
     s.start_recording();
     s.core.advance(312.0 / demo::RECORDING_SPEED);
     s.add_marker();
     s.core.advance(442.0 / demo::RECORDING_SPEED);
     s.rec_phase = 1.3;
+    s.preview.refresh(&mut s.core, 0.0);
 }
 /// The recording page before starting: sources and permissions.
 fn scene_record_ready(s: &mut App) {
