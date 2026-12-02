@@ -245,6 +245,12 @@ fn execute<H: Host + ?Sized>(host: &mut H, action: Action, events: &mut Vec<Even
             }
             let to_process = host.core().meeting(id).is_some_and(|m| m.status == Status::ToProcess);
             if process && to_process {
+                // A long recording's end is being looked for, for a trim the user confirms in
+                // the window (ADR 0007). Asked to process from here, where nobody would see the
+                // proposal, Greffier processes the whole recording at once rather than hold it.
+                if host.core().trim(id).is_some() {
+                    run(host, Command::DeclineTrim(id), events)?;
+                }
                 run(host, Command::Process(id), events)?;
             }
             let core = host.core();

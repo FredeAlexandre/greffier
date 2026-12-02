@@ -6,7 +6,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{Temp, fixtures, media};
+use common::{Temp, fixtures, long_media, media};
 use greffier_cli::protocol::{Action, Done, LiveStatus, Request, Resolution, Response, Stage};
 use greffier_cli::server::{self, Host};
 use greffier_core::{Event, Greffier, MeetingId, PassageStatus, Status};
@@ -411,6 +411,34 @@ fn import_without_processing_leaves_it_to_process() {
     assert_eq!(done.message, format!("{} · imported", done.meeting.clone().unwrap()));
     assert_eq!(h.named(&done.folder_name.unwrap()).status, Status::ToProcess);
     assert!(!h.core.busy());
+}
+
+#[test]
+fn import_of_a_long_recording_queues_it_at_once_without_a_trim_proposal() {
+    // The command line asked to process: Greffier does not hold the meeting for a trim nobody
+    // would see from here.
+    let mut h = host();
+    let (_outside, file) = long_media();
+    let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: true });
+    assert_eq!(done.message, format!("{} · imported, queued: Transcription", done.meeting.clone().unwrap()));
+    let m = h.named(&done.folder_name.unwrap());
+    assert_eq!(m.status, Status::Pending(greffier_core::Stage::Transcription));
+    assert_eq!(h.core.trim(m.id), None);
+}
+
+#[test]
+fn import_of_a_long_recording_without_processing_leaves_its_end_to_the_window() {
+    // As an import in the window: the end is looked for, and its proposal waits for the user in
+    // Greffier's window; processing it from here is refused until then, in English.
+    let mut h = host();
+    let (_outside, file) = long_media();
+    let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: false });
+    let (id, identifier) = (h.named(done.folder_name.as_deref().unwrap()).id, done.meeting.clone().unwrap());
+    assert_eq!(done.message, format!("{identifier} · imported"));
+    assert_eq!(h.core.trim(id), Some(greffier_core::trim::TrimState::Analyzing));
+    let refused = h.refused(Action::Process { meeting: identifier, speakers: None });
+    assert_eq!(refused, "Greffier is still looking for the meeting's end: processing waits for its proposal, which the user trims at or ignores in Greffier's window");
+    assert_eq!(h.core.meeting(id).unwrap().status, Status::ToProcess);
 }
 
 #[test]

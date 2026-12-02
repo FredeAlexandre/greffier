@@ -133,6 +133,11 @@ With `--json`: `{"identifier", "folder", "message"}`. `--wait` follows the proce
 stderr, one line per stage, then prints `<identifier> · done · <title>` (`{"identifier",
 "status", "title"}`).
 
+A recording over 6 minutes is held before processing while Greffier looks for the meeting's
+end, for a trim the user confirms in the window (ADR 0007). `import` without `--no-process`
+does not hold it: the whole recording is queued at once. With `--no-process`, the proposal waits
+in the window, and `process` is refused until the user trims or ignores it (the refusal says so).
+
 ## JSON (`--json`)
 
 One line of JSON on stdout. Keys are the glossary's English terms, in snake case; the identifier
