@@ -126,13 +126,28 @@ impl App {
     pub fn imported(&mut self, id: MeetingId) {
         self.open(id);
         if self.core.meeting(id).is_some_and(|m| m.status == Status::ToProcess) {
-            self.process_imported = Some(id);
+            self.process_imported.push(id);
+        }
+    }
+
+    /// The meeting the now-or-later question is about: the first one imported whose trim is
+    /// settled (its end looked for, then trimmed or declined). Until then its question waits;
+    /// each imported meeting gets its own.
+    pub fn process_question(&self) -> Option<MeetingId> {
+        self.process_imported.iter().copied().find(|id| self.core.meeting(*id).is_some() && self.core.trim(*id).is_none())
+    }
+
+    /// « Plus tard », or the question closed: the meeting stays to process.
+    pub fn process_imported_later(&mut self) {
+        if let Some(id) = self.process_question() {
+            self.process_imported.retain(|x| *x != id);
         }
     }
 
     /// The « Lancer le traitement maintenant » button.
     pub fn process_imported_now(&mut self) {
-        let Some(id) = self.process_imported.take() else { return };
+        let Some(id) = self.process_question() else { return };
+        self.process_imported.retain(|x| *x != id);
         self.process(id);
     }
 }
@@ -261,7 +276,7 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
 }
 
 pub fn process_window(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    let Some(id) = s.process_imported else { return };
+    let Some(id) = s.process_question() else { return };
     let Some(m) = s.core.meeting(id) else { return };
     let body = col()
         .w_full()
@@ -275,8 +290,8 @@ pub fn process_window(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(8.0)
                 .justify_end()
-                .child(Button::new("Plus tard").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.process_imported = None).build(k).key("import-later"))
+                .child(Button::new("Plus tard").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.process_imported_later()).build(k).key("import-later"))
                 .child(Button::new("Lancer le traitement maintenant").variant(ButtonVariant::Submit).on_press(|s: &mut App| s.process_imported_now()).build(k).key("import-now")),
         );
-    Dialog::new("import-done", "Réunion importée").open(true).width(460.0).fit().on_close(|s: &mut App| s.process_imported = None).child(body).build(k, layer);
+    Dialog::new("import-done", "Réunion importée").open(true).width(460.0).fit().on_close(|s: &mut App| s.process_imported_later()).child(body).build(k, layer);
 }

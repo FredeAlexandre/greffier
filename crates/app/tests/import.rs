@@ -50,7 +50,7 @@ fn dropped_files_are_imported_with_the_date_and_title_proposed_from_them() {
         assert_eq!(m.completed_stage, Some(Stage::Transcription), "the dropped transcription came along");
         assert!(s.import.is_none());
         assert!(s.page == Page::Meeting(id), "the imported meeting opens");
-        assert_eq!(s.process_imported, Some(id), "and we ask when to process it");
+        assert_eq!(s.process_imported, [id], "and we ask when to process it");
     });
 }
 
@@ -63,7 +63,7 @@ fn process_now_after_an_import_queues_the_stages_left() {
     tap(&mut rt, "import-now");
 
     state(&mut rt, |s| {
-        assert!(s.process_imported.is_none());
+        assert!(s.process_imported.is_empty());
         assert_eq!(queued_at(&s.core.meeting(id).expect("the meeting").status), Some(Stage::Review), "the transcription is imported: the review is next");
     });
 }
@@ -77,7 +77,7 @@ fn process_later_after_an_import_leaves_the_meeting_to_process() {
     tap(&mut rt, "import-later");
 
     state(&mut rt, |s| {
-        assert!(s.process_imported.is_none());
+        assert!(s.process_imported.is_empty());
         assert_eq!(s.core.meeting(id).expect("the meeting").status, Status::ToProcess);
         assert!(!s.core.busy(), "nothing is processed");
     });

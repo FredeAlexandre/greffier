@@ -33,6 +33,7 @@ mod watch;
 mod timeline;
 pub mod viewport;
 mod title;
+mod trim;
 mod ui;
 mod check;
 
@@ -166,8 +167,15 @@ pub struct App {
     pub watch: Option<watch::FolderWatch>,
     /// The import window, open when `Some`.
     pub import: Option<import::Draft>,
-    /// The meeting just imported: we ask when to start its processing.
-    pub process_imported: Option<MeetingId>,
+    /// The meeting just imported: we ask when to start its processing, once its trim is settled
+    /// (see [`App::process_question`]).
+    pub process_imported: Vec<MeetingId>,
+    /// Where the user moved the end of a meeting's trim (the timeline's handle), by meeting,
+    /// until the trim succeeds or is declined.
+    pub moved_trim_ends: std::collections::HashMap<MeetingId, f64>,
+    /// While the trim's handle is dragged: its meeting, and the end moved before the drag (to
+    /// put back if the drag is cancelled).
+    pub trim_grab: Option<(MeetingId, Option<f64>)>,
     /// The menu bar icon (window only, installed at launch).
     pub menu_bar: Option<MenubarIcon>,
     /// The application menu, the menu bar's « Greffier » menu (window only, installed at launch).
@@ -237,7 +245,7 @@ impl App {
         self.search.is_some()
             || self.rename.is_some()
             || self.import.is_some()
-            || self.process_imported.is_some()
+            || self.process_question().is_some()
             || self.confirm_delete.is_some()
             || !self.short_recordings.is_empty()
             || self.redo_transcription.is_some()
@@ -285,6 +293,10 @@ impl App {
                 }
                 Event::DeletionProposed(id) => self.short_recordings.push(id),
                 Event::MeetingImported(id) => self.imported(id),
+                Event::Trimmed(id) => self.trimmed(id),
+                Event::TrimFailed { meeting, message } => self.trim_failed(meeting, &message),
+                Event::NoEndFound(id) => self.no_end_found(id, None),
+                Event::EndSearchFailed { meeting, message } => self.no_end_found(meeting, Some(&message)),
                 Event::SummaryReady { meeting, title } => {
                     if self.page == Page::Meeting(meeting) {
                         self.command(Command::MarkRead(meeting));
@@ -751,10 +763,9 @@ impl App {
         if self.redo_transcription.as_ref().is_some_and(|r| r.meeting == id) {
             self.redo_transcription = None;
         }
-        if self.process_imported == Some(id) {
-            self.process_imported = None;
-        }
         self.short_recordings.retain(|r| *r != id);
+        self.process_imported.retain(|r| *r != id);
+        self.moved_trim_ends.remove(&id);
     }
     /// Watches the chosen meetings folder, once the UI is ready to be woken.
     fn watch_folder(&mut self) {
@@ -873,7 +884,7 @@ fn prototype() -> Greffier {
 /// The window's core on a meetings folder, with the real resources, whose checks it starts right
 /// away, and the lexicon and search cache from the app folder.
 fn real_core(folder: &Path, meetings: bool) -> Greffier {
-    let mut core = if meetings { Greffier::open(folder, settings::adapters()) } else { Greffier::with_meetings(folder, settings::adapters(), vec![]) };
+    let mut core = if meetings { Greffier::launch(folder, settings::adapters()) } else { Greffier::with_meetings(folder, settings::adapters(), vec![]) };
     let lexicon = settings::lexicon_path();
     let search_cache = Some(settings::search_cache());
     for c in [Command::ChangeSettings(greffier_core::Settings { lexicon, search_cache, ..core.settings().clone() }), Command::CheckResources] {
@@ -972,7 +983,9 @@ impl App {
             people,
             watch: None,
             import: None,
-            process_imported: None,
+            process_imported: Vec::new(),
+            moved_trim_ends: Default::default(),
+            trim_grab: None,
             menu_bar: None,
             app_menu: None,
             rename: None,
@@ -1368,6 +1381,51 @@ fn scene_redo_transcription(s: &mut App) {
         r.number = Some(4);
     }
 }
+/// A recording left running: 40 min, the call ended at 28 min; the proposed end on the timeline.
+fn scene_trim(s: &mut App) {
+    s.start_recording();
+    s.core.advance(2400.0 / demo::RECORDING_SPEED);
+    s.stop_recording();
+    s.core.advance(2.0);
+    s.seek(greffier_core::hms(0, 27, 40));
+}
+/// The proposed end moved to 30 min with the timeline's handle.
+fn scene_trim_moved(s: &mut App) {
+    scene_trim(s);
+    if let Page::Meeting(id) = s.page {
+        s.move_trim_end(id, 1800.0);
+    }
+}
+/// The proposed end on a timeline zoomed in around it (⌘ + wheel), the playhead before it.
+fn scene_trim_zoomed(s: &mut App) {
+    scene_trim(s);
+    if let Page::Meeting(id) = s.page
+        && let Some(end) = s.trim_end(id)
+    {
+        let len = s.timeline_length();
+        let w = 560.0;
+        s.zoom_timeline(8.0, s.timeline.x(end, len, w), w);
+    }
+}
+/// « Recadrer… » on a meeting whose call goes on to the end: no end found, placed by hand at
+/// 1:02:13 of a 1 h 30 recording.
+fn scene_trim_by_hand(s: &mut App) {
+    let audio = greffier_core::fake::FakeAudioLevels::new(1.5, |r| Ok(Some(demo::mac_audio_levels(r.duration, r.duration))));
+    let adapters = greffier_core::adapters::Adapters { audio_levels: Box::new(audio), ..demo::adapters() };
+    s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
+    let mut settings = s.core.settings().clone();
+    settings.process_on_stop = false;
+    s.command(Command::ChangeSettings(settings));
+    s.start_recording();
+    s.core.advance(5400.0 / demo::RECORDING_SPEED);
+    s.stop_recording();
+    s.core.advance(2.0);
+    if let Page::Meeting(id) = s.page {
+        s.find_trim_end(id);
+        s.core.advance(2.0);
+        s.move_trim_end(id, greffier_core::hms(1, 2, 13));
+    }
+}
 fn scene_unprocessed(s: &mut App) {
     s.open(1);
 }
@@ -1492,6 +1550,10 @@ pub fn spec() -> AppSpec<App> {
             ("queue", scene_queue),
             ("failed", scene_failed),
             ("unprocessed", scene_unprocessed),
+            ("trim", scene_trim),
+            ("trim-moved", scene_trim_moved),
+            ("trim-zoomed", scene_trim_zoomed),
+            ("trim-by-hand", scene_trim_by_hand),
             ("redo", scene_redo),
             ("redo-transcription", scene_redo_transcription),
             ("settings", scene_settings),
