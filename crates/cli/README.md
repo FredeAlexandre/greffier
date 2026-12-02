@@ -133,10 +133,12 @@ With `--json`: `{"identifier", "folder", "message"}`. `--wait` follows the proce
 stderr, one line per stage, then prints `<identifier> · done · <title>` (`{"identifier",
 "status", "title"}`).
 
-A recording over 6 minutes is held before processing while Greffier looks for the meeting's
-end, for a trim the user confirms in the window (ADR 0007). `import` without `--no-process`
-does not hold it: the whole recording is queued at once. With `--no-process`, the proposal waits
-in the window, and `process` is refused until the user trims or ignores it (the refusal says so).
+`import` never looks for the end of a long recording (the trim, ADR 0007): the Greffier process
+may have no window and quit before anyone answers a proposal. Without `--no-process`, the whole
+recording is queued. To have it trimmed, import with `--no-process` and leave it to the user:
+« Recadrer… » on the meeting's page in Greffier's window, then processing. A meeting whose trim
+waits for the user in the window (after a recording stopped or an import there) refuses
+`process` until it is settled, and says so.
 
 ## JSON (`--json`)
 

@@ -231,6 +231,10 @@ fn execute<H: Host + ?Sized>(host: &mut H, action: Action, events: &mut Vec<Even
         }
         Action::Import { files, title, speakers, process } => {
             let mut import = host.core().propose_import(&files).map_err(|r| r.english())?;
+            // The end of a long recording is not looked for (ADR 0007): this process may have no
+            // window, and quit before anyone sees the proposal. The user trims it with
+            // « Recadrer… » in the window, before processing.
+            import.find_end = false;
             if let Some(t) = title {
                 if t.trim().is_empty() {
                     return Err("the title is empty".into());
@@ -245,12 +249,6 @@ fn execute<H: Host + ?Sized>(host: &mut H, action: Action, events: &mut Vec<Even
             }
             let to_process = host.core().meeting(id).is_some_and(|m| m.status == Status::ToProcess);
             if process && to_process {
-                // A long recording's end is being looked for, for a trim the user confirms in
-                // the window (ADR 0007). Asked to process from here, where nobody would see the
-                // proposal, Greffier processes the whole recording at once rather than hold it.
-                if host.core().trim(id).is_some() {
-                    run(host, Command::DeclineTrim(id), events)?;
-                }
                 run(host, Command::Process(id), events)?;
             }
             let core = host.core();

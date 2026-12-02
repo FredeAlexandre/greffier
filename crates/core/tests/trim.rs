@@ -798,7 +798,7 @@ fn outside(bench: &Bench) -> PathBuf {
 }
 
 fn import(bench: &mut Bench, media: &Path) -> MeetingId {
-    let import = Import { recording: media.to_path_buf(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Point client".into() };
+    let import = Import { recording: media.to_path_buf(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Point client".into(), find_end: true };
     bench
         .execute(Command::Import(import))
         .iter()
@@ -807,6 +807,21 @@ fn import(bench: &mut Bench, media: &Path) -> MeetingId {
             _ => None,
         })
         .expect("imported")
+}
+
+#[test]
+fn an_import_told_not_to_look_for_the_end_is_left_to_process() {
+    let mut bench = Bench::with(adapters_with_call(Some(1500.0)));
+    let recorded = record_minutes(&mut bench, 40.0);
+    bench.execute(Command::DeclineTrim(recorded));
+    let desktop = outside(&bench);
+    let media = desktop.join("réunion.mp4");
+    std::fs::copy(recording_file(&bench, recorded), &media).unwrap();
+    let import = Import { find_end: false, ..Import::new(media, DateTime::new(2026, 11, 24, 13, 48), "Point client") };
+    let id = bench.execute(Command::Import(import)).iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(*id) } else { None }).expect("imported");
+    assert_eq!(bench.greffier.trim(id), None, "no search for the end");
+    assert_eq!(bench.meeting(id).status, Status::ToProcess);
+    let _ = std::fs::remove_dir_all(desktop);
 }
 
 #[test]

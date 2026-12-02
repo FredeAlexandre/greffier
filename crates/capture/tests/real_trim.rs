@@ -48,7 +48,7 @@ fn a_recording_left_running_is_trimmed_at_the_end_of_the_call_without_re_encodin
         ..demo::adapters()
     };
     let mut core = Greffier::open(&folder, adapters);
-    let import = Import { recording: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion oubliée".into() };
+    let import = Import { recording: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion oubliée".into(), find_end: true };
     let id = core
         .execute(CoreCommand::Import(import))
         .expect("import")
@@ -136,7 +136,7 @@ fn a_trim_cut_short_by_a_quit_leaves_the_original_and_nothing_else() {
     std::fs::create_dir_all(&folder).expect("meetings folder");
     let adapters = || Adapters { audio_levels: Box::new(MacAudioLevels), trimmer: Box::new(MacTrimmer), mp4_muxing: Box::new(MacMp4Muxer), trash: Box::new(FakeTrash::new()), ..demo::adapters() };
     let mut core = Greffier::open(&folder, adapters());
-    let import = Import { recording: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion".into() };
+    let import = Import { recording: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion".into(), find_end: true };
     let id = core.execute(CoreCommand::Import(import)).expect("import").into_iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(id) } else { None }).expect("imported");
     let copy = core.recording_file(id).expect("recording");
     let original = std::fs::read(&copy).expect("recording");

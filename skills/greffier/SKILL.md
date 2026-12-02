@@ -25,7 +25,7 @@ Writing commands (`import`, `process`, `redo`, `rename`, `speaker`, `correct`, `
 - **Processing spends the user's Claude usage** (the review and the summary run `claude`) and lasts minutes to an hour: run `import`, `process` or `redo` (`transcription`, `review` or `summary`) only when the user asked for it.
 - **Follow processing** with `greffier status <id>`. `--wait` blocks until the end, so give it a `--timeout` shorter than your command time limit and poll `status` after exit code 4.
 - **Name things as `show` numbers them**: speakers from `show <id> --speakers`, utterances from `show <id> --transcription --numbers`, actions from `--actions`, passages to check from `--passages` (settled with `resolve <id> <passage> accept|keep|reopen|correct <text…>`). Read the view right before changing it.
-- **A trim proposal waits for the user**: `process` refused with "Greffier proposes an end for this meeting's recording…" (or "still looking for the meeting's end") means the user trims or ignores it in Greffier's window first; tell them, do not retry.
+- **Trimming is the user's**: `import` never trims; if the user wants a long recording trimmed (a recording left running), import with `--no-process` and tell them to use « Recadrer… » in Greffier's window, then process. `process` refused with "Greffier proposes an end for this meeting's recording…" (or "still looking for the meeting's end") means a trim waits for the user in the window: tell them, do not retry.
 - **`delete`** moves the meeting to the Mac trash: run it only on the user's explicit request, then with `--yes`.
 
 Exit codes: 0 done, 1 refused (the message says why), 2 wrong usage (check `greffier help`), 3 Greffier out of reach, 4 `--timeout` elapsed while processing goes on.

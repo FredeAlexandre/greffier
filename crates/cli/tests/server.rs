@@ -427,18 +427,19 @@ fn import_of_a_long_recording_queues_it_at_once_without_a_trim_proposal() {
 }
 
 #[test]
-fn import_of_a_long_recording_without_processing_leaves_its_end_to_the_window() {
-    // As an import in the window: the end is looked for, and its proposal waits for the user in
-    // Greffier's window; processing it from here is refused until then, in English.
+fn import_of_a_long_recording_without_processing_leaves_it_to_process_untouched() {
+    // A windowless process may quit before anyone sees a proposal: the command line's import
+    // never looks for the end. The meeting waits « à traiter »; « Recadrer… » in the window
+    // trims it, and processing it from here queues the whole recording.
     let mut h = host();
     let (_outside, file) = long_media();
     let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: false });
     let (id, identifier) = (h.named(done.folder_name.as_deref().unwrap()).id, done.meeting.clone().unwrap());
     assert_eq!(done.message, format!("{identifier} · imported"));
-    assert_eq!(h.core.trim(id), Some(greffier_core::trim::TrimState::Analyzing));
-    let refused = h.refused(Action::Process { meeting: identifier, speakers: None });
-    assert_eq!(refused, "Greffier is still looking for the meeting's end: processing waits for its proposal, which the user trims at or ignores in Greffier's window");
-    assert_eq!(h.core.meeting(id).unwrap().status, Status::ToProcess);
+    assert_eq!(h.core.trim(id), None);
+    assert!(!h.core.busy(), "nothing keeps the process up");
+    h.ok(Action::Process { meeting: identifier, speakers: None });
+    assert_eq!(h.core.meeting(id).unwrap().status, Status::Pending(greffier_core::Stage::Transcription));
 }
 
 #[test]

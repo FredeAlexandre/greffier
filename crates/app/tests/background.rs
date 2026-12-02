@@ -145,7 +145,7 @@ fn long_recording() -> PathBuf {
 }
 
 #[test]
-fn a_long_recording_imported_from_the_command_line_without_processing_waits_for_its_trim() {
+fn a_long_recording_imported_from_the_command_line_without_processing_is_left_to_trim_by_hand() {
     let mut rt = app_on(demo_core());
     let before: Vec<MeetingId> = state(&mut rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
 
@@ -154,14 +154,13 @@ fn a_long_recording_imported_from_the_command_line_without_processing_waits_for_
     wait(&mut rt, 2.0);
 
     state(&mut rt, |s| {
-        assert!(matches!(s.core.trim(id), Some(greffier_core::trim::TrimState::Proposed { .. })), "{:?}", s.core.trim(id));
+        assert_eq!(s.core.trim(id), None, "the command line's import does not look for the end");
+        assert_eq!(s.core.meeting(id).map(|m| m.status.clone()), Some(Status::ToProcess));
         assert!(s.process_imported.is_empty(), "no question: the command line said not to process");
-        assert!(s.page == Page::Overview, "the page the user was on stays");
     });
     rt.update(move |s, _| s.open(id));
     settle(&mut rt);
-    let card = texts_in(&rt, "trim-proposal").join(" ");
-    assert!(card.contains("Ensuite, la réunion attendra que tu lances le traitement."), "{card}");
+    assert!(shown(&rt, "trim-find"), "« Recadrer… » is there for the user");
 }
 
 #[test]

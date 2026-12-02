@@ -98,7 +98,7 @@ fn run_import(bench: &mut Bench, import: Import) -> MeetingId {
 }
 
 fn import(recording: PathBuf) -> Import {
-    Import { recording, transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point client".into() }
+    Import { recording, transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point client".into(), find_end: true }
 }
 
 #[test]
@@ -408,7 +408,7 @@ fn dropped_files_give_the_media_transcription_summary_date_and_title() {
     let summary = outside.write("notes.md", "---\ntype: bilan\n---\n\n# Bilan — Point client Axe\n\n## En bref\n\nRien.\n");
 
     let import = bench.greffier.propose_import(&[vtt.clone(), summary.clone(), media.clone()]).unwrap();
-    assert_eq!(import, Import { recording: media, transcription: Some(vtt), summary: Some(summary), start: DateTime::new(2026, 10, 2, 7, 30), title: "Point client Axe".into() });
+    assert_eq!(import, Import { recording: media, transcription: Some(vtt), summary: Some(summary), start: DateTime::new(2026, 10, 2, 7, 30), title: "Point client Axe".into(), find_end: true });
     assert_eq!(bench.greffier.folder().names(), Vec::<String>::new(), "proposing writes nothing");
 }
 

@@ -680,7 +680,9 @@ impl Greffier {
                 ev.push(Event::MeetingImported(id));
                 self.persist(id, &mut ev);
                 // An import is processed when the user says so: only the proposal is waited for.
-                self.look_for_end(id, trim::TrimOrigin::Imported, false);
+                if import.find_end {
+                    self.look_for_end(id, trim::TrimOrigin::Imported, false);
+                }
             }
             Command::Trim { meeting, start, end } => self.start_trim(meeting, start, end)?,
             Command::DeclineTrim(id) => self.decline_trim(id)?,
