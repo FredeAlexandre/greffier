@@ -1,11 +1,13 @@
-//! The settings page: the recorded sources, processing on stop, the agent's context folders and
-//! the meetings folder (cycle 1 QA, I1, I2). Not live, nothing is remembered on disk.
+//! The settings page: the recorded sources, processing on stop, the agent's context folders, the
+//! meetings folder (cycle 1 QA, I1, I2) and the opening at login (#48). Not live, nothing is
+//! remembered on disk.
 
 mod support;
 
 use std::path::PathBuf;
 
 use greffier::{App, Page};
+use greffier_menubar::login::Status;
 use rune::Runtime;
 use support::*;
 
@@ -77,4 +79,45 @@ fn the_meetings_folder_cannot_be_changed_during_a_recording() {
 
     assert!(rt.file_dialog().is_none(), "recording, the button does nothing");
     assert!(state(&mut rt, |s| s.folder.is_none() && s.core.recording().is_some()));
+}
+
+/// The settings page, macOS's login item standing in `item`.
+fn settings_with_login_item(item: &FakeLoginItem) -> Runtime<App> {
+    let mut rt = settings_page();
+    let fake = item.clone();
+    rt.update(move |s, _| s.login_item = Some(Box::new(fake)));
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn the_login_switch_opens_greffier_at_login_and_stops_it() {
+    let item = FakeLoginItem::new(Status::Off);
+    let mut rt = settings_with_login_item(&item);
+    assert_eq!(state(&mut rt, |s| s.login_status()), Status::Off);
+
+    tap(&mut rt, "open-at-login");
+    assert_eq!(item.status(), Status::On, "registered with macOS");
+    assert_eq!(state(&mut rt, |s| s.login_status()), Status::On);
+
+    tap(&mut rt, "open-at-login");
+    assert_eq!(item.status(), Status::Off, "unregistered");
+    assert_eq!(state(&mut rt, |s| s.login_status()), Status::Off);
+}
+
+#[test]
+fn the_login_switch_shows_a_change_made_in_system_settings() {
+    let item = FakeLoginItem::new(Status::On);
+    let mut rt = settings_with_login_item(&item);
+    assert_eq!(state(&mut rt, |s| s.login_status()), Status::On);
+
+    // Turned off in System Settings › General › Login Items.
+    item.set(Status::NeedsApproval);
+    wait(&mut rt, 1.5);
+    assert_eq!(state(&mut rt, |s| s.login_status()), Status::NeedsApproval);
+
+    // Only System Settings can turn it on again: the switch opens them.
+    tap(&mut rt, "open-at-login");
+    assert_eq!(item.settings_opened(), 1);
+    assert_eq!(item.status(), Status::NeedsApproval);
 }

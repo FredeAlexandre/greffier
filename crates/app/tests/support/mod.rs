@@ -312,6 +312,45 @@ impl greffier::NotificationPermission for FakeNotifications {
     }
 }
 
+/// Greffier's login item as the test sets it, standing for macOS: registering turns it on,
+/// unregistering off; opening System Settings is counted and changes nothing.
+#[derive(Clone)]
+pub struct FakeLoginItem(std::rc::Rc<std::cell::Cell<greffier_menubar::login::Status>>, std::rc::Rc<std::cell::Cell<u32>>);
+
+impl FakeLoginItem {
+    pub fn new(status: greffier_menubar::login::Status) -> FakeLoginItem {
+        FakeLoginItem(std::rc::Rc::new(std::cell::Cell::new(status)), Default::default())
+    }
+    pub fn status(&self) -> greffier_menubar::login::Status {
+        self.0.get()
+    }
+    /// A change made in System Settings.
+    pub fn set(&self, status: greffier_menubar::login::Status) {
+        self.0.set(status);
+    }
+    /// How many times the app opened System Settings.
+    pub fn settings_opened(&self) -> u32 {
+        self.1.get()
+    }
+}
+
+impl greffier_menubar::login::LoginItem for FakeLoginItem {
+    fn status(&self) -> greffier_menubar::login::Status {
+        self.0.get()
+    }
+    fn register(&self) -> Result<(), String> {
+        self.0.set(greffier_menubar::login::Status::On);
+        Ok(())
+    }
+    fn unregister(&self) -> Result<(), String> {
+        self.0.set(greffier_menubar::login::Status::Off);
+        Ok(())
+    }
+    fn open_system_settings(&self) {
+        self.1.set(self.1.get() + 1);
+    }
+}
+
 /// The system's global shortcuts, standing for macOS: what the app registered, by chord.
 #[derive(Clone, Default)]
 pub struct FakeShortcuts(std::rc::Rc<std::cell::RefCell<Vec<(u32, rune::Shortcut)>>>, std::rc::Rc<std::cell::Cell<u32>>);
