@@ -213,6 +213,57 @@ fn the_card_the_handle_and_the_ruler_say_times_as_the_player_does() {
     assert!(!ruler.is_empty() && ruler.iter().all(|t| is_player_time(t)), "{ruler:?}");
 }
 
+#[test]
+fn with_the_end_at_the_very_end_nothing_is_offered_to_cut() {
+    let mut rt = app_with(&FakeTrash::new());
+    let id = record_40_minutes(&mut rt);
+    wait_for_proposal(&mut rt, id);
+    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    rt.update(move |s, _| s.move_trim_end(id, duration));
+    settle(&mut rt);
+    assert!(!shown(&rt, "trim-accept"), "« Recadrer » would cut nothing");
+    let card = texts_in(&rt, "trim-proposal").join(" ");
+    assert!(card.contains("rien ne serait coupé") && !card.contains("garde les"), "{card}");
+}
+
+#[test]
+fn after_the_trim_the_player_starts_again_from_a_place_still_in_the_recording() {
+    // The handle dropped at the end puts the playhead there: once trimmed, that is the very end
+    // of the recording, so playback goes back to its start.
+    let mut rt = app_with(&FakeTrash::new());
+    let id = record_40_minutes(&mut rt);
+    let found = wait_for_proposal(&mut rt, id);
+    drag_handle(&mut rt, -50.0);
+    let end = state(&mut rt, |s| s.trim_end(id).expect("an end"));
+    assert!(end < found && state(&mut rt, |s| (s.pos - end).abs() < 0.5));
+    tap(&mut rt, "trim-accept");
+    wait(&mut rt, 1.5);
+    assert_eq!(state(&mut rt, |s| s.core.trim(id)), None, "trimmed");
+    assert_eq!(state(&mut rt, |s| s.pos), 0.0);
+
+    // From earlier in the recording, playback stays where it was.
+    let mut rt = app_with(&FakeTrash::new());
+    let id = record_40_minutes(&mut rt);
+    wait_for_proposal(&mut rt, id);
+    rt.update(|s, _| s.seek(600.0));
+    tap(&mut rt, "trim-accept");
+    wait(&mut rt, 1.5);
+    assert_eq!(state(&mut rt, |s| s.core.trim(id)), None, "trimmed");
+    assert_eq!(state(&mut rt, |s| s.pos), 600.0);
+}
+
+#[test]
+fn the_sidebar_says_a_meeting_waits_for_its_trim() {
+    let mut rt = app_with(&FakeTrash::new());
+    let id = record_40_minutes(&mut rt);
+    wait_for_motion(&mut rt);
+    assert!(texts_in(&rt, &format!("m{id}")).join(" ").contains("recherche de la fin"), "{:?}", texts_in(&rt, &format!("m{id}")));
+    wait_for_proposal(&mut rt, id);
+    settle(&mut rt);
+    let row = texts_in(&rt, &format!("m{id}")).join(" ");
+    assert!(row.contains("fin à confirmer") && !row.contains("à traiter"), "{row}");
+}
+
 fn cmd_wheel(rt: &mut Runtime<App>, (x, y): (f32, f32), dy: f32) {
     rt.wheel_event(rune::WheelEvent::new(0.0, dy).at(x, y).mods(rune::Mods { cmd: true, ..rune::Mods::default() }));
     settle(rt);

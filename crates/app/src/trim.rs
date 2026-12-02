@@ -70,9 +70,12 @@ impl App {
     pub(crate) fn trimmed(&mut self, id: MeetingId) {
         self.moved_trim_ends.remove(&id);
         if self.page == crate::Page::Meeting(id) {
+            // The trimmed file, from where playback was if that is still in it; from its start
+            // if it was at the cut (the handle dropped there puts the playhead on it).
             self.load_video(id);
             self.pause();
-            self.seek(self.pos);
+            let duration = self.duration();
+            self.seek(if self.pos < duration - 1.0 { self.pos } else { 0.0 });
         }
         self.toast = Some(Toast { text: "Enregistrement recadré : l'original est dans la corbeille.".into(), meeting: Some(id), until: self.clock + 6.0, error: false });
     }
@@ -171,6 +174,8 @@ pub fn card_for(s: &App, m: &Meeting, state: TrimState, k: &Kit) -> El {
         }
         TrimState::Proposed { end: found } => {
             let end = s.trim_end(id).unwrap_or(found);
+            // The handle at the very end: « Recadrer » would keep everything.
+            let cuts = end < m.duration - 0.5;
             let adjust = if (end - found).abs() >= 0.5 {
                 format!("Fin choisie : {}. Déplace la poignée sur la timeline pour l'ajuster.", clock(end))
             } else {
@@ -189,8 +194,17 @@ pub fn card_for(s: &App, m: &Meeting, state: TrimState, k: &Kit) -> El {
                 .child(title(glyph(&ui::SCISSORS, 18.0, k.c.text_accent), format!("Fin de réunion détectée à {}", clock(found))))
                 .child(muted(k, format!("L'enregistrement dure {}, mais le son du Mac se tait après {} : la suite n'est sans doute plus la réunion.", ui::dur(m.duration), clock(found))))
                 .child(muted(k, adjust))
-                .child(muted(k, format!("Recadrer garde les {} du début, sans réencoder la vidéo, et met l'original à la corbeille. {after}", clock(end)).trim_end().to_string()))
-                .child(row().gap(8.0).child(accept()).child(listen()).child(decline(label)))
+                .child(muted(
+                    k,
+                    if cuts {
+                        format!("Recadrer garde les {} du début, sans réencoder la vidéo, et met l'original à la corbeille. {after}", clock(end))
+                    } else {
+                        format!("La fin est au bout de l'enregistrement : rien ne serait coupé. Ramène la poignée avant pour recadrer. {after}")
+                    }
+                    .trim_end()
+                    .to_string(),
+                ))
+                .child(if cuts { row().gap(8.0).child(accept()).child(listen()) } else { row().gap(8.0) }.child(decline(label)))
         }
         TrimState::NotFound => {
             let end = s.trim_end(id).unwrap_or(m.duration);
