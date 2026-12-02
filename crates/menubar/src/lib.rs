@@ -6,14 +6,24 @@
 //! ([`MenubarIcon`], [`AppMenu`]) only display it and return the user's [`Choice`]s and
 //! [`AppChoice`]s. Neither the core nor the Rune UI sees `objc2`.
 
-/// What the app tells the menu bar.
+/// What the app tells the menu bar. `waiting` counts the meetings whose proposed end waits for
+/// the user's answer in the window (Trim).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
     /// No recording. `possible` is false as long as a recording can't start (meetings folder not
     /// chosen yet).
-    Ready { possible: bool },
+    Ready { possible: bool, waiting: usize },
     /// A recording has been running for `duration` seconds.
-    Recording { duration: f64 },
+    Recording { duration: f64, waiting: usize },
+}
+
+impl State {
+    /// The meetings whose proposed end waits for the user's answer.
+    pub fn waiting(self) -> usize {
+        match self {
+            State::Ready { waiting, .. } | State::Recording { waiting, .. } => waiting,
+        }
+    }
 }
 
 /// What the user picks in the menu.
@@ -36,8 +46,10 @@ pub enum Icon {
 pub enum Line {
     /// A line that can be picked (greyed out if `active` is false).
     Choice { text: String, choice: Choice, active: bool },
-    /// An information line, never picked.
+    /// The recording's information line, never picked: it follows the clock.
     Info(String),
+    /// A note, never picked, that stays as it is.
+    Note(String),
     Separator,
 }
 
@@ -51,10 +63,17 @@ pub struct Menu {
 pub fn menu(state: State) -> Menu {
     let line = |text: &str, choice, active| Line::Choice { text: text.into(), choice, active };
     let (icon, mut lines) = match state {
-        State::Ready { possible } => (Icon::Idle, vec![line("Démarrer l'enregistrement", Choice::Start, possible)]),
-        State::Recording { duration } => (Icon::Recording, vec![Line::Info(duration_text(duration)), line("Arrêter l'enregistrement", Choice::Stop, true)]),
+        State::Ready { possible, .. } => (Icon::Idle, vec![line("Démarrer l'enregistrement", Choice::Start, possible)]),
+        State::Recording { duration, .. } => (Icon::Recording, vec![Line::Info(duration_text(duration)), line("Arrêter l'enregistrement", Choice::Stop, true)]),
     };
-    lines.extend([Line::Separator, line("Ouvrir Greffier", Choice::Open, true), Line::Separator, line("Quitter Greffier", Choice::Quit, can_quit(state))]);
+    lines.push(Line::Separator);
+    // What waits for the user, just above the way to them.
+    match state.waiting() {
+        0 => {}
+        1 => lines.push(Line::Note("Fin de réunion à confirmer".into())),
+        n => lines.push(Line::Note(format!("{n} fins de réunion à confirmer"))),
+    }
+    lines.extend([line("Ouvrir Greffier", Choice::Open, true), Line::Separator, line("Quitter Greffier", Choice::Quit, can_quit(state))]);
     Menu { icon, lines }
 }
 

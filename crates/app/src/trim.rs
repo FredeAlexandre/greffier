@@ -66,6 +66,23 @@ impl App {
         }
     }
 
+    /// An end is proposed. Found on its own (a recording stopped, an import) while Greffier is
+    /// not in front (stopped from the shortcut or the menu bar, the window closed), a
+    /// notification says so: else processing would wait for an answer nobody sees. Clicked, it
+    /// opens the meeting.
+    pub(crate) fn trim_proposed(&mut self, id: MeetingId, end: f64) {
+        if self.core.trim_origin(id) == Some(TrimOrigin::Asked) {
+            return;
+        }
+        let Some(m) = self.core.meeting(id) else { return };
+        let body = if self.core.trim_then_processes(id) {
+            "Ouvre Greffier pour recadrer ou tout garder : le traitement attend ta réponse."
+        } else {
+            "Ouvre Greffier pour recadrer ou tout garder."
+        };
+        self.notify(rune_notify::Notification::new(format!("trim:{}", m.folder_name), format!("Fin de réunion détectée à {}", clock(end))).body(body).info("folder", m.folder_name.clone()));
+    }
+
     /// The recording was trimmed: the player opens the trimmed file.
     pub(crate) fn trimmed(&mut self, id: MeetingId) {
         self.moved_trim_ends.remove(&id);

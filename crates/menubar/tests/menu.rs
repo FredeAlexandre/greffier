@@ -8,7 +8,7 @@ fn choice(text: &str, choice: Choice) -> Line {
 
 #[test]
 fn when_idle_the_menu_offers_to_start_and_open_greffier() {
-    let m = menu(State::Ready { possible: true });
+    let m = menu(State::Ready { possible: true, waiting: 0 });
     assert_eq!(m.icon, Icon::Idle);
     assert_eq!(
         m.lines,
@@ -24,7 +24,7 @@ fn when_idle_the_menu_offers_to_start_and_open_greffier() {
 
 #[test]
 fn while_recording_the_icon_changes_and_the_menu_shows_the_duration() {
-    let m = menu(State::Recording { duration: 754.6 });
+    let m = menu(State::Recording { duration: 754.6, waiting: 0 });
     assert_eq!(m.icon, Icon::Recording);
     assert_eq!(m.lines[0], Line::Info("Enregistrement en cours · 0:12:34".into()));
     assert_eq!(m.lines[1], choice("Arrêter l'enregistrement", Choice::Stop));
@@ -34,19 +34,39 @@ fn while_recording_the_icon_changes_and_the_menu_shows_the_duration() {
 
 #[test]
 fn duration_switches_to_hours() {
-    let m = menu(State::Recording { duration: 2.0 * 3600.0 + 5.0 * 60.0 + 9.99 });
+    let m = menu(State::Recording { duration: 2.0 * 3600.0 + 5.0 * 60.0 + 9.99, waiting: 0 });
     assert_eq!(m.lines[0], Line::Info("Enregistrement en cours · 2:05:09".into()));
 }
 
 #[test]
 fn without_meetings_folder_start_is_greyed_out() {
-    let m = menu(State::Ready { possible: false });
+    let m = menu(State::Ready { possible: false, waiting: 0 });
     assert_eq!(m.lines[0], Line::Choice { text: "Démarrer l'enregistrement".into(), choice: Choice::Start, active: false });
     assert!(m.lines.contains(&choice("Ouvrir Greffier", Choice::Open)));
 }
 
 #[test]
 fn cannot_quit_from_the_menu_during_a_recording() {
-    let m = menu(State::Recording { duration: 3.0 });
+    let m = menu(State::Recording { duration: 3.0, waiting: 0 });
     assert!(m.lines.contains(&Line::Choice { text: "Quitter Greffier".into(), choice: Choice::Quit, active: false }));
+}
+
+#[test]
+fn meetings_waiting_for_their_trim_are_noted_above_open_greffier() {
+    // Stopped from the menu bar or the shortcut, the window closed: processing waits for the
+    // answer to the proposed end.
+    let m = menu(State::Ready { possible: true, waiting: 1 });
+    assert_eq!(
+        m.lines,
+        vec![
+            choice("Démarrer l'enregistrement", Choice::Start),
+            Line::Separator,
+            Line::Note("Fin de réunion à confirmer".into()),
+            choice("Ouvrir Greffier", Choice::Open),
+            Line::Separator,
+            choice("Quitter Greffier", Choice::Quit),
+        ]
+    );
+    let m = menu(State::Recording { duration: 3.0, waiting: 2 });
+    assert!(m.lines.contains(&Line::Note("2 fins de réunion à confirmer".into())), "{:?}", m.lines);
 }

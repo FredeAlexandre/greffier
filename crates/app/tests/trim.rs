@@ -270,6 +270,38 @@ fn the_handle_label_at_the_very_end_stays_on_the_timeline() {
 }
 
 #[test]
+fn a_proposal_while_greffier_is_not_in_front_is_notified_and_shown_in_the_menu_bar() {
+    // Stopped from the shortcut or the menu bar, the window closed: processing waits for an
+    // answer nobody sees without a notification.
+    let mut rt = app_with(&FakeTrash::new());
+    let notifications = FakeNotifications::new(greffier_core::adapters::PermissionState::Granted);
+    let fake = notifications.clone();
+    rt.update(move |s, _| s.notifications = Some(Box::new(fake)));
+    let id = record_40_minutes(&mut rt);
+    assert!(notifications.posted().is_empty(), "nothing yet during the search");
+    let found = wait_for_proposal(&mut rt, id);
+    let folder = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").folder_name.clone());
+    let expected = rune_notify::Notification::new(format!("trim:{folder}"), format!("Fin de réunion détectée à {}", said(found)))
+        .body("Ouvre Greffier pour recadrer ou tout garder : le traitement attend ta réponse.")
+        .info("folder", folder.clone());
+    assert_eq!(notifications.posted(), [expected]);
+    assert_eq!(state(&mut rt, |s| s.menu_bar_state()), greffier_menubar::State::Ready { possible: true, waiting: 1 });
+    // The answer given, the menu bar has nothing waiting any more.
+    tap(&mut rt, "trim-decline");
+    assert_eq!(state(&mut rt, |s| s.menu_bar_state()), greffier_menubar::State::Ready { possible: true, waiting: 0 });
+
+    // Greffier in front: its window shows the card, no notification.
+    let mut rt = app_with(&FakeTrash::new());
+    let notifications = FakeNotifications::new(greffier_core::adapters::PermissionState::Granted);
+    notifications.set_focused(true);
+    let fake = notifications.clone();
+    rt.update(move |s, _| s.notifications = Some(Box::new(fake)));
+    let id = record_40_minutes(&mut rt);
+    wait_for_proposal(&mut rt, id);
+    assert!(notifications.posted().is_empty());
+}
+
+#[test]
 fn with_the_end_at_the_very_end_nothing_is_offered_to_cut() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);

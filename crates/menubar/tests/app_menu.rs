@@ -18,7 +18,7 @@ fn choice(text: &str, choice: AppChoice, key: Option<Key>, active: bool) -> AppL
 #[test]
 fn the_application_menu_has_the_items_of_every_mac_app_in_french_and_the_settings() {
     assert_eq!(
-        app_menu(State::Ready { possible: true }),
+        app_menu(State::Ready { possible: true, waiting: 0 }),
         vec![
             standard("À propos de Greffier", Standard::About, None),
             AppLine::Separator,
@@ -43,14 +43,14 @@ fn quit_is_greyed_out_during_a_recording_as_in_the_menu_bar_icon_and_the_setting
             _ => None,
         })
     };
-    assert_eq!(active(State::Ready { possible: false }, AppChoice::Quit), Some(true), "without a meetings folder yet");
-    assert_eq!(active(State::Recording { duration: 12.0 }, AppChoice::Quit), Some(false));
-    assert_eq!(active(State::Recording { duration: 12.0 }, AppChoice::Settings), Some(true));
+    assert_eq!(active(State::Ready { possible: false, waiting: 0 }, AppChoice::Quit), Some(true), "without a meetings folder yet");
+    assert_eq!(active(State::Recording { duration: 12.0, waiting: 0 }, AppChoice::Quit), Some(false));
+    assert_eq!(active(State::Recording { duration: 12.0, waiting: 0 }, AppChoice::Settings), Some(true));
 }
 
 #[test]
 fn no_two_items_share_a_key_equivalent() {
-    let keys: Vec<Key> = app_menu(State::Ready { possible: true })
+    let keys: Vec<Key> = app_menu(State::Ready { possible: true, waiting: 0 })
         .into_iter()
         .filter_map(|l| match l {
             AppLine::Choice { key, .. } | AppLine::Standard { key, .. } => key,

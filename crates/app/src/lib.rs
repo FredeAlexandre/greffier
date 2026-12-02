@@ -212,12 +212,17 @@ pub struct App {
     listener: Option<Listener>,
 }
 
-/// The macOS notification permission, which « Bilan prêt » needs.
+/// macOS's notifications: their permission, and posting « Bilan prêt » or « Fin de réunion
+/// détectée » when Greffier is not in front.
 pub trait NotificationPermission {
     /// Where it stands; `None` when the app cannot post (only the installed app can).
     fn state(&self) -> Option<PermissionState>;
     /// The macOS prompt, or Greffier's page in System Settings › Notifications once refused.
     fn request(&self);
+    /// Greffier is the app in front: what it would notify, its window already shows.
+    fn app_focused(&self) -> bool;
+    /// Posts a notification; one with the same id replaces it.
+    fn post(&self, notification: &rune_notify::Notification);
 }
 
 /// macOS's notification permission.
@@ -229,6 +234,12 @@ impl NotificationPermission for MacNotifications {
     }
     fn request(&self) {
         greffier_capture::notifications::request();
+    }
+    fn app_focused(&self) -> bool {
+        rune_notify::app_focused()
+    }
+    fn post(&self, notification: &rune_notify::Notification) {
+        rune_notify::post(notification);
     }
 }
 
@@ -293,6 +304,7 @@ impl App {
                 }
                 Event::DeletionProposed(id) => self.short_recordings.push(id),
                 Event::MeetingImported(id) => self.imported(id),
+                Event::TrimProposed { meeting, end } => self.trim_proposed(meeting, end),
                 Event::Trimmed(id) => self.trimmed(id),
                 Event::TrimFailed { meeting, message } => self.trim_failed(meeting, &message),
                 Event::NoEndFound(id) => self.no_end_found(id, None),
@@ -365,14 +377,17 @@ impl App {
     /// has its toast). A click opens the meeting (`open_folder_named`), found by its folder: the
     /// id does not survive an app restart. Only the installed app can post.
     fn notify_summary(&self, id: MeetingId) {
-        if !self.live || rune_notify::app_focused() {
-            return;
-        }
         let Some(m) = self.core.meeting(id) else { return };
-        let n = rune_notify::Notification::new(format!("summary:{}", m.folder_name), "Bilan prêt")
-            .body(meeting::display_title(m, true))
-            .info("folder", m.folder_name.clone());
-        rune_notify::post(&n);
+        self.notify(rune_notify::Notification::new(format!("summary:{}", m.folder_name), "Bilan prêt").body(meeting::display_title(m, true)).info("folder", m.folder_name.clone()));
+    }
+    /// Posts `notification` when Greffier is not in front: its window would show it already.
+    /// Clicked, a notification carrying a `folder` opens that meeting.
+    pub(crate) fn notify(&self, notification: rune_notify::Notification) {
+        if let Some(n) = &self.notifications
+            && !n.app_focused()
+        {
+            n.post(&notification);
+        }
     }
     /// Opens the meeting whose folder has this name (click on a notification).
     pub fn open_folder_named(&mut self, name: &str) {
@@ -591,10 +606,13 @@ impl App {
             m.show(state);
         }
     }
-    fn menu_bar_state(&self) -> greffier_menubar::State {
+    /// What the menu bar icon and the application menu show: the recording, or none; and the
+    /// meetings whose proposed end waits for an answer.
+    pub fn menu_bar_state(&self) -> greffier_menubar::State {
+        let waiting = self.core.meetings().iter().filter(|m| matches!(self.core.trim(m.id), Some(greffier_core::trim::TrimState::Proposed { .. }))).count();
         match self.core.recording() {
-            Some(r) => greffier_menubar::State::Recording { duration: r.duration },
-            None => greffier_menubar::State::Ready { possible: !self.needs_folder },
+            Some(r) => greffier_menubar::State::Recording { duration: r.duration, waiting },
+            None => greffier_menubar::State::Ready { possible: !self.needs_folder, waiting },
         }
     }
     pub fn start_recording(&mut self) {
