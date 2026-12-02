@@ -283,6 +283,9 @@ impl greffier_core::adapters::Capture for CaptureWithPermissions {
     fn stop(&mut self) -> Result<f64, String> {
         self.capture.stop()
     }
+    fn preview(&mut self, after: u64) -> Option<greffier_core::adapters::PreviewFrame> {
+        self.capture.preview(after)
+    }
 }
 
 /// The notification permission as the test sets it, standing for macOS: a request shows its
