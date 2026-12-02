@@ -5,9 +5,10 @@
 //! They need the "Screen & System Audio Recording" and "Microphone" permissions for the app that
 //! runs them (Terminal, the IDE: macOS asks the app at the top of the process tree), and ffprobe /
 //! ffmpeg (`brew install ffmpeg`): without ffprobe they are skipped, without a permission they
-//! fail and say which one to grant. They record the screen under the pointer and the microphone,
-//! one of them plays a short tone on the Mac's output, and with two screens or more one moves the
-//! pointer to another screen to check that the recording follows it.
+//! fail and say which one to grant. They record the active screen and the microphone, one of them
+//! plays a short tone on the Mac's output, and with two screens or more one opens a window on each
+//! screen, one after the other, to check that the recording follows the focus. Run them in the VM
+//! (`docs/agents/isolation.md`): they take the screen, the sound and the focus.
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
@@ -15,14 +16,13 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use greffier_capture::following::DEBOUNCE;
+use greffier_capture::following::FOCUS_DEBOUNCE;
 use greffier_capture::sleep::KeepAwake;
 use greffier_capture::writer::FRAGMENT_INTERVAL;
 use greffier_capture::{MacCapture, frame_size};
 use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, Sources};
 use greffier_core::{Command as CoreCommand, Greffier};
-use objc2_core_foundation::CGPoint;
-use objc2_core_graphics::{CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGEvent, CGGetActiveDisplayList, CGMainDisplayID, CGWarpMouseCursorPosition};
+use objc2_core_graphics::{CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGGetActiveDisplayList, CGMainDisplayID};
 use serde_json::Value;
 
 /// How long each recording lasts.
@@ -45,10 +45,7 @@ fn a_recording_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
     let _one = one_capture();
     let temp = TempDir::new("format");
     let file = temp.0.join("recording.mp4");
-    // The recording starts on the screen under the pointer: put it on the main screen.
-    let back = pointer_to(CGMainDisplayID());
     let returned = record(&file, Sources::default(), || ());
-    warp(back);
     let probe = probe(&ffprobe, &file);
 
     let streams = probe["streams"].as_array().expect("streams");
@@ -138,8 +135,8 @@ fn the_mac_audio_goes_to_the_mix_and_to_its_own_track_only() {
 }
 
 #[test]
-#[ignore = "real Mac: records the screen and the microphone, moves the pointer to another screen (cargo xtask smoke)"]
-fn the_recording_follows_the_mouse_to_another_screen_at_a_constant_frame_size() {
+#[ignore = "real Mac: records the screen and the microphone, opens windows that take the focus (cargo xtask smoke)"]
+fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() {
     let Some(ffprobe) = program("ffprobe") else { return skip("ffprobe not found (brew install ffmpeg)") };
     let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
     let screens = connected_screens();
@@ -150,32 +147,28 @@ fn the_recording_follows_the_mouse_to_another_screen_at_a_constant_frame_size() 
     let temp = TempDir::new("following");
     let file = temp.0.join("recording.mp4");
 
-    // Starts on the main screen, then the pointer moves to the other one and stays active there
-    // (a small move every 100 ms) well past the debounce.
-    let back = pointer_to(main);
-    let (on_main, on_other) = (1.5, DEBOUNCE.as_secs_f64() + 3.0);
+    // A window takes the focus on the main screen, the recording starts there; then a window
+    // takes it on the other screen and keeps it well past the debounce (the helper takes up to a
+    // second to show its window).
+    let (on_main, on_other) = (1.5, FOCUS_DEBOUNCE.as_secs_f64() + 4.0);
+    let _main_window = FocusWindow::open(main, on_main + on_other + 5.0);
+    std::thread::sleep(Duration::from_secs(2));
     let mut capture = MacCapture::new();
     capture.start(CaptureRequest { file: file.clone(), sources: Sources::default() }).unwrap_or_else(|e| panic!("the capture does not start: {e}"));
     let start = Instant::now();
-    let mut moved_at = None;
-    let mut i = 0;
+    let mut other_window = None;
+    let mut moved_at = 0.0;
     while start.elapsed().as_secs_f64() < on_main + on_other {
-        let target = if start.elapsed().as_secs_f64() < on_main { main } else { other };
-        if target == other && moved_at.is_none() {
-            moved_at = Some(start.elapsed().as_secs_f64());
+        if other_window.is_none() && start.elapsed().as_secs_f64() >= on_main {
+            moved_at = start.elapsed().as_secs_f64();
+            other_window = Some(FocusWindow::open(other, on_other + 5.0));
         }
-        let c = centre(target);
-        warp(CGPoint { x: c.x + f64::from(i % 2) * 20.0, y: c.y + f64::from(i % 3) * 10.0 });
-        i += 1;
         std::thread::sleep(Duration::from_millis(100));
         if let Some(e) = capture.poll(0.1).error {
-            warp(back);
             panic!("{e}");
         }
     }
     let returned = capture.stop().unwrap_or_else(|e| panic!("the capture does not stop: {e}"));
-    warp(back);
-    let moved_at = moved_at.expect("the pointer moved");
 
     // The frame size: the largest screen's, set at the start.
     let expected = expected_frame();
@@ -198,12 +191,12 @@ fn the_recording_follows_the_mouse_to_another_screen_at_a_constant_frame_size() 
     // never stretched. Before the move, the main screen; at the end, the other one.
     let (w, h) = expected;
     let (main_bars, other_bars) = (bars(main, expected), bars(other, expected));
-    eprintln!("frame {w}×{h}; bars (left and right, top and bottom): main screen {main_bars:?}, other screen {other_bars:?}; pointer moved at {moved_at:.1} s");
+    eprintln!("frame {w}×{h}; bars (left and right, top and bottom): main screen {main_bars:?}, other screen {other_bars:?}; focus moved at {moved_at:.1} s");
     if main_bars.0.max(main_bars.1) < 8 && other_bars.0.max(other_bars.1) < 8 {
         return skip("the screens have the frame's aspect ratio: no bars to see the switch by");
     }
     let end = video_duration - 0.5;
-    assert!(end > moved_at + DEBOUNCE.as_secs_f64() + 1.0, "the recording ends too early to show the other screen");
+    assert!(end > moved_at + FOCUS_DEBOUNCE.as_secs_f64() + 2.0, "the recording ends too early to show the other screen");
     let before = gray_frame(&ffmpeg, &file, (moved_at - 0.5).max(0.2), expected);
     let after = gray_frame(&ffmpeg, &file, end, expected);
     for (name, frame, own, theirs) in [("before the move (main screen)", &before, main_bars, other_bars), ("at the end (other screen)", &after, other_bars, main_bars)] {
@@ -417,7 +410,7 @@ fn int(v: &Value) -> i64 {
     v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or_else(|| panic!("not an integer: {v}"))
 }
 
-// --- Screens and pointer ---
+// --- Screens and focus ---
 
 /// The connected screens, the main one first.
 fn connected_screens() -> Vec<CGDirectDisplayID> {
@@ -443,20 +436,40 @@ fn bars(screen: CGDirectDisplayID, (w, h): (usize, usize)) -> (usize, usize) {
     (((w as f64 - b.size.width * scale) / 2.0) as usize, ((h as f64 - b.size.height * scale) / 2.0) as usize)
 }
 
-fn centre(screen: CGDirectDisplayID) -> CGPoint {
-    let b = CGDisplayBounds(screen);
-    CGPoint { x: b.origin.x + b.size.width / 2.0, y: b.origin.y + b.size.height / 2.0 }
+/// A white window in the middle of a screen, in front and with the focus, from a helper process
+/// (osascript running AppKit) that lives until dropped or for its given lifetime.
+struct FocusWindow(std::process::Child);
+
+/// The helper: its arguments are the window's frame in CoreGraphics's coordinates (from the top
+/// left of the main screen) and its lifetime in seconds.
+const FOCUS_WINDOW: &str = "function run(argv) {
+  ObjC.import('Cocoa');
+  const [x, y, w, h, seconds] = argv.map(Number);
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy(0);
+  const top = $.NSScreen.screens.objectAtIndex(0).frame.size.height;
+  const window = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(x, top - y - h, w, h), 15, 2, false);
+  window.backgroundColor = $.NSColor.whiteColor;
+  window.makeKeyAndOrderFront(null);
+  window.orderFrontRegardless;
+  app.activateIgnoringOtherApps(true);
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(seconds));
+}";
+
+impl FocusWindow {
+    fn open(screen: CGDirectDisplayID, seconds: f64) -> FocusWindow {
+        let b = CGDisplayBounds(screen);
+        let (w, h) = (b.size.width / 2.0, b.size.height / 2.0);
+        let frame = [b.origin.x + w / 2.0, b.origin.y + h / 2.0, w, h, seconds].map(|v| format!("{v:.0}"));
+        FocusWindow(Command::new("/usr/bin/osascript").args(["-l", "JavaScript", "-e", FOCUS_WINDOW]).args(frame).spawn().expect("osascript"))
+    }
 }
 
-fn warp(point: CGPoint) {
-    assert_eq!(CGWarpMouseCursorPosition(point), CGError::Success, "CGWarpMouseCursorPosition");
-}
-
-/// Puts the pointer in the middle of `screen`; returns where it was, to put it back.
-fn pointer_to(screen: CGDirectDisplayID) -> CGPoint {
-    let back = CGEvent::new(None).map(|e| CGEvent::location(Some(&e))).expect("pointer position");
-    warp(centre(screen));
-    back
+impl Drop for FocusWindow {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 // --- Keep awake ---
