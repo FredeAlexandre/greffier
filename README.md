@@ -153,7 +153,7 @@ Scenes and the app's tests keep fake resources.
 | ⇧⌘R or the red button | starts / stops a recording (time sped up ×20 in scenes) |
 | ⌘M while recording | sets a marker, visible later on the timeline |
 | Arrêter (stop) | the meeting arrives, goes through Transcription → Review → Summary, "Bilan prêt" banner |
-| A recording left running (scene `trim`) | past 6 min, the end is looked for on the Mac audio: « Fin de réunion détectée à 0:28:05 », a handle on the timeline to drag (zoomed in: scene `trim-zoomed`), « Recadrer », before processing; « Recadrer… » on a meeting not processed yet looks again, or lets the end be placed by hand (scene `trim-by-hand`) |
+| A recording left running (scene `trim`) | past 6 min, the end is looked for on the Mac audio: « Fin de réunion détectée à 0:28:04 » (and when the others fell silent, or until when the user concluded; a notification when Greffier is not in front), a handle on the timeline to drag (zoomed in: scene `trim-zoomed`), « Recadrer », before processing; « Recadrer… » on a meeting not processed yet looks again, or lets the end be placed by hand (scene `trim-by-hand`) |
 | "Réunion du sam. 21/11" | meeting not processed yet: speaker count, "Transcrire et faire le bilan" |
 | "Revue de release" | full-width video, timeline by topic and by speaker, decisions (◆), markers |
 | Space, ← → | play / pause, ±10 s |
