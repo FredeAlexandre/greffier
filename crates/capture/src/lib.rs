@@ -4,13 +4,14 @@
 //! keeps the Mac awake during a recording or processing; the Mac's Trash ([`MacTrash`]), where
 //! deleted meetings go; MP4 muxing of imported media ([`MacMp4Muxer`]); the notification
 //! permission ([`notifications`]).
-//! The capture implements
-//! [`greffier_core::adapters::Capture`]. `cargo test` only covers the mixing and the choice of the
-//! screen to follow, which are computation; the rest is covered by the smoke tests
-//! (`tests/real_capture.rs`, run on purpose on the Mac with `cargo xtask smoke`).
+//! The capture implements [`greffier_core::adapters::Capture`]. `cargo test` only covers the
+//! mixing, the choice of the screen to follow and the recording page's [`preview`], which are
+//! computation; the rest is covered by the smoke tests (`tests/real_capture.rs`, run on purpose on
+//! the Mac with `cargo xtask smoke`).
 
 pub mod following;
 pub mod mixing;
+pub mod preview;
 
 #[cfg(target_os = "macos")]
 mod trash;

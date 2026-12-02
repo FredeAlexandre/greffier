@@ -23,6 +23,13 @@
 //! its timestamps (the same host clock), so the file goes on, in sync, after a short silence. Any
 //! other stop of the stream (permission revoked…) ends the recording, as before.
 //!
+//! Greffier's own windows are left out of the recording (its preview of the recording, above all):
+//! every filter the stream gets, at its start, on a switch to another screen and on a restart,
+//! excludes Greffier's application, as the Mac audio already leaves out Greffier's sound. The
+//! recording page's preview reads the latest frame the stream delivered ([`Capture::preview`]):
+//! the capture queue only keeps a reference to it; the app thread scales it down to RGBA, a few
+//! times a second, while the page shows ([`crate::preview`]).
+//!
 //! Permissions: the screen and the Mac audio depend on the same macOS permission ("Screen & System
 //! Audio Recording"); the microphone on its own. They can only be granted to an installed, signed
 //! `Greffier.app` (`cargo xtask install-app`), not through `cargo run` (the terminal asks for them
@@ -50,17 +57,21 @@ use objc2_core_graphics::{
     kCGWindowOwnerPID,
 };
 use objc2_core_media::{CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMSampleBuffer, CMTime};
-use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+use objc2_core_video::{
+    CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetPlaneCount,
+    CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVReturnSuccess,
+};
 use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCDisplay, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamErrorCode, SCStreamErrorDomain, SCStreamOutput, SCStreamOutputType,
+    SCContentFilter, SCDisplay, SCRunningApplication, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamErrorCode, SCStreamErrorDomain, SCStreamOutput, SCStreamOutputType,
 };
 
-use greffier_core::adapters::{Permission, Permissions, Capture, CaptureRequest, PermissionState, CaptureState, Levels};
+use greffier_core::adapters::{Permission, Permissions, Capture, CaptureRequest, PermissionState, CaptureState, Levels, PreviewFrame, PREVIEW_BOUNDS};
 
 use crate::writer::{Writer, FRAMES_PER_SECOND};
 use crate::mixing::{self, Mixer, Source, SAMPLE_RATE};
 use crate::following::{self, Follower, Observation, Rect, Window};
+use crate::preview::{self, Nv12};
 
 /// Maximum frame size: 1080p (spec #1).
 pub const MAX_WIDTH: usize = 1920;
@@ -109,7 +120,24 @@ struct Shared {
     quit: AtomicBool,
     /// Wakes the watcher up at once, without waiting for its next poll (stop, screen lost).
     wake: mpsc::Sender<()>,
+    /// The latest frame, for the preview. Its own lock, held only to swap or copy a reference:
+    /// the capture queue never waits for the app thread (it skips a frame if the lock is taken).
+    latest: Mutex<Latest>,
 }
+
+/// The latest frame the stream delivered, and its number since the start.
+#[derive(Default)]
+struct Latest {
+    frame: Option<Frame>,
+    sequence: u64,
+}
+
+/// A frame shared with the app thread, which only reads it.
+#[derive(Clone)]
+struct Frame(CFRetained<CVPixelBuffer>);
+// SAFETY: a CVPixelBuffer is reference-counted thread-safely, and both threads only read its
+// pixels (each under its own read-only lock of the base address).
+unsafe impl Send for Frame {}
 
 struct State {
     writer: Option<Writer>,
@@ -139,6 +167,12 @@ impl Shared {
             // "Idle" frames (the screen hasn't changed) have no pixels.
             if let Some(image) = unsafe { buffer.image_buffer() } {
                 writer.image(&image, t);
+                // The newest frame is also the writer's (pending or last): keeping it holds no
+                // extra buffer from ScreenCaptureKit's pool.
+                if let Ok(mut latest) = self.latest.try_lock() {
+                    latest.frame = Some(Frame(image));
+                    latest.sequence += 1;
+                }
             }
             // With no audio source, the audio tracks are silence, at the pace of the frames.
             if !self.audio {
@@ -301,13 +335,34 @@ struct StreamParts {
     output: Retained<Output>,
     queue: DispatchRetained<DispatchQueue>,
     kinds: Vec<SCStreamOutputType>,
+    /// Greffier, as ScreenCaptureKit knows it: left out of every filter.
+    greffier: Option<Retained<SCRunningApplication>>,
 }
 
 impl StreamParts {
+    /// Takes Greffier from freshly fetched shareable content; keeps the one known if it is not
+    /// there (the process has not changed).
+    fn find_greffier(&mut self, content: &SCShareableContent) {
+        if let Some(app) = greffier_in(content) {
+            self.greffier = Some(app);
+        } else if self.greffier.is_none() {
+            eprintln!("greffier-capture: Greffier is not among the shareable applications, its windows may show in the recording");
+        }
+    }
+
+    /// The whole of `screen`, Greffier's windows left out.
+    fn filter(&self, screen: &SCDisplay) -> Retained<SCContentFilter> {
+        let excluded: Retained<NSArray<SCRunningApplication>> = match &self.greffier {
+            Some(app) => NSArray::from_retained_slice(std::slice::from_ref(app)),
+            None => NSArray::new(),
+        };
+        unsafe { SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(SCContentFilter::alloc(), screen, &excluded, &NSArray::new()) }
+    }
+
     /// A started stream on `screen`; the wait for ScreenCaptureKit gives up when `stop` says so.
     fn open(&self, screen: &SCDisplay, stop: Option<&dyn Fn() -> bool>) -> Result<Retained<SCStream>, String> {
         unsafe {
-            let filter = SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), screen, &NSArray::new());
+            let filter = self.filter(screen);
             let delegate = ProtocolObject::from_ref(&*self.output);
             let stream = SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &self.config, Some(delegate));
             let output: &ProtocolObject<dyn SCStreamOutput> = ProtocolObject::from_ref(&*self.output);
@@ -465,7 +520,9 @@ impl Watch {
         let screen = match known {
             Some(screen) => screen,
             None => {
-                self.shareable = unsafe { shareable_content(Some(&quit))?.displays() }.iter().collect();
+                let content = shareable_content(Some(&quit))?;
+                self.parts.find_greffier(&content);
+                self.shareable = unsafe { content.displays() }.iter().collect();
                 self.shareable.iter().find(|d| unsafe { d.displayID() } == target).cloned().ok_or("écran introuvable")?
             }
         };
@@ -491,10 +548,49 @@ impl Watch {
         let shared = self.shared.clone();
         let interrupted = || shared.quit.load(Ordering::Relaxed) || shared.source_lost.load(Ordering::Relaxed);
         // Fetched again on each switch: a screen plugged in during the recording is there.
-        self.shareable = unsafe { shareable_content(Some(&interrupted))?.displays() }.iter().collect();
+        let content = shareable_content(Some(&interrupted))?;
+        self.parts.find_greffier(&content);
+        self.shareable = unsafe { content.displays() }.iter().collect();
         let screen = self.shareable.iter().find(|d| unsafe { d.displayID() } == id).ok_or("not a shareable screen")?;
-        let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), screen, &NSArray::new()) };
+        let filter = self.parts.filter(screen);
         completion(|b| unsafe { self.stream.updateContentFilter_completionHandler(&filter, Some(b)) }, "changement d'écran", Some(&interrupted))
+    }
+}
+
+/// Greffier's own application among the shareable content's, by process.
+fn greffier_in(content: &SCShareableContent) -> Option<Retained<SCRunningApplication>> {
+    let pid = std::process::id() as i32;
+    unsafe { content.applications() }.iter().find(|app| unsafe { app.processID() } == pid)
+}
+
+/// The latest frame scaled down to fit in [`PREVIEW_BOUNDS`], as RGBA; `None` unless it is NV12 in
+/// video range, as configured.
+fn preview_of(frame: &CVPixelBuffer) -> Option<(u32, u32, Vec<u8>)> {
+    if CVPixelBufferGetPixelFormatType(frame) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || CVPixelBufferGetPlaneCount(frame) != 2 {
+        return None;
+    }
+    let (width, height) = (CVPixelBufferGetWidth(frame), CVPixelBufferGetHeight(frame));
+    let size = preview::preview_size(width, height, PREVIEW_BOUNDS);
+    if size.0 == 0 {
+        return None;
+    }
+    // SAFETY: a read-only lock, as the encoder may read the same frame meanwhile; the planes are
+    // read only while it is held.
+    unsafe {
+        if CVPixelBufferLockBaseAddress(frame, CVPixelBufferLockFlags::ReadOnly) != kCVReturnSuccess {
+            return None;
+        }
+        let plane = |i: usize| -> Option<(&[u8], usize)> {
+            let base = CVPixelBufferGetBaseAddressOfPlane(frame, i) as *const u8;
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(frame, i);
+            (!base.is_null()).then(|| (std::slice::from_raw_parts(base, stride * CVPixelBufferGetHeightOfPlane(frame, i)), stride))
+        };
+        let rgba = match (plane(0), plane(1)) {
+            (Some((luma, luma_stride)), Some((chroma, chroma_stride))) => preview::to_rgba(&Nv12 { width, height, luma, luma_stride, chroma, chroma_stride }, size),
+            _ => None,
+        };
+        CVPixelBufferUnlockBaseAddress(frame, CVPixelBufferLockFlags::ReadOnly);
+        rgba.map(|rgba| (size.0, size.1, rgba))
     }
 }
 
@@ -696,6 +792,7 @@ impl Capture for MacCapture {
             source_lost: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             wake,
+            latest: Mutex::new(Latest::default()),
         });
         let output = Output::new(shared.clone());
         unsafe {
@@ -732,7 +829,8 @@ impl Capture for MacCapture {
                 kinds.push(SCStreamOutputType::Microphone);
             }
             let (watcher, hand_over) = Watcher::spawn(woken).map_err(|e| format!("La capture ne démarre pas : {e}"))?;
-            let parts = StreamParts { config, output: output.clone(), queue: queue.clone(), kinds };
+            let mut parts = StreamParts { config, output: output.clone(), queue: queue.clone(), kinds, greffier: None };
+            parts.find_greffier(&content);
             let stream = parts.open(&screen, None).map_err(|e| format!("La capture ne démarre pas : {e}"))?;
             let watch = Watch {
                 parts,
@@ -772,6 +870,23 @@ impl Capture for MacCapture {
         }
     }
 
+    fn preview(&mut self, after: u64) -> Option<PreviewFrame> {
+        let shared = &self.running.as_ref()?.shared;
+        if !shared.screen {
+            return None;
+        }
+        // Only a reference is copied under the lock; the conversion runs without it.
+        let (frame, sequence) = {
+            let latest = shared.latest.lock().ok()?;
+            (latest.frame.clone()?, latest.sequence)
+        };
+        if sequence <= after {
+            return None;
+        }
+        let (width, height, rgba) = preview_of(&frame.0)?;
+        Some(PreviewFrame { width, height, rgba, sequence })
+    }
+
     fn stop(&mut self) -> Result<f64, String> {
         let c = self.running.take().ok_or("aucune capture en cours")?;
         // No more screen changes or restarts while the stream stops.
@@ -793,6 +908,10 @@ impl Capture for MacCapture {
             let _ = tx.send((writer, state.error.take()));
         });
         let (writer, error) = rx.recv().map_err(|_| "capture perdue")?;
+        // The preview's frame goes back to ScreenCaptureKit with the stream.
+        if let Ok(mut latest) = c.shared.latest.lock() {
+            latest.frame = None;
+        }
         let writer = writer.ok_or("capture déjà arrêtée")?;
         let duration = writer.finish();
         if let Err(e) = &stop {

@@ -19,8 +19,9 @@ use std::time::{Duration, Instant};
 use greffier_capture::following::FOCUS_DEBOUNCE;
 use greffier_capture::sleep::KeepAwake;
 use greffier_capture::writer::FRAGMENT_INTERVAL;
+use greffier_capture::preview::preview_size;
 use greffier_capture::{MacCapture, frame_size};
-use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, Sources};
+use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, PreviewFrame, Sources, PREVIEW_BOUNDS};
 use greffier_core::{Command as CoreCommand, Greffier};
 use objc2_core_graphics::{CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGGetActiveDisplayList, CGMainDisplayID};
 use serde_json::Value;
@@ -291,6 +292,8 @@ fn one_capture() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Records [`SECONDS`] with the real capture; `started` runs once the capture has started.
+/// Meanwhile, the recording page's preview is read as the app reads it: a new picture each time,
+/// at the frame's aspect ratio, when the screen is recorded; none otherwise.
 /// Returns the duration announced by `stop()`.
 fn record(file: &Path, sources: Sources, started: impl FnOnce()) -> f64 {
     require_permissions(sources);
@@ -298,11 +301,26 @@ fn record(file: &Path, sources: Sources, started: impl FnOnce()) -> f64 {
     capture.start(CaptureRequest { file: file.to_path_buf(), sources }).unwrap_or_else(|e| panic!("the capture does not start: {e}"));
     started();
     let start = Instant::now();
+    let (mut preview, mut pictures) = (None::<PreviewFrame>, 0);
     while start.elapsed().as_secs_f64() < SECONDS {
         std::thread::sleep(Duration::from_millis(250));
         if let Some(e) = capture.poll(0.25).error {
             panic!("{e}");
         }
+        if let Some(p) = capture.preview(preview.as_ref().map_or(0, |p| p.sequence)) {
+            pictures += 1;
+            preview = Some(p);
+        }
+    }
+    if sources.screen {
+        let p = preview.expect("no preview of the recorded screen");
+        let (w, h) = expected_frame();
+        assert_eq!((p.width, p.height), preview_size(w, h, PREVIEW_BOUNDS), "the preview is not the frame scaled down");
+        assert_eq!(p.rgba.len(), (p.width * p.height * 4) as usize);
+        assert!(pictures >= 2, "the preview did not change during the recording ({pictures} picture)");
+        assert!(p.rgba.chunks(4).any(|px| px[..3] != [0, 0, 0]), "the preview is all black");
+    } else {
+        assert!(preview.is_none() && capture.preview(0).is_none(), "a preview without the screen");
     }
     capture.stop().unwrap_or_else(|e| panic!("the capture does not stop: {e}"))
 }
