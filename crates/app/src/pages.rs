@@ -158,13 +158,22 @@ pub fn overview(s: &App, k: &Kit) -> El {
     page("overview", "Réunions", "Tout ce qui a été dit et décidé, enregistré sur ce Mac.", k, col().w_full().gap(16.0).child(stats).child(row().w_full().gap(16.0).items_start().flex_wrap().child(col().grow(3.0).min_w(420.0).child(recent)).child(col().grow(2.0).min_w(320.0).child(chart))))
 }
 
+/// A meter's bars: 5 pt wide, 3 pt apart.
+const BAR_PITCH: f32 = 8.0;
+/// The bars of a meter at its narrowest.
+const MIN_BARS: usize = 28;
+
 /// A level's bars: their height follows the level (0 to 1, `None`: source off), their ripple
-/// the animation.
+/// the animation. They fill the width the meter is given, at least [`MIN_BARS`] of them, so that
+/// in a wide window they run up to the preview.
 fn meter(k: &Kit, key: &str, icon: &'static rune::Icon, label: &str, phase: f64, seed: f64, level: Option<f32>) -> El {
     let on = level.is_some();
     let level = level.unwrap_or(0.0);
-    let mut bars = row().key(key.to_owned()).gap(3.0).center_y().h(36.0);
-    for i in 0..28 {
+    let narrowest = MIN_BARS as f32 * BAR_PITCH - 3.0;
+    let count = rune::memo::layout_with(key, |r| ((r[2] + 3.0) / BAR_PITCH) as usize).unwrap_or(MIN_BARS).max(MIN_BARS);
+    // Spread over the whole width: the last bar ends on the status's edge.
+    let mut bars = row().key(key.to_owned()).w(narrowest).min_w(narrowest).grow(1.0).gap(3.0).justify_between().center_y().h(36.0);
+    for i in 0..count {
         let f = i as f64;
         let v = if on {
             let wave = ((phase * 7.0 + f * 0.55 + seed).sin() * 0.5 + 0.5) * ((phase * 2.3 + seed * 3.0 + f * 0.13).sin() * 0.5 + 0.5);
@@ -177,9 +186,9 @@ fn meter(k: &Kit, key: &str, icon: &'static rune::Icon, label: &str, phase: f64,
     }
     row().w_full().gap(12.0).center_y()
         .child(glyph(icon, 15.0, k.c.icon_muted))
-        // 130 pt, or less beside the preview in a small window (the same in both meters, whose bars
-        // stay aligned), down to its own width.
-        .child(text(label.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0).max_w(130.0))
+        // From 100 pt (the status's width at the smallest window) up to 130, sharing the room with
+        // the bars, which take the rest: the same in both meters, whose bars stay lined up.
+        .child(text(label.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).w(100.0).shrink().grow(1.0).max_w(130.0))
         .child(bars)
 }
 

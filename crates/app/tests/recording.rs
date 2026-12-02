@@ -237,8 +237,8 @@ fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
 
 #[test]
 fn the_preview_never_covers_the_recording_card_from_the_smallest_window_up() {
-    // The window's minimum size, the VM's opening size, the default.
-    for size in [(980.0, 640.0), (1024.0, 678.0), (1360.0, 860.0)] {
+    // The window's minimum size, the VM's opening size, the default, a wide screen.
+    for size in [(980.0, 640.0), (1024.0, 678.0), (1360.0, 860.0), (1920.0, 1080.0)] {
         let mut rt = app_sized(demo_core(), size);
         rt.update(|s, _| s.start_recording());
         wait(&mut rt, 0.3);
@@ -260,5 +260,21 @@ fn the_preview_never_covers_the_recording_card_from_the_smallest_window_up() {
         assert!(preview[0] >= status[0] + status[2] && preview[1] < status[1] + status[3], "{size:?}: the preview {preview:?} is not beside the status {status:?}");
         let [_, _, w, _] = rect(&rt, "rec-preview");
         assert!((210.0..=360.0).contains(&w), "{size:?}: the preview is {w} wide");
+        // No empty band between the status and the preview, however wide the window: the meters'
+        // bars run to the status's edge (one bar's pitch at most short of it), lined up in both
+        // meters, and the preview starts one gutter (24 pt) further.
+        let edge = status[0] + status[2];
+        assert!(preview[0] - edge <= 24.5, "{size:?}: {} pt between the status {status:?} and the preview {preview:?}", preview[0] - edge);
+        let ends: Vec<f32> = ["lvl-mic", "lvl-sys"].map(|key| last_bar_end(&rt, key)).into();
+        for (key, end) in ["lvl-mic", "lvl-sys"].iter().zip(&ends) {
+            assert!(edge - end <= 8.0 && *end <= edge + 0.5, "{size:?}: {key}'s bars end at {end}, the status at {edge}: an empty band before the preview");
+        }
+        assert!((ends[0] - ends[1]).abs() < 0.5 && (rect(&rt, "lvl-mic")[0] - rect(&rt, "lvl-sys")[0]).abs() < 0.5, "{size:?}: the two meters' bars are not lined up");
     }
+}
+
+/// Where the last bar of the meter keyed `key` ends, on the x axis.
+fn last_bar_end(rt: &Runtime<App>, key: &str) -> f32 {
+    let inside = format!("/{key}/");
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside)).map(|e| e.rect[0] + e.rect[2]).fold(f32::MIN, f32::max)
 }
