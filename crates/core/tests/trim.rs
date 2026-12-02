@@ -887,14 +887,19 @@ fn a_trash_that_refuses_the_original_leaves_it_in_place() {
 fn processing_waits_for_the_trim_decision() {
     let mut bench = Bench::with(adapters_with_call(Some(1500.0)));
     let id = record_minutes(&mut bench, 40.0);
-    assert_eq!(bench.greffier.execute(Command::Process(id)).unwrap_err(), Rejection::Impossible(Reason::EndBeingSought));
+    let refused = bench.greffier.execute(Command::Process(id)).unwrap_err();
+    assert_eq!(refused, Rejection::Impossible(Reason::EndBeingSought));
+    // The card's button reads « Ignorer », « Ignorer et traiter tout » or « Annuler ».
+    assert_eq!(refused.to_string(), "Greffier cherche encore la fin de la réunion : attends sa proposition, ou arrête la recherche dans sa fenêtre.");
+    assert_eq!(refused.english(), "Greffier is still looking for the meeting's end: processing waits for its proposal, or for the user to stop the search in Greffier's window");
     proposal(&mut bench, id);
     let refused = bench.greffier.execute(Command::Process(id)).unwrap_err();
     assert_eq!(refused, Rejection::Impossible(Reason::EndToConfirm));
     // The command line says it in English: the decision is the user's, in Greffier's window.
-    // Both say what the card's buttons say: « Recadrer », « Garder tout ».
-    assert_eq!(refused.to_string(), "la fin de la réunion est à confirmer avant le traitement : recadre, ou garde tout");
-    assert_eq!(refused.english(), "Greffier proposes an end for this meeting's recording: trim it (\"Recadrer\") or keep it whole (\"Garder tout\") in Greffier's window before processing");
+    // Neither names a button: the card's read « Garder tout », « Garder tout et traiter » or
+    // « Annuler », depending on where the trim comes from.
+    assert_eq!(refused.to_string(), "la fin de la réunion est à confirmer avant le traitement : recadre l'enregistrement, ou garde-le entier");
+    assert_eq!(refused.english(), "Greffier proposes an end for this meeting's recording: the user trims it or keeps it whole in Greffier's window before processing");
     assert_eq!(bench.greffier.execute(Command::Redo { meeting: id, stage: Stage::Transcription }).unwrap_err(), Rejection::Impossible(Reason::EndToConfirm));
     assert_eq!(bench.meeting(id).status, Status::ToProcess);
 }
