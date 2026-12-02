@@ -120,7 +120,8 @@ fn meeting_row(s: &App, m: &Meeting, k: &Kit, rows: &Kit, layer: &mut Vec<El>) -
             let waiting = match s.core.trim(m.id) {
                 None => "à traiter",
                 Some(greffier_core::trim::TrimState::Analyzing) => "recherche de la fin",
-                Some(greffier_core::trim::TrimState::Proposed { .. } | greffier_core::trim::TrimState::NotFound) => "fin à confirmer",
+                Some(greffier_core::trim::TrimState::Proposed { .. }) => "fin à confirmer",
+                Some(greffier_core::trim::TrimState::NotFound) => "fin à placer",
                 Some(greffier_core::trim::TrimState::Trimming { .. }) => "recadrage",
             };
             format!("{start} · {} · {waiting}", ui::dur(m.duration))

@@ -196,21 +196,77 @@ fn is_player_time(t: &str) -> bool {
     parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) && parts[1].len() == 2 && parts[2].len() == 2
 }
 
+/// « 0:28:05 »: as the player says an instant, its seconds cut, not rounded.
+fn said(t: f64) -> String {
+    let t = t as u64;
+    format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
+}
+
 #[test]
 fn the_card_the_handle_and_the_ruler_say_times_as_the_player_does() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     let found = wait_for_proposal(&mut rt, id);
-    let t = found.round() as u64;
-    let said = format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60);
+    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let Some(TrimState::Proposed { others, closing: None, .. }) = state(&mut rt, |s| s.core.trim(id)) else { panic!("a proposal set by the others") };
 
     let card = texts_in(&rt, "trim-proposal").join(" ");
-    assert!(card.contains(&format!("Fin de réunion détectée à {said}")), "{card}");
-    assert!(card.contains(&format!("garde les {said} du début")), "{card}");
-    assert_eq!(texts_in(&rt, "trim-label"), [said]);
+    assert!(card.contains(&format!("Fin de réunion détectée à {}", said(found))), "{card}");
+    assert!(card.contains(&format!("L'enregistrement dure {}, mais le son du Mac se tait à {}", said(duration), said(others))), "{card}");
+    assert!(card.contains(&format!("garde les {} du début", said(found))), "{card}");
+    assert_eq!(texts_in(&rt, "trim-label"), [said(found)]);
     // The ruler of the whole meeting too: « 0:10:00 », not « 0:10 », which could be seconds.
     let ruler: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/tl-ruler/")).filter_map(|e| e.text).collect();
     assert!(!ruler.is_empty() && ruler.iter().all(|t| is_player_time(t)), "{ruler:?}");
+    // And the card while the trim runs: what the trimmed recording will play to.
+    tap(&mut rt, "trim-accept");
+    let running = texts_in(&rt, "trim-running").join(" ");
+    assert!(running.contains(&format!("gardera {} d'enregistrement", said(found))), "{running}");
+}
+
+#[test]
+fn the_card_says_the_user_concluded_after_the_others() {
+    // The others' last word at 70 % of the recording; the user speaks 20 s more.
+    let mut rt = app_changed(&FakeTrash::new(), |a| {
+        a.audio_levels = Box::new(FakeAudioLevels::new(1.5, |r| {
+            let mut levels = demo::mac_audio_levels(r.duration, 0.7 * r.duration);
+            levels.microphone = (0..levels.mac_audio.len())
+                .map(|i| {
+                    let t = i as f64 * levels.window;
+                    if t < 0.7 * r.duration + 20.0 && t % 2.0 < 1.5 { -30.0 } else { -62.0 }
+                })
+                .collect();
+            Ok(Some(levels))
+        }));
+    });
+    let id = record_40_minutes(&mut rt);
+    let found = wait_for_proposal(&mut rt, id);
+    let Some(TrimState::Proposed { others, closing: Some(closing), .. }) = state(&mut rt, |s| s.core.trim(id)) else { panic!("a proposal set by the user's closing words") };
+    assert!(closing > others + 15.0 && found > closing, "{others} {closing} {found}");
+    let card = texts_in(&rt, "trim-proposal").join(" ");
+    assert!(card.contains(&format!("les autres se taisent à {} et tu conclus jusqu'à {}", said(others), said(closing))), "{card}");
+    assert!(!card.contains("le son du Mac se tait"), "{card}");
+}
+
+#[test]
+fn the_handle_label_at_the_very_end_stays_on_the_timeline() {
+    let mut rt = app_with(&FakeTrash::new());
+    let id = record_40_minutes(&mut rt);
+    wait_for_proposal(&mut rt, id);
+    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    rt.update(move |s, _| s.move_trim_end(id, duration));
+    settle(&mut rt);
+    let band = rect(&rt, "tl-area");
+    let label = rect(&rt, "trim-label");
+    let (handle, _) = on_screen(&rt, "trim-handle");
+    assert!(label[0] + label[2] <= band[0] + band[2] + 0.5, "the label {label:?} spills past the band {band:?}");
+    assert!(label[0] + label[2] <= handle + 2.0, "left of the handle at the band's right edge: {label:?}, handle at {handle}");
+    // Elsewhere it stands about the handle.
+    rt.update(move |s, _| s.move_trim_end(id, duration / 2.0));
+    settle(&mut rt);
+    let label = rect(&rt, "trim-label");
+    let (handle, _) = on_screen(&rt, "trim-handle");
+    assert!((label[0] + label[2] / 2.0 - handle).abs() < 1.0, "centred on the handle: {label:?}, handle at {handle}");
 }
 
 #[test]
@@ -262,6 +318,18 @@ fn the_sidebar_says_a_meeting_waits_for_its_trim() {
     settle(&mut rt);
     let row = texts_in(&rt, &format!("m{id}")).join(" ");
     assert!(row.contains("fin à confirmer") && !row.contains("à traiter"), "{row}");
+
+    // No end found on request: the user places it.
+    let mut rt = app_changed(&FakeTrash::new(), call_to_the_end);
+    without_processing_on_stop(&mut rt);
+    let id = record_40_minutes(&mut rt);
+    wait(&mut rt, 2.0);
+    tap(&mut rt, "trim-find");
+    wait(&mut rt, 2.0);
+    settle(&mut rt);
+    assert_eq!(state(&mut rt, |s| s.core.trim(id)), Some(TrimState::NotFound));
+    let row = texts_in(&rt, &format!("m{id}")).join(" ");
+    assert!(row.contains("fin à placer") && !row.contains("fin à confirmer"), "{row}");
 }
 
 fn cmd_wheel(rt: &mut Runtime<App>, (x, y): (f32, f32), dy: f32) {

@@ -130,9 +130,10 @@ pub fn find_button(m: &Meeting, k: &Kit) -> El {
         .key("trim-find")
 }
 
-/// « 0:25:13 »: hours, minutes and seconds, as the player and the timeline say it.
+/// « 0:25:13 »: hours, minutes and seconds, as the player and the timeline say it, seconds cut
+/// as the player cuts them (a recording trimmed at 575.5 s plays to 0:09:35).
 pub fn clock(t: f64) -> String {
-    ui::ts(t.max(0.0).round())
+    ui::ts(t)
 }
 
 /// The card shown in place of the processing card while the trim is pending.
@@ -168,11 +169,11 @@ pub fn card_for(s: &App, m: &Meeting, state: TrimState, k: &Kit) -> El {
                 .key("trim-searching")
                 .gap(14.0)
                 .child(title(Spinner::new().size(16.0).build(k), "Recherche de la fin de la réunion…".into()))
-                .child(muted(k, format!("L'enregistrement dure {}. Greffier écoute le son du Mac pour repérer où la réunion s'est arrêtée. {after}", ui::dur(m.duration)).trim_end().to_string()))
+                .child(muted(k, format!("L'enregistrement dure {}. Greffier écoute le son du Mac pour repérer où la réunion s'est arrêtée. {after}", clock(m.duration)).trim_end().to_string()))
                 .child(Progress::new(Some(progress)).build(k).key("trim-progress"))
                 .child(row().gap(8.0).child(decline(label)))
         }
-        TrimState::Proposed { end: found, .. } => {
+        TrimState::Proposed { end: found, others, closing } => {
             let end = s.trim_end(id).unwrap_or(found);
             // The handle at the very end: « Recadrer » would keep everything.
             let cuts = end < m.duration - 0.5;
@@ -192,7 +193,14 @@ pub fn card_for(s: &App, m: &Meeting, state: TrimState, k: &Kit) -> El {
                 .key("trim-proposal")
                 .gap(14.0)
                 .child(title(glyph(&ui::SCISSORS, 18.0, k.c.text_accent), format!("Fin de réunion détectée à {}", clock(found))))
-                .child(muted(k, format!("L'enregistrement dure {}, mais le son du Mac se tait après {} : la suite n'est sans doute plus la réunion.", ui::dur(m.duration), clock(found))))
+                .child(muted(k, {
+                    // What set the end: the others' last sound, or the user's closing words after it.
+                    let heard = match closing {
+                        Some(closing) => format!("les autres se taisent à {} et tu conclus jusqu'à {}", clock(others), clock(closing)),
+                        None => format!("le son du Mac se tait à {}", clock(others)),
+                    };
+                    format!("L'enregistrement dure {}, mais {heard} : la suite n'est sans doute plus la réunion.", clock(m.duration))
+                }))
                 .child(muted(k, adjust))
                 .child(muted(
                     k,
@@ -227,7 +235,7 @@ pub fn card_for(s: &App, m: &Meeting, state: TrimState, k: &Kit) -> El {
             .key("trim-running")
             .gap(14.0)
             .child(title(Spinner::new().size(16.0).build(k), "Recadrage en cours…".into()))
-            .child(muted(k, format!("La réunion gardera {} d'enregistrement ; l'original part à la corbeille.", ui::dur(end - start))))
+            .child(muted(k, format!("La réunion gardera {} d'enregistrement ; l'original part à la corbeille.", clock(end - start))))
             .child(Progress::new(Some(s.core.trim_progress(id).unwrap_or(0.0) as f32)).build(k).key("trim-progress")),
     }
 }
@@ -260,7 +268,9 @@ pub fn timeline_overlay(s: &App, m: &Meeting, k: &Kit, x: impl Fn(f64) -> f32, w
     if !(-HANDLE_W / 2.0..=width + HANDLE_W / 2.0).contains(&at) {
         return overlay;
     }
-    // Hours, minutes and seconds, as the player, the card and the ruler (« 0:28:05 »).
+    // Hours, minutes and seconds, as the player, the card and the ruler (« 0:28:05 »): about the
+    // handle, but always whole on the band, left of the handle at its right edge.
+    let label_x = (at - LABEL_W / 2.0).clamp(0.0, (width - LABEL_W).max(0.0)) - (at - HANDLE_W / 2.0);
     let label = text(clock(end)).font(ui::tnum(k.ty.text_xsmall_medium)).color(rune::Color::WHITE).px(5.0).py(1.0).radius(4.0).fill(accent);
     let handle = col()
         .key("trim-handle")
@@ -269,7 +279,7 @@ pub fn timeline_overlay(s: &App, m: &Meeting, k: &Kit, x: impl Fn(f64) -> f32, w
         .items_center()
         .cursor(rune::Cursor::ResizeColumn)
         .help("Fin de la réunion : glisse pour l'ajuster")
-        .child(label.key("trim-label").absolute((HANDLE_W - LABEL_W) / 2.0, 0.0).w(LABEL_W).align(rune::Align::Center))
+        .child(label.key("trim-label").absolute(label_x, 0.0).w(LABEL_W).align(rune::Align::Center))
         .child(el().mt(16.0).size(3.0, height + 8.0).radius(1.5).fill(accent))
         .on_drag(move |s: &mut App, drag, _| match drag.phase {
             Phase::Down => {
