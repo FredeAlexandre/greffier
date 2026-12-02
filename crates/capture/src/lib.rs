@@ -1,5 +1,5 @@
-//! Greffier's real capture, on macOS: ScreenCaptureKit for the screen (the one where the mouse is
-//! active, followed from screen to screen: [`following`]), the Mac audio and the microphone;
+//! Greffier's real capture, on macOS: ScreenCaptureKit for the screen (the active one, with the
+//! focus, followed from screen to screen: [`following`]), the Mac audio and the microphone;
 //! AVAssetWriter for writing fragmented MP4; the IOKit sleep assertion ([`sleep::KeepAwake`]) that
 //! keeps the Mac awake during a recording or processing; the Mac's Trash ([`MacTrash`]), where
 //! deleted meetings go; MP4 muxing of imported media ([`MacMp4Muxer`]); the notification

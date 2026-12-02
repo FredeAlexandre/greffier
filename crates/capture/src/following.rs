@@ -1,68 +1,57 @@
-//! Which screen a recording follows: the one where the mouse is active.
+//! Which screen a recording follows: the active screen, the one with the focus.
+//!
+//! macOS shows which screen is active with its menu bar: bright on the screen of the window being
+//! used, greyed out on the others; clicking in a window on another screen makes that screen active.
+//! The recording follows the same thing: the screen of the frontmost window of the frontmost app
+//! ([`focused_window`]), the one its frame overlaps the most ([`display_of`]). When the frontmost
+//! app has no window there (a click on the desktop, an app that lives in the menu bar), the screen
+//! under the pointer stands for it ([`focused_display`]).
 //!
 //! [`Follower`] is a state machine with no clock and no system call: it is fed timestamped
-//! pointer [`Observation`]s (the screen the pointer is on, whether the mouse was used) and the
-//! list of connected screens, and answers with a decision ("switch to screen X") or nothing. The
-//! capture applies the decisions.
+//! [`Observation`]s of the active screen and the list of connected screens, and answers with a
+//! decision ("switch to screen X") or nothing. The capture applies the decisions.
 //!
-//! The activity rule: the recording switches to another screen once the mouse has been active
-//! there for [`DEBOUNCE`], counted from the pointer's first observation on that screen.
-//! - Only time spent using the mouse counts: each observation where the pointer moved, or a button
-//!   was pressed, something dragged or the wheel scrolled, adds the time since the previous
-//!   observation (at most [`MAX_STEP`], so that a stalled poll does not count as seconds of
-//!   activity). A mouse left alone pauses the countdown, without resetting it; the keyboard does
-//!   not count. Clicks, drags and scrolls are read from macOS's "seconds since the last one",
-//!   which it updates only about twice a second: [`ClickDetector`] turns those readings into
-//!   activity.
-//! - Seeing the pointer on any other screen (back on the recorded one, or on a third) resets the
-//!   countdown: crossing a screen edge, or going back and forth near it, never switches.
-//! - A position on no screen (the pointer between two screens during a reconfiguration) is
-//!   ignored.
+//! The rule: the recording switches to another screen once the focus has stayed there for
+//! [`FOCUS_DEBOUNCE`], counted from its first observation there.
+//! - Seeing the focus on any other screen (back on the recorded one, or on a third) restarts the
+//!   countdown: a quick visit to another screen never switches.
+//! - An observation with no screen (the active screen could not be read) is ignored.
 //!
 //! Screens plugged or unplugged: a screen never declared connected is followed like any other (the
 //! capture looks it up when the decision comes). When the list of screens no longer has the
-//! recorded one, the machine decides, with no countdown, to fall back on the screen the pointer was
-//! last seen on, or else on the first connected one. But a live switch cannot save the stream:
-//! ScreenCaptureKit stops it as soon as its screen goes, before the capture's poll sees the list
-//! change. The capture then opens a new stream on [`Follower::fallback`] (the same choice), a few
-//! hundred milliseconds later, and says so with [`Follower::restarted`]. A switch the capture could not
-//! apply ([`Follower::failed`]) brings the machine back to the screen still recorded, and that
-//! screen is left aside until the list of screens changes.
+//! recorded one, the machine decides, with no countdown, to fall back on the screen the focus was
+//! last seen on, or else on the first connected one (the main screen). But a live switch cannot
+//! save the stream: ScreenCaptureKit stops it as soon as its screen goes, before the capture's poll
+//! sees the list change. The capture then opens a new stream on [`Follower::fallback`] (the same
+//! choice), a few hundred milliseconds later, and says so with [`Follower::restarted`]. A switch the
+//! capture could not apply ([`Follower::failed`]) brings the machine back to the screen still
+//! recorded, and that screen is left aside until the list of screens changes.
 
 use std::time::Duration;
 
 /// A screen, by its CoreGraphics id (`CGDirectDisplayID`).
 pub type DisplayId = u32;
 
-/// How long the mouse must be active on another screen before the recording follows it. Two
-/// seconds: long enough that crossing a screen, or passing over it on the way to a menu, does not
-/// switch; short enough that the recording is on the right screen by the time the user does
-/// something worth seeing there.
-pub const DEBOUNCE: Duration = Duration::from_secs(2);
+/// How long the focus must stay on another screen before the recording follows it. One second:
+/// macOS moves the focus at once, but a click on another screen and back (to drag a file, glance at
+/// a message, dismiss a notification) or ⌘-Tab passing over apps should not make the video jump;
+/// and one second later, the user has barely started doing something worth seeing there.
+pub const FOCUS_DEBOUNCE: Duration = Duration::from_secs(1);
 
-/// The most one observation can add to the countdown: 2.5 polls at the capture's 10 Hz.
-pub const MAX_STEP: Duration = Duration::from_millis(250);
-
-/// Where the pointer was at a given time, and whether the mouse was used.
+/// The active screen at a given time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Observation {
     /// Since any fixed origin (the start of the recording); never goes back.
     pub at: Duration,
-    /// The screen under the pointer; `None` if it is on none.
+    /// The active screen; `None` if it could not be read.
     pub display: Option<DisplayId>,
-    /// The pointer moved since the previous observation.
-    pub moved: bool,
-    /// A mouse button was pressed, something dragged or the wheel scrolled since the previous
-    /// observation.
-    pub clicked_or_scrolled: bool,
 }
 
-/// The screen the pointer is gaining on the recorded one.
+/// The screen the focus moved to, and since when.
 #[derive(Clone, Copy, Debug)]
 struct Candidate {
     display: DisplayId,
-    /// Activity counted so far.
-    activity: Duration,
+    since: Duration,
 }
 
 #[derive(Debug)]
@@ -71,10 +60,8 @@ pub struct Follower {
     /// The screen recorded before the last decision, to come back to if it fails.
     previous: DisplayId,
     candidate: Option<Candidate>,
-    /// The time of the previous observation.
-    last_at: Option<Duration>,
-    /// The last screen the pointer was seen on.
-    pointer: Option<DisplayId>,
+    /// The last screen the focus was seen on.
+    focus: Option<DisplayId>,
     /// The connected screens, once known.
     connected: Option<Vec<DisplayId>>,
     /// Screens the capture could not switch to, left aside until the list of screens changes.
@@ -84,7 +71,7 @@ pub struct Follower {
 impl Follower {
     /// Follows `initial`, the screen recorded at the start.
     pub fn new(initial: DisplayId) -> Follower {
-        Follower { current: initial, previous: initial, candidate: None, last_at: None, pointer: None, connected: None, unavailable: Vec::new() }
+        Follower { current: initial, previous: initial, candidate: None, focus: None, connected: None, unavailable: Vec::new() }
     }
 
     /// The screen being recorded.
@@ -92,12 +79,12 @@ impl Follower {
         self.current
     }
 
-    /// Takes a pointer observation into account; returns the screen to switch to, if any.
+    /// Takes an observation of the active screen into account; returns the screen to switch to, if
+    /// any.
     pub fn observe(&mut self, observation: Observation) -> Option<DisplayId> {
-        let Observation { at, display, moved, clicked_or_scrolled } = observation;
-        let step = self.last_at.replace(at).map_or(Duration::ZERO, |last| at.saturating_sub(last).min(MAX_STEP));
+        let Observation { at, display } = observation;
         let display = display?;
-        self.pointer = Some(display);
+        self.focus = Some(display);
         // The recorded screen was unplugged and the fallback failed: try another one.
         if self.connected.as_ref().is_some_and(|c| !c.contains(&self.current)) {
             return self.fall_back();
@@ -106,17 +93,11 @@ impl Follower {
             self.candidate = None;
             return None;
         }
-        let candidate = match &mut self.candidate {
-            Some(c) if c.display == display => {
-                if moved || clicked_or_scrolled {
-                    c.activity += step;
-                }
-                c
-            }
-            // First seen on this screen: the step before was spent elsewhere.
-            _ => self.candidate.insert(Candidate { display, activity: Duration::ZERO }),
+        let candidate = match self.candidate {
+            Some(c) if c.display == display => c,
+            _ => *self.candidate.insert(Candidate { display, since: at }),
         };
-        if candidate.activity >= DEBOUNCE {
+        if at.saturating_sub(candidate.since) >= FOCUS_DEBOUNCE {
             return Some(self.switch(display));
         }
         None
@@ -146,10 +127,11 @@ impl Follower {
     }
 
     /// The screen to restart the capture on when the recorded one is lost: among `connected`, the
-    /// pointer's screen, else the first one (the main screen). Those in `avoid` (already tried in
-    /// vain) come last but are not ruled out: the list of screens may be stale. Failed switches do
-    /// not count (they may have failed only because the stream was dying), nor does the screen the
-    /// machine thinks is recorded (it may have just been decided, as the stream was lost).
+    /// screen the focus was last seen on, else the first one (the main screen). Those in `avoid`
+    /// (already tried in vain) come last but are not ruled out: the list of screens may be stale.
+    /// Failed switches do not count (they may have failed only because the stream was dying), nor
+    /// does the screen the machine thinks is recorded (it may have just been decided, as the stream
+    /// was lost).
     pub fn fallback(&self, connected: &[DisplayId], avoid: &[DisplayId]) -> Option<DisplayId> {
         self.pick(connected, |d| !avoid.contains(d)).or_else(|| self.pick(connected, |_| true))
     }
@@ -161,12 +143,12 @@ impl Follower {
         self.candidate = None;
     }
 
-    /// Among the `connected` screens that `fit`: the pointer's, else the first one.
+    /// Among the `connected` screens that `fit`: the focus's, else the first one.
     fn pick(&self, connected: &[DisplayId], fits: impl Fn(&DisplayId) -> bool) -> Option<DisplayId> {
-        self.pointer.filter(|p| connected.contains(p) && fits(p)).or_else(|| connected.iter().copied().find(|d| fits(d)))
+        self.focus.filter(|p| connected.contains(p) && fits(p)).or_else(|| connected.iter().copied().find(|d| fits(d)))
     }
 
-    /// The recorded screen is gone: the pointer's screen if it is connected, else the first one,
+    /// The recorded screen is gone: the focus's screen if it is connected, else the first one,
     /// leaving aside those that could not be switched to.
     fn fall_back(&mut self) -> Option<DisplayId> {
         let connected = self.connected.clone().unwrap_or_default();
@@ -182,44 +164,70 @@ impl Follower {
     }
 }
 
-/// How much lower than expected a reading must be to mean a new event: the readings follow the
-/// clock to within a few milliseconds.
-pub const READING_MARGIN: f64 = 0.05;
-
-/// How long a detected click or scroll counts as the mouse being used. macOS updates the time of
-/// the last event about every 0.45 s however often it happens (and late: it never reads below
-/// about 0.5 s), so a scroll that lasts shows as one new event every half second: 0.6 s keeps it
-/// active from one to the next.
-pub const CLICK_HOLD: Duration = Duration::from_millis(600);
-
-/// A new click, drag or scroll happened between two readings of "seconds since the last one"
-/// taken `elapsed` seconds apart: without one, the reading grows with the clock; with one, it
-/// starts again from (about) zero.
-pub fn new_click_or_scroll(previous: f64, current: f64, elapsed: f64) -> bool {
-    current + READING_MARGIN < previous + elapsed
+/// A rectangle in global screen coordinates, in points: CoreGraphics's, from the top-left corner
+/// of the main screen, y going down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
-/// Turns the successive readings of "seconds since the last click, drag or scroll" into "the mouse
-/// was used", for [`Observation::clicked_or_scrolled`].
-#[derive(Debug, Default)]
-pub struct ClickDetector {
-    /// The previous reading and its time.
-    last: Option<(Duration, f64)>,
-    /// When the last new event was detected.
-    detected: Option<Duration>,
-}
-
-impl ClickDetector {
-    /// Takes the reading at `at`; returns whether the mouse counts as used.
-    pub fn read(&mut self, at: Duration, seconds_since_last: f64) -> bool {
-        if let Some((before, previous)) = self.last
-            && new_click_or_scroll(previous, seconds_since_last, at.saturating_sub(before).as_secs_f64())
-        {
-            self.detected = Some(at);
-        }
-        self.last = Some((at, seconds_since_last));
-        self.detected.is_some_and(|d| at.saturating_sub(d) <= CLICK_HOLD)
+impl Rect {
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Rect {
+        Rect { x, y, width, height }
     }
+}
+
+/// A window on screen, as macOS's window list describes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    /// The process that owns it.
+    pub pid: i32,
+    /// 0 for normal windows; the menu bar, the Dock, menus, floating panels are above.
+    pub layer: i64,
+    /// 0 for a window that is there but invisible.
+    pub alpha: f64,
+    pub bounds: Rect,
+}
+
+/// Windows narrower or shorter than this, in points, are not the window being used: apps keep tiny
+/// windows on screen for their own purposes.
+pub const MIN_WINDOW_SIDE: f64 = 50.0;
+
+/// The window that has the focus: the frontmost normal window (visible, not tiny) of `app`, the
+/// frontmost app, in `windows` listed front to back. `None` if that app has none. With the
+/// frontmost app unknown, the frontmost normal window of any app.
+pub fn focused_window(windows: &[Window], app: Option<i32>) -> Option<Rect> {
+    windows
+        .iter()
+        .find(|w| app.is_none_or(|app| w.pid == app) && w.layer == 0 && w.alpha > 0.0 && w.bounds.width >= MIN_WINDOW_SIDE && w.bounds.height >= MIN_WINDOW_SIDE)
+        .map(|w| w.bounds)
+}
+
+/// The screen a window is on: the one it overlaps the most (the first listed on a tie); `None` if
+/// it overlaps none.
+pub fn display_of(window: Rect, displays: &[(DisplayId, Rect)]) -> Option<DisplayId> {
+    let overlap = |d: &Rect| {
+        let width = (window.x + window.width).min(d.x + d.width) - window.x.max(d.x);
+        let height = (window.y + window.height).min(d.y + d.height) - window.y.max(d.y);
+        if width > 0.0 && height > 0.0 { width * height } else { 0.0 }
+    };
+    let mut best: Option<(DisplayId, f64)> = None;
+    for (id, rect) in displays {
+        let area = overlap(rect);
+        if area > best.map_or(0.0, |(_, a)| a) {
+            best = Some((*id, area));
+        }
+    }
+    best.map(|(id, _)| id)
+}
+
+/// The active screen: the screen of the [`focused_window`], else `under_pointer`, the screen under
+/// the pointer (when the frontmost app has no window, or it is on no screen).
+pub fn focused_display(windows: &[Window], app: Option<i32>, displays: &[(DisplayId, Rect)], under_pointer: Option<DisplayId>) -> Option<DisplayId> {
+    focused_window(windows, app).and_then(|w| display_of(w, displays)).or(under_pointer)
 }
 
 #[cfg(test)]
@@ -230,17 +238,7 @@ mod tests {
     const EXTERNAL: DisplayId = 2;
     const THIRD: DisplayId = 3;
     /// The capture's poll interval.
-    const POLL: Duration = Duration::from_millis(100);
-
-    /// What the hand does with the mouse between two observations.
-    #[derive(Clone, Copy)]
-    enum Hand {
-        Moves,
-        /// Clicks, drags or scrolls without moving the pointer.
-        Clicks,
-        Rests,
-    }
-    use Hand::*;
+    const POLL: Duration = Duration::from_millis(200);
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
@@ -248,11 +246,11 @@ mod tests {
 
     /// Feeds one observation every [`POLL`] from `from` (included) to `to` (excluded), on
     /// `display`; returns the decisions with their time.
-    fn feed(f: &mut Follower, display: Option<DisplayId>, hand: Hand, from: Duration, to: Duration) -> Vec<(Duration, DisplayId)> {
+    fn feed(f: &mut Follower, display: Option<DisplayId>, from: Duration, to: Duration) -> Vec<(Duration, DisplayId)> {
         let mut decisions = Vec::new();
         let mut at = from;
         while at < to {
-            if let Some(d) = f.observe(Observation { at, display, moved: matches!(hand, Moves), clicked_or_scrolled: matches!(hand, Clicks) }) {
+            if let Some(d) = f.observe(Observation { at, display }) {
                 decisions.push((at, d));
             }
             at += POLL;
@@ -260,90 +258,53 @@ mod tests {
         decisions
     }
 
-    fn observe(f: &mut Follower, at: Duration, display: DisplayId, hand: Hand) -> Option<DisplayId> {
-        f.observe(Observation { at, display: Some(display), moved: matches!(hand, Moves), clicked_or_scrolled: matches!(hand, Clicks) })
+    fn observe(f: &mut Follower, at: Duration, display: DisplayId) -> Option<DisplayId> {
+        f.observe(Observation { at, display: Some(display) })
     }
 
     #[test]
     fn a_single_screen_never_switches() {
         let mut f = Follower::new(BUILT_IN);
         assert_eq!(f.displays_changed(&[BUILT_IN]), None);
-        assert_eq!(feed(&mut f, Some(BUILT_IN), Moves, ms(0), ms(60_000)), []);
-        assert_eq!(feed(&mut f, Some(BUILT_IN), Clicks, ms(60_000), ms(70_000)), []);
-        assert_eq!(feed(&mut f, None, Moves, ms(70_000), ms(71_000)), [], "a position on no screen");
+        assert_eq!(feed(&mut f, Some(BUILT_IN), ms(0), ms(60_000)), []);
+        assert_eq!(feed(&mut f, None, ms(60_000), ms(61_000)), [], "the active screen unknown");
         assert_eq!(f.current(), BUILT_IN);
     }
 
     #[test]
-    fn sustained_activity_on_another_screen_switches_after_exactly_the_debounce() {
+    fn focus_staying_on_another_screen_switches_after_exactly_the_debounce() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        assert_eq!(feed(&mut f, Some(BUILT_IN), Moves, ms(0), ms(10_000)), []);
-        // First seen on the external screen at 10 s: the switch comes at 12 s, not a poll before.
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(10_000), ms(15_000)), [(ms(12_000), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(BUILT_IN), ms(0), ms(10_000)), []);
+        // First seen on the external screen at 10 s: the switch comes at 11 s, not a poll before.
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(10_000), ms(15_000)), [(ms(11_000), EXTERNAL)]);
         assert_eq!(f.current(), EXTERNAL);
         // And back, under the same rule.
-        assert_eq!(feed(&mut f, Some(BUILT_IN), Moves, ms(15_000), ms(20_000)), [(ms(17_000), BUILT_IN)]);
+        assert_eq!(feed(&mut f, Some(BUILT_IN), ms(15_000), ms(20_000)), [(ms(16_000), BUILT_IN)]);
         assert_eq!(f.current(), BUILT_IN);
     }
 
     #[test]
-    fn clicks_drags_and_scrolls_count_as_activity_even_without_moving() {
+    fn focus_coming_back_before_the_debounce_cancels_the_switch() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        // The pointer arrives on the external screen, then stays put while the user scrolls a
-        // document and clicks in it.
-        assert_eq!(observe(&mut f, ms(0), EXTERNAL, Moves), None);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Clicks, ms(100), ms(1_000)), []);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Rests, ms(1_000), ms(5_000)), [], "reading: the countdown pauses");
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Clicks, ms(5_000), ms(7_000)), [(ms(6_000), EXTERNAL)]);
-    }
-
-    #[test]
-    fn a_brief_crossing_and_coming_back_does_not_switch() {
-        let mut f = Follower::new(BUILT_IN);
-        f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(1_900)), []);
-        assert_eq!(feed(&mut f, Some(BUILT_IN), Moves, ms(1_900), ms(2_000)), [], "back on the recorded screen for one poll");
-        // The countdown starts over: 1.9 s more on the external screen is still not enough.
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(2_000), ms(3_900)), []);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(0), ms(800)), []);
+        assert_eq!(feed(&mut f, Some(BUILT_IN), ms(800), ms(1_000)), [], "back on the recorded screen for one poll");
+        // The countdown starts over: 0.8 s more on the external screen is still not enough.
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(1_000), ms(1_800)), []);
         assert_eq!(f.current(), BUILT_IN);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(1_800), ms(2_200)), [(ms(2_000), EXTERNAL)]);
     }
 
     #[test]
-    fn a_pointer_resting_on_another_screen_pauses_the_countdown_without_resetting_it() {
-        let mut f = Follower::new(BUILT_IN);
-        f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        // Parked there without moving: no activity, however long.
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Rests, ms(0), ms(30_000)), []);
-        // 1 s of movement (ten polls, each counting the 100 ms before it), a long rest (reading),
-        // then the second it lacks.
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(30_000), ms(31_000)), []);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Rests, ms(31_000), ms(41_000)), []);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(41_000), ms(45_000)), [(ms(41_900), EXTERNAL)]);
-    }
-
-    #[test]
-    fn a_stalled_poll_counts_as_one_step_at_most() {
-        let mut f = Follower::new(BUILT_IN);
-        f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        observe(&mut f, ms(0), EXTERNAL, Moves);
-        // Five seconds without observations, then a movement: only MAX_STEP of activity.
-        assert_eq!(observe(&mut f, ms(5_000), EXTERNAL, Moves), None);
-        let before = (DEBOUNCE - MAX_STEP).as_millis() as u64;
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(5_100), ms(5_000 + before)), []);
-        assert_eq!(observe(&mut f, ms(5_000 + before), EXTERNAL, Moves), Some(EXTERNAL));
-    }
-
-    #[test]
-    fn going_back_and_forth_near_an_edge_never_flickers() {
+    fn going_back_and_forth_between_screens_never_flickers() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL]);
         let mut at = ms(0);
-        for i in 0..200 {
-            // 1.5 s on one side, 0.3 s on the other, a minute long.
-            let (display, length) = if i % 2 == 0 { (EXTERNAL, 1_500) } else { (BUILT_IN, 300) };
-            assert_eq!(feed(&mut f, Some(display), Moves, at, at + ms(length)), [], "flicker at {at:?}");
+        for i in 0..100 {
+            // 0.8 s on one side, 0.2 s on the other, over a minute and a half.
+            let (display, length) = if i % 2 == 0 { (EXTERNAL, 800) } else { (BUILT_IN, 200) };
+            assert_eq!(feed(&mut f, Some(display), at, at + ms(length)), [], "flicker at {at:?}");
             at += ms(length);
         }
         assert_eq!(f.current(), BUILT_IN);
@@ -353,44 +314,52 @@ mod tests {
     fn a_third_screen_restarts_the_countdown() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(1_500)), []);
-        assert_eq!(feed(&mut f, Some(THIRD), Moves, ms(1_500), ms(3_000)), []);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(3_000), ms(4_900)), []);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(4_900), ms(5_100)), [(ms(5_000), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(0), ms(800)), []);
+        assert_eq!(feed(&mut f, Some(THIRD), ms(800), ms(1_600)), []);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(1_600), ms(2_600)), []);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(2_600), ms(2_800)), [(ms(2_600), EXTERNAL)]);
     }
 
     #[test]
-    fn a_position_on_no_screen_neither_counts_nor_resets() {
+    fn an_unknown_active_screen_neither_restarts_nor_stops_the_countdown() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(1_000)), []);
-        assert_eq!(feed(&mut f, None, Moves, ms(1_000), ms(3_000)), []);
-        // 0.9 s before the gap; the step after it counts one poll (100 ms): 2 s at 4 s.
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(3_000), ms(4_100)), [(ms(4_000), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(0), ms(400)), []);
+        assert_eq!(feed(&mut f, None, ms(400), ms(800)), []);
+        // Counted from the first observation on the external screen, gap included.
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(800), ms(1_400)), [(ms(1_000), EXTERNAL)]);
     }
 
     #[test]
-    fn the_recorded_screen_unplugged_falls_back_at_once_to_the_pointers_screen() {
+    fn the_recorded_screen_unplugged_falls_back_at_once_to_the_focused_screen() {
         let mut f = Follower::new(EXTERNAL);
         f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]);
-        feed(&mut f, Some(THIRD), Rests, ms(0), ms(500));
-        assert_eq!(f.displays_changed(&[BUILT_IN, THIRD]), Some(THIRD), "the pointer is on the third screen");
+        feed(&mut f, Some(THIRD), ms(0), ms(400));
+        assert_eq!(f.displays_changed(&[BUILT_IN, THIRD]), Some(THIRD), "the focus is on the third screen");
         assert_eq!(f.current(), THIRD);
-        assert_eq!(f.displays_changed(&[BUILT_IN]), Some(BUILT_IN), "the pointer's screen is gone too: the first one");
+        assert_eq!(f.displays_changed(&[BUILT_IN]), Some(BUILT_IN), "the focused screen is gone too: the first one");
         assert_eq!(f.displays_changed(&[]), None, "no screen at all: nothing to switch to");
         assert_eq!(f.current(), BUILT_IN);
+    }
+
+    #[test]
+    fn the_recorded_screen_unplugged_while_it_has_the_focus_falls_back_on_the_main_screen() {
+        let mut f = Follower::new(EXTERNAL);
+        f.displays_changed(&[BUILT_IN, EXTERNAL]);
+        feed(&mut f, Some(EXTERNAL), ms(0), ms(400));
+        assert_eq!(f.displays_changed(&[BUILT_IN]), Some(BUILT_IN));
     }
 
     #[test]
     fn a_screen_unplugged_during_its_countdown_is_forgotten() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(1_500)), []);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(0), ms(800)), []);
         assert_eq!(f.displays_changed(&[BUILT_IN]), None, "the recorded screen is still there");
         // Plugged back: its countdown starts over.
         assert_eq!(f.displays_changed(&[BUILT_IN, EXTERNAL]), None);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(1_600), ms(3_500)), []);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(3_500), ms(3_700)), [(ms(3_600), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(1_000), ms(2_000)), []);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(2_000), ms(2_200)), [(ms(2_000), EXTERNAL)]);
     }
 
     #[test]
@@ -398,52 +367,52 @@ mod tests {
         // Plugged in after the last list of screens: the capture looks it up on the decision.
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN]);
-        assert_eq!(feed(&mut f, Some(7), Moves, ms(0), ms(2_100)), [(ms(2_000), 7)]);
+        assert_eq!(feed(&mut f, Some(7), ms(0), ms(1_200)), [(ms(1_000), 7)]);
         // A list of screens without it: it is gone, back to one that is there.
         assert_eq!(f.displays_changed(&[BUILT_IN]), Some(BUILT_IN));
     }
 
     #[test]
-    fn without_a_list_of_screens_the_pointer_is_still_followed() {
+    fn without_a_list_of_screens_the_focus_is_still_followed() {
         let mut f = Follower::new(BUILT_IN);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(2_100)), [(ms(2_000), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(0), ms(1_200)), [(ms(1_000), EXTERNAL)]);
     }
 
     #[test]
     fn a_screen_that_cannot_be_switched_to_is_left_aside_until_the_screens_change() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL]);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(2_100)), [(ms(2_000), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(0), ms(1_200)), [(ms(1_000), EXTERNAL)]);
         f.failed();
         assert_eq!(f.current(), BUILT_IN);
-        // No retry (and no new failure to log), however long the mouse is active there.
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(2_100), ms(60_000)), []);
+        // No retry (and no new failure to log), however long the focus stays there.
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(1_200), ms(60_000)), []);
         // A screen plugged or unplugged: it is tried again, after a new countdown.
         assert_eq!(f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]), None);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(60_000), ms(62_100)), [(ms(62_000), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(60_000), ms(61_200)), [(ms(61_000), EXTERNAL)]);
     }
 
     #[test]
     fn a_failed_fallback_tries_the_next_screen_then_gives_up() {
         let mut f = Follower::new(EXTERNAL);
         f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]);
-        observe(&mut f, ms(0), THIRD, Rests);
+        observe(&mut f, ms(0), THIRD);
         assert_eq!(f.displays_changed(&[BUILT_IN, THIRD]), Some(THIRD));
         f.failed();
         assert_eq!(f.current(), EXTERNAL, "still recording the unplugged screen, as far as the capture knows");
-        assert_eq!(observe(&mut f, ms(100), THIRD, Rests), Some(BUILT_IN), "the pointer's screen failed: the next one");
+        assert_eq!(observe(&mut f, ms(200), THIRD), Some(BUILT_IN), "the focused screen failed: the next one");
         f.failed();
-        assert_eq!(feed(&mut f, Some(THIRD), Moves, ms(200), ms(10_000)), [], "every screen failed: wait for the list to change");
+        assert_eq!(feed(&mut f, Some(THIRD), ms(400), ms(10_000)), [], "every screen failed: wait for the list to change");
     }
 
     #[test]
-    fn the_screen_to_restart_on_is_the_pointers_else_the_first_one() {
+    fn the_screen_to_restart_on_is_the_focused_one_else_the_first_one() {
         let mut f = Follower::new(EXTERNAL);
         f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]);
-        observe(&mut f, ms(0), THIRD, Rests);
-        assert_eq!(f.fallback(&[BUILT_IN, THIRD], &[]), Some(THIRD), "the pointer's screen");
-        // The pointer was on the lost screen: the first one (the main screen).
-        observe(&mut f, ms(100), EXTERNAL, Rests);
+        observe(&mut f, ms(0), THIRD);
+        assert_eq!(f.fallback(&[BUILT_IN, THIRD], &[]), Some(THIRD), "the focused screen");
+        // The focus was on the lost screen: the first one (the main screen).
+        observe(&mut f, ms(200), EXTERNAL);
         assert_eq!(f.fallback(&[BUILT_IN, THIRD], &[]), Some(BUILT_IN));
         assert_eq!(f.fallback(&[], &[]), None, "no screen at all");
     }
@@ -454,7 +423,7 @@ mod tests {
         // ScreenCaptureKit stopped the stream: the built-in screen is still the one to restart on.
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL, 10]);
-        assert_eq!(feed(&mut f, Some(10), Moves, ms(0), ms(2_100)), [(ms(2_000), 10)]);
+        assert_eq!(feed(&mut f, Some(10), ms(0), ms(1_200)), [(ms(1_000), 10)]);
         assert_eq!(f.displays_changed(&[BUILT_IN, EXTERNAL]), Some(BUILT_IN));
         assert_eq!(f.fallback(&[BUILT_IN, EXTERNAL], &[]), Some(BUILT_IN));
     }
@@ -463,10 +432,10 @@ mod tests {
     fn the_restart_ignores_failed_switches_and_tries_other_screens_first_but_rules_none_out() {
         let mut f = Follower::new(BUILT_IN);
         f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]);
-        assert_eq!(feed(&mut f, Some(EXTERNAL), Moves, ms(0), ms(2_100)), [(ms(2_000), EXTERNAL)]);
+        assert_eq!(feed(&mut f, Some(EXTERNAL), ms(0), ms(1_200)), [(ms(1_000), EXTERNAL)]);
         f.failed();
-        // The built-in screen is lost while the pointer is on the external one. Switching to it
-        // failed, but maybe only because the stream was dying: the pointer's screen all the same.
+        // The built-in screen is lost while the focus is on the external one. Switching to it
+        // failed, but maybe only because the stream was dying: the focused screen all the same.
         assert_eq!(f.fallback(&[EXTERNAL, THIRD], &[]), Some(EXTERNAL));
         // A restart already tried in vain on the third one (a stale list of screens): the others.
         assert_eq!(f.fallback(&[BUILT_IN, EXTERNAL, THIRD], &[BUILT_IN, THIRD]), Some(EXTERNAL));
@@ -478,62 +447,111 @@ mod tests {
     fn after_a_restart_the_new_screen_is_the_recorded_one() {
         let mut f = Follower::new(EXTERNAL);
         f.displays_changed(&[BUILT_IN, EXTERNAL, THIRD]);
-        assert_eq!(feed(&mut f, Some(THIRD), Moves, ms(0), ms(1_500)), []);
+        assert_eq!(feed(&mut f, Some(THIRD), ms(0), ms(800)), []);
         f.restarted(BUILT_IN);
         assert_eq!(f.current(), BUILT_IN);
         assert_eq!(f.displays_changed(&[BUILT_IN, THIRD]), None, "the lost screen leaving the list changes nothing");
         // The countdown on the third screen starts over.
-        assert_eq!(feed(&mut f, Some(THIRD), Moves, ms(1_500), ms(3_400)), []);
-        assert_eq!(feed(&mut f, Some(THIRD), Moves, ms(3_400), ms(3_600)), [(ms(3_500), THIRD)]);
+        assert_eq!(feed(&mut f, Some(THIRD), ms(800), ms(1_800)), []);
+        assert_eq!(feed(&mut f, Some(THIRD), ms(1_800), ms(2_000)), [(ms(1_800), THIRD)]);
         // And a failure afterwards goes back to the screen of the restart.
         f.failed();
         assert_eq!(f.current(), BUILT_IN);
     }
 
-    #[test]
-    fn a_reading_lower_than_the_clock_says_means_a_new_event() {
-        // No event: the reading grows with the clock.
-        assert!(!new_click_or_scroll(346.149, 346.252, 0.100));
-        assert!(!new_click_or_scroll(0.51, 0.616, 0.105));
-        // A few milliseconds of jitter either way is not an event.
-        assert!(!new_click_or_scroll(0.616, 0.69, 0.1));
-        assert!(!new_click_or_scroll(0.616, 0.75, 0.1));
-        // An event: the reading starts again (from about 0.5 s on this Mac, never 0).
-        assert!(new_click_or_scroll(347.955, 0.51, 0.05));
-        assert!(new_click_or_scroll(0.992, 0.547, 0.05));
-        // Even when the reading looks larger than before, if less than the time elapsed: a stalled
-        // poll of 2 s during which an event happened 0.5 s ago.
-        assert!(new_click_or_scroll(0.3, 0.5, 2.0));
-    }
-
-    /// Readings taken on this Mac every 100 ms while scroll events were posted every 100 ms from
-    /// 1.5 s to 3.0 s (`CGEventSourceSecondsSinceLastEventType`, scroll wheel).
-    const SCROLLING: [(u64, f64); 25] = [
-        (1_000, 347.149), (1_100, 347.256), (1_200, 347.363), (1_300, 347.469), (1_400, 347.576), (1_500, 347.680), (1_600, 347.795), (1_700, 347.900),
-        (1_800, 0.510), (1_900, 0.616), (2_000, 0.726), (2_100, 0.834), (2_200, 0.940), (2_300, 0.547), (2_400, 0.651), (2_500, 0.760), (2_600, 0.870),
-        (2_700, 0.971), (2_800, 0.577), (2_900, 0.687), (3_000, 0.795), (3_100, 0.899), (3_200, 0.507), (3_300, 0.611), (3_400, 0.716),
+    // The window list and the screens: the built-in screen (main, 1512 × 982 points) with an
+    // external one on its right (2560 × 1440 points, top-aligned) and a third on its left, lower.
+    const SCREENS: [(DisplayId, Rect); 3] = [
+        (BUILT_IN, Rect { x: 0.0, y: 0.0, width: 1512.0, height: 982.0 }),
+        (EXTERNAL, Rect { x: 1512.0, y: 0.0, width: 2560.0, height: 1440.0 }),
+        (THIRD, Rect { x: -1280.0, y: 200.0, width: 1280.0, height: 1024.0 }),
     ];
+    const FINDER: i32 = 400;
+    const EDITOR: i32 = 500;
+    const BROWSER: i32 = 600;
 
-    #[test]
-    fn a_lasting_scroll_keeps_the_mouse_used_from_one_update_to_the_next() {
-        let mut d = ClickDetector::default();
-        let used: Vec<(u64, bool)> = SCROLLING.iter().map(|&(at, r)| (at, d.read(ms(at), r))).collect();
-        let from_to = |a: u64, b: u64| used.iter().filter(|(at, _)| (a..b).contains(at)).all(|(_, u)| *u);
-        assert!(used.iter().filter(|(at, _)| *at < 1_800).all(|(_, u)| !*u), "before the first update: {used:?}");
-        // From the first update to 0.6 s after the last one (the last update comes 0.2 s after
-        // the scroll, as the first did): used throughout.
-        assert!(from_to(1_800, 3_800), "{used:?}");
+    fn window(pid: i32, x: f64, y: f64, width: f64, height: f64) -> Window {
+        Window { pid, layer: 0, alpha: 1.0, bounds: Rect::new(x, y, width, height) }
     }
 
     #[test]
-    fn a_single_click_counts_for_the_hold_only() {
-        let mut d = ClickDetector::default();
-        assert!(!d.read(ms(0), 40.0), "the first reading says nothing");
-        assert!(!d.read(ms(100), 40.1));
-        assert!(d.read(ms(200), 0.5), "a click");
-        assert!(d.read(ms(700), 1.0));
-        assert!(d.read(ms(800), 1.1), "still within 0.6 s of the click's detection");
-        assert!(!d.read(ms(900), 1.2), "the hold is over");
-        assert!(!d.read(ms(5_000), 5.3));
+    fn the_focused_window_is_the_frontmost_normal_window_of_the_frontmost_app() {
+        let editor = window(EDITOR, 1600.0, 100.0, 1200.0, 800.0);
+        let windows = [
+            // The menu bar and a menu (high layers), a floating palette, then the windows.
+            Window { pid: 0, layer: 24, alpha: 1.0, bounds: Rect::new(0.0, 0.0, 1512.0, 33.0) },
+            Window { pid: EDITOR, layer: 101, alpha: 1.0, bounds: Rect::new(1700.0, 30.0, 220.0, 300.0) },
+            Window { pid: BROWSER, layer: 3, alpha: 1.0, bounds: Rect::new(100.0, 100.0, 300.0, 300.0) },
+            window(BROWSER, 0.0, 33.0, 1512.0, 949.0),
+            editor,
+            window(EDITOR, 200.0, 100.0, 800.0, 600.0),
+        ];
+        assert_eq!(focused_window(&windows, Some(EDITOR)), Some(editor.bounds), "behind another app's window, it still has the focus");
+        assert_eq!(focused_window(&windows, Some(BROWSER)), Some(windows[3].bounds));
+    }
+
+    #[test]
+    fn invisible_and_tiny_windows_are_not_the_focused_one() {
+        let windows = [
+            Window { pid: EDITOR, layer: 0, alpha: 0.0, bounds: Rect::new(0.0, 0.0, 800.0, 600.0) },
+            window(EDITOR, 10.0, 10.0, 1.0, 1.0),
+            window(EDITOR, 10.0, 10.0, 400.0, 20.0),
+            window(EDITOR, 0.0, 0.0, 0.0, 0.0),
+            window(EDITOR, 1600.0, 100.0, 300.0, 200.0),
+        ];
+        assert_eq!(focused_window(&windows, Some(EDITOR)), Some(windows[4].bounds));
+    }
+
+    #[test]
+    fn an_app_without_a_window_has_no_focused_window() {
+        // Finder frontmost after a click on the desktop (its desktop is left out of the list).
+        let windows = [window(EDITOR, 1600.0, 100.0, 1200.0, 800.0)];
+        assert_eq!(focused_window(&windows, Some(FINDER)), None);
+        assert_eq!(focused_window(&[], Some(FINDER)), None);
+    }
+
+    #[test]
+    fn with_the_frontmost_app_unknown_the_frontmost_normal_window_has_the_focus() {
+        let windows = [Window { pid: 0, layer: 24, alpha: 1.0, bounds: Rect::new(0.0, 0.0, 1512.0, 33.0) }, window(BROWSER, 10.0, 10.0, 5.0, 5.0), window(EDITOR, 1600.0, 100.0, 1200.0, 800.0)];
+        assert_eq!(focused_window(&windows, None), Some(windows[2].bounds));
+        assert_eq!(focused_window(&windows[..2], None), None);
+    }
+
+    #[test]
+    fn a_window_is_on_the_screen_it_overlaps_the_most() {
+        assert_eq!(display_of(Rect::new(100.0, 100.0, 800.0, 600.0), &SCREENS), Some(BUILT_IN));
+        assert_eq!(display_of(Rect::new(2000.0, 500.0, 800.0, 600.0), &SCREENS), Some(EXTERNAL));
+        assert_eq!(display_of(Rect::new(-1000.0, 300.0, 800.0, 600.0), &SCREENS), Some(THIRD), "left of the main screen");
+        // Across two screens: more on the external one (700 points wide there, 300 on the built-in).
+        assert_eq!(display_of(Rect::new(1212.0, 100.0, 1000.0, 600.0), &SCREENS), Some(EXTERNAL));
+        assert_eq!(display_of(Rect::new(812.0, 100.0, 1000.0, 600.0), &SCREENS), Some(BUILT_IN));
+        // Mostly below the built-in screen's bottom, where only the external one goes: the area
+        // counts, not the width.
+        assert_eq!(display_of(Rect::new(1112.0, 900.0, 1000.0, 400.0), &SCREENS), Some(EXTERNAL));
+    }
+
+    #[test]
+    fn a_window_across_two_screens_equally_is_on_the_first_listed() {
+        assert_eq!(display_of(Rect::new(1012.0, 100.0, 1000.0, 600.0), &SCREENS), Some(BUILT_IN));
+    }
+
+    #[test]
+    fn a_window_on_no_screen_is_on_none() {
+        assert_eq!(display_of(Rect::new(5000.0, 0.0, 800.0, 600.0), &SCREENS), None);
+        assert_eq!(display_of(Rect::new(-1280.0, 0.0, 1280.0, 200.0), &SCREENS), None, "touching an edge is not overlapping");
+        assert_eq!(display_of(Rect::new(100.0, 100.0, 800.0, 600.0), &[]), None);
+    }
+
+    #[test]
+    fn the_active_screen_is_the_focused_windows_else_the_pointers() {
+        let windows = [window(EDITOR, 1600.0, 100.0, 1200.0, 800.0), window(BROWSER, -1000.0, 300.0, 800.0, 600.0), window(FINDER, 9000.0, 0.0, 800.0, 600.0)];
+        assert_eq!(focused_display(&windows, Some(EDITOR), &SCREENS, Some(BUILT_IN)), Some(EXTERNAL));
+        assert_eq!(focused_display(&windows, Some(BROWSER), &SCREENS, Some(BUILT_IN)), Some(THIRD));
+        assert_eq!(focused_display(&windows, None, &SCREENS, Some(BUILT_IN)), Some(EXTERNAL));
+        // No window: the pointer's screen.
+        assert_eq!(focused_display(&windows, Some(42), &SCREENS, Some(BUILT_IN)), Some(BUILT_IN));
+        assert_eq!(focused_display(&windows, Some(42), &SCREENS, None), None);
+        // Its window on no screen (being moved off a screen just unplugged): the pointer's screen.
+        assert_eq!(focused_display(&windows, Some(FINDER), &SCREENS, Some(THIRD)), Some(THIRD));
     }
 }

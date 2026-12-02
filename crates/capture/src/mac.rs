@@ -3,20 +3,22 @@
 //! Samples arrive on a serial dispatch queue; the writer and the mixer live behind a Mutex that
 //! only this queue touches during the recording.
 //!
-//! The screen recorded is the one where the mouse is active: the stream starts on the screen under
-//! the pointer (the main screen if it is on none), and a watcher thread polls the pointer, the
-//! mouse's clicks and scrolls and the connected screens at [`POINTER_POLL`] to feed a
-//! [`Follower`]; on its decisions, the stream's filter changes to another screen, live, without
-//! stopping the stream (the audio keeps flowing). The frame size is fixed for the whole recording
-//! ([`frame_size`]: the largest screen's at the start); ScreenCaptureKit scales every screen to fit
-//! in it, with black bars, aspect ratio kept. Reading the pointer and the time since the last
-//! click needs no permission. Without the screen (audio only), the stream is on the main screen, as
-//! its filter needs one, and follows nothing.
+//! The screen recorded is the active one, the screen with the focus (see [`crate::following`]): the
+//! stream starts on it (the main screen if it cannot be told), and a watcher thread reads it and
+//! the connected screens at [`FOCUS_POLL`] to feed a [`Follower`]; on its decisions, the stream's
+//! filter changes to another screen, live, without stopping the stream (the audio keeps flowing).
+//! The active screen comes from the frontmost app (NSWorkspace), macOS's list of windows on screen
+//! (CoreGraphics: front to back, with their owner, layer and frame) and, when that app has no
+//! window, the pointer; none of them needs a permission (the window list's titles would, but they
+//! are not read). The frame size is fixed for the whole recording ([`frame_size`]: the largest
+//! screen's at the start); ScreenCaptureKit scales every screen to fit in it, with black bars,
+//! aspect ratio kept. Without the screen (audio only), the stream is on the main screen, as its
+//! filter needs one, and follows nothing.
 //!
 //! When the stream's screen is unplugged, ScreenCaptureKit stops the whole stream (no capture
 //! source) before the watcher sees the screen go. The delegate wakes the watcher at once, which
-//! opens a new stream, with the same configuration, output and queue, on the screen under the
-//! pointer or else the main one ([`Follower::fallback`]), for up to [`RESTART_TIMEOUT`]. The writer
+//! opens a new stream, with the same configuration, output and queue, on the active screen or else
+//! the main one ([`Follower::fallback`]), for up to [`RESTART_TIMEOUT`]. The writer
 //! stays: it repeats the last frame across the gap and the mixer places the new stream's audio by
 //! its timestamps (the same host clock), so the file goes on, in sync, after a short silence. Any
 //! other stop of the stream (permission revoked…) ends the recording, as before.
@@ -40,10 +42,12 @@ use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 use objc2_core_audio_types::{AudioBufferList, kAudioFormatFlagIsFloat, kAudioFormatFlagIsNonInterleaved, kAudioFormatLinearPCM};
-use objc2_core_foundation::{CFRetained, CGPoint};
+use objc2_app_kit::NSWorkspace;
+use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFRunLoop, CFString, CFType, CGPoint, CGRect};
 use objc2_core_graphics::{
-    CGDirectDisplayID, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGEvent, CGEventSource, CGEventSourceStateID, CGEventType, CGGetActiveDisplayList, CGGetDisplaysWithPoint,
-    CGMainDisplayID, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess,
+    CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGEvent, CGGetActiveDisplayList, CGGetDisplaysWithPoint, CGMainDisplayID, CGPreflightScreenCaptureAccess,
+    CGRectMakeWithDictionaryRepresentation, CGRequestScreenCaptureAccess, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
+    kCGWindowOwnerPID,
 };
 use objc2_core_media::{CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMSampleBuffer, CMTime};
 use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
@@ -56,7 +60,7 @@ use greffier_core::adapters::{Permission, Permissions, Capture, CaptureRequest, 
 
 use crate::writer::{Writer, FRAMES_PER_SECOND};
 use crate::mixing::{self, Mixer, Source, SAMPLE_RATE};
-use crate::following::{ClickDetector, Follower, Observation};
+use crate::following::{self, Follower, Observation, Rect, Window};
 
 /// Maximum frame size: 1080p (spec #1).
 pub const MAX_WIDTH: usize = 1920;
@@ -279,8 +283,10 @@ struct Running {
     watcher: Watcher,
 }
 
-/// How often the pointer, the mouse and the connected screens are read: 10 times per second.
-pub const POINTER_POLL: Duration = Duration::from_millis(100);
+/// How often the active screen and the connected screens are read: 5 times per second. It adds at
+/// most a fifth of a second to [`following::FOCUS_DEBOUNCE`]; a reading costs about 1.5 ms, mostly
+/// macOS's window list.
+pub const FOCUS_POLL: Duration = Duration::from_millis(200);
 
 /// How long the watcher tries to restart the stream on another screen after losing its own,
 /// before the recording stops.
@@ -358,15 +364,13 @@ struct Watch {
     parts: StreamParts,
     stream: Retained<SCStream>,
     shared: Arc<Shared>,
-    /// Follow the mouse (the screen is recorded).
+    /// Follow the active screen (the screen is recorded).
     follow: bool,
     follower: Follower,
     start: Instant,
     screens: Vec<CGDirectDisplayID>,
     /// The shareable screens as last fetched (at the start, on each switch).
     shareable: Vec<Retained<SCDisplay>>,
-    last_point: Option<CGPoint>,
-    clicks: ClickDetector,
     /// Since when the recorded screen is lost, and the last attempt to restart elsewhere.
     lost: Option<(Instant, Instant)>,
     /// The screens tried in vain since then.
@@ -374,11 +378,11 @@ struct Watch {
 }
 
 impl Watch {
-    /// Polls every [`POINTER_POLL`], or at once when woken up, until asked to stop or the stream
+    /// Polls every [`FOCUS_POLL`], or at once when woken up, until asked to stop or the stream
     /// breaks.
     fn run(&mut self, wake: &mpsc::Receiver<()>) {
         loop {
-            if let Err(mpsc::RecvTimeoutError::Disconnected) = wake.recv_timeout(POINTER_POLL) {
+            if let Err(mpsc::RecvTimeoutError::Disconnected) = wake.recv_timeout(FOCUS_POLL) {
                 return;
             }
             if self.shared.quit.load(Ordering::Relaxed) || self.shared.broken.load(Ordering::Relaxed) {
@@ -388,7 +392,7 @@ impl Watch {
                 if self.shared.source_lost.load(Ordering::Relaxed) {
                     self.restart();
                 } else if self.follow {
-                    self.follow_mouse();
+                    self.follow_focus();
                 }
             });
         }
@@ -396,20 +400,16 @@ impl Watch {
 
     /// Feeds the follower and applies its decision. A decision that cannot be applied leaves the
     /// stream on its screen.
-    fn follow_mouse(&mut self) {
+    fn follow_focus(&mut self) {
         let at = self.start.elapsed();
-        let clicked_or_scrolled = self.clicks.read(at, seconds_since_click_or_scroll());
         let now = connected_screens();
         let mut decision = None;
         if now != self.screens {
             decision = self.follower.displays_changed(&now);
             self.screens = now;
         }
-        let point = pointer();
-        let moved = self.last_point.is_some() && point != self.last_point;
-        self.last_point = point;
         if decision.is_none() {
-            decision = self.follower.observe(Observation { at, display: point.and_then(screen_at), moved, clicked_or_scrolled });
+            decision = self.follower.observe(Observation { at, display: active_screen(&self.screens) });
         }
         if let Some(target) = decision
             && let Err(e) = self.show_screen(target)
@@ -497,24 +497,52 @@ impl Watch {
     }
 }
 
+/// The active screen among `screens` ([`following::focused_display`]); `None` if it cannot be told.
+fn active_screen(screens: &[CGDirectDisplayID]) -> Option<CGDirectDisplayID> {
+    let displays: Vec<(CGDirectDisplayID, Rect)> = screens.iter().map(|&id| (id, rect(CGDisplayBounds(id)))).collect();
+    following::focused_display(&windows_on_screen(), frontmost_app(), &displays, pointer().and_then(screen_at))
+}
+
+/// The process of the frontmost app, if it can be known. NSWorkspace learns that another app came
+/// to the front through notifications handled by the main thread's run loop: in the app, it runs;
+/// in a process whose main thread does not run it (a test, a command-line tool), NSWorkspace keeps
+/// the app that was frontmost when it was first asked, so it is not asked.
+fn frontmost_app() -> Option<i32> {
+    let main_loop_runs = CFRunLoop::main().is_some_and(|main| main.current_mode().is_some());
+    if !main_loop_runs {
+        return None;
+    }
+    NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier())
+}
+
+/// The windows on screen, front to back, desktop left out (no permission needed: the titles, which
+/// would need one, are not read).
+fn windows_on_screen() -> Vec<Window> {
+    let options = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    let Some(list) = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else { return Vec::new() };
+    // SAFETY: CGWindowListCopyWindowInfo returns an array of dictionaries with string keys.
+    let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> = unsafe { CFRetained::cast_unchecked(list) };
+    // SAFETY: immutable string constants.
+    let (pid, layer, alpha, bounds) = unsafe { (kCGWindowOwnerPID, kCGWindowLayer, kCGWindowAlpha, kCGWindowBounds) };
+    list.iter()
+        .filter_map(|info| {
+            let number = |key: &CFString| info.get(key)?.downcast::<CFNumber>().ok();
+            let frame = info.get(bounds)?.downcast::<CFDictionary>().ok()?;
+            let mut r = CGRect::default();
+            // SAFETY: a dictionary representation of a CGRect, as the window list documents.
+            unsafe { CGRectMakeWithDictionaryRepresentation(Some(&frame), &mut r) }.then_some(())?;
+            Some(Window { pid: number(pid)?.as_i32()?, layer: number(layer)?.as_i64()?, alpha: number(alpha).and_then(|a| a.as_f64()).unwrap_or(1.0), bounds: rect(r) })
+        })
+        .collect()
+}
+
+fn rect(r: CGRect) -> Rect {
+    Rect::new(r.origin.x, r.origin.y, r.size.width, r.size.height)
+}
+
 /// The pointer's position, in global screen coordinates (no permission needed).
 fn pointer() -> Option<CGPoint> {
     CGEvent::new(None).map(|e| CGEvent::location(Some(&e)))
-}
-
-/// The seconds since a mouse button was last pressed, something dragged or the wheel scrolled,
-/// as macOS counts them (coarsely: see [`ClickDetector`]). No permission needed.
-fn seconds_since_click_or_scroll() -> f64 {
-    const KINDS: [CGEventType; 7] = [
-        CGEventType::LeftMouseDown,
-        CGEventType::RightMouseDown,
-        CGEventType::OtherMouseDown,
-        CGEventType::LeftMouseDragged,
-        CGEventType::RightMouseDragged,
-        CGEventType::OtherMouseDragged,
-        CGEventType::ScrollWheel,
-    ];
-    KINDS.iter().map(|kind| CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::CombinedSessionState, *kind)).fold(f64::INFINITY, f64::min)
 }
 
 /// The screen under a point.
@@ -643,10 +671,10 @@ impl Capture for MacCapture {
         let sources = request.sources;
         let content = shareable_content(None).map_err(|e| format!("Accès à l'écran impossible : {e}. Autorise Greffier dans Réglages Système › Confidentialité et sécurité › Enregistrement de l'écran et de l'audio du système, puis relance Greffier."))?;
         let screens = unsafe { content.displays() };
-        // The screen under the pointer (if the screen is recorded), else the main screen, else any.
+        // The active screen (if the screen is recorded), else the main screen, else any.
         let shown = |id: Option<CGDirectDisplayID>| screens.iter().find(|d| Some(unsafe { d.displayID() }) == id);
-        let under_pointer = if sources.screen { shown(pointer().and_then(screen_at)) } else { None };
-        let screen: Retained<SCDisplay> = under_pointer.or_else(|| shown(Some(CGMainDisplayID()))).or_else(|| screens.firstObject()).ok_or("aucun écran à enregistrer")?;
+        let active = if sources.screen { shown(active_screen(&connected_screens())) } else { None };
+        let screen: Retained<SCDisplay> = active.or_else(|| shown(Some(CGMainDisplayID()))).or_else(|| screens.firstObject()).ok_or("aucun écran à enregistrer")?;
         let id = unsafe { screen.displayID() };
         let main = CGMainDisplayID();
         let size = |id: CGDirectDisplayID| (CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id));
@@ -714,8 +742,6 @@ impl Capture for MacCapture {
                 start: Instant::now(),
                 screens: Vec::new(),
                 shareable: screens.iter().collect(),
-                last_point: None,
-                clicks: ClickDetector::default(),
                 lost: None,
                 tried: Vec::new(),
             };
