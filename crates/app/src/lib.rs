@@ -525,8 +525,8 @@ impl App {
         step
     }
     /// Whether Greffier may quit now, as the user asks ([`presence::quit_allowed`]); if not, says
-    /// why. The menus' « Quitter Greffier » are greyed out during a recording: this holds even if
-    /// one runs all the same.
+    /// why. The menu bar icon's « Quitter Greffier » is greyed out during a recording; the
+    /// application menu's stays active so that ⌘Q gets here and is answered.
     fn may_quit(&mut self) -> bool {
         let allowed = presence::quit_allowed(presence::QuitAsked::ByUser, self.recorded());
         if !allowed {
@@ -591,8 +591,8 @@ impl App {
     }
     /// A choice in the application menu. « Réglages… » opens the settings page, as the sidebar's
     /// « Réglages », and shows the window if it was closed (`show_window`, as the click on « Bilan
-    /// prêt »). « Quitter Greffier » quits as the menu bar icon's does; like it, it is greyed out
-    /// during a recording.
+    /// prêt »). « Quitter Greffier » (⌘Q) quits as the menu bar icon's does, except during a
+    /// recording: it then stays and says why ([`App::may_quit`]).
     pub fn choose_in_app_menu(&mut self, choice: AppChoice) {
         match choice {
             AppChoice::Settings => {
@@ -664,7 +664,7 @@ impl App {
             m.show(state);
         }
     }
-    fn menu_bar_state(&self) -> greffier_menubar::State {
+    pub fn menu_bar_state(&self) -> greffier_menubar::State {
         match self.core.recording() {
             Some(r) => greffier_menubar::State::Recording { duration: r.duration },
             None => greffier_menubar::State::Ready { possible: !self.needs_folder },
