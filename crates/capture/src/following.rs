@@ -2,10 +2,12 @@
 //!
 //! macOS shows which screen is active with its menu bar: bright on the screen of the window being
 //! used, greyed out on the others; clicking in a window on another screen makes that screen active.
-//! The recording follows the same thing: the screen of the frontmost window of the frontmost app
-//! ([`focused_window`]), the one its frame overlaps the most ([`display_of`]). When the frontmost
-//! app has no window there (a click on the desktop, an app that lives in the menu bar), the screen
-//! under the pointer stands for it ([`focused_display`]).
+//! The recording follows the same thing: the screen of the frontmost window on screen, when it
+//! belongs to the frontmost app ([`focused_window`]), the screen its frame overlaps the most
+//! ([`display_of`]). When the frontmost app has no window in front (a click on the desktop makes
+//! Finder frontmost without bringing its windows forward; an app that lives in the menu bar has
+//! none), the screen under the pointer stands for it ([`focused_display`]): the pointer is where
+//! the user just clicked.
 //!
 //! [`Follower`] is a state machine with no clock and no system call: it is fed timestamped
 //! [`Observation`]s of the active screen and the list of connected screens, and answers with a
@@ -196,14 +198,17 @@ pub struct Window {
 /// windows on screen for their own purposes.
 pub const MIN_WINDOW_SIDE: f64 = 50.0;
 
-/// The window that has the focus: the frontmost normal window (visible, not tiny) of `app`, the
-/// frontmost app, in `windows` listed front to back. `None` if that app has none. With the
-/// frontmost app unknown, the frontmost normal window of any app.
-pub fn focused_window(windows: &[Window], app: Option<i32>) -> Option<Rect> {
-    windows
+/// The window that has the focus: the frontmost normal window on screen (visible, not tiny, on one
+/// of the `displays`), in `windows` listed front to back, if it belongs to `app`, the frontmost
+/// app. `None` if it belongs to another app: the frontmost app came to the front without bringing
+/// its windows forward (a click on the desktop makes Finder frontmost and leaves its windows where
+/// they are), or has none. With the frontmost app unknown, the frontmost normal window, whoever
+/// owns it.
+pub fn focused_window(windows: &[Window], app: Option<i32>, displays: &[(DisplayId, Rect)]) -> Option<Rect> {
+    let frontmost = windows
         .iter()
-        .find(|w| app.is_none_or(|app| w.pid == app) && w.layer == 0 && w.alpha > 0.0 && w.bounds.width >= MIN_WINDOW_SIDE && w.bounds.height >= MIN_WINDOW_SIDE)
-        .map(|w| w.bounds)
+        .find(|w| w.layer == 0 && w.alpha > 0.0 && w.bounds.width >= MIN_WINDOW_SIDE && w.bounds.height >= MIN_WINDOW_SIDE && display_of(w.bounds, displays).is_some())?;
+    app.is_none_or(|app| frontmost.pid == app).then_some(frontmost.bounds)
 }
 
 /// The screen a window is on: the one it overlaps the most (the first listed on a tie); `None` if
@@ -225,9 +230,9 @@ pub fn display_of(window: Rect, displays: &[(DisplayId, Rect)]) -> Option<Displa
 }
 
 /// The active screen: the screen of the [`focused_window`], else `under_pointer`, the screen under
-/// the pointer (when the frontmost app has no window, or it is on no screen).
+/// the pointer (when the frontmost app has no window in front).
 pub fn focused_display(windows: &[Window], app: Option<i32>, displays: &[(DisplayId, Rect)], under_pointer: Option<DisplayId>) -> Option<DisplayId> {
-    focused_window(windows, app).and_then(|w| display_of(w, displays)).or(under_pointer)
+    focused_window(windows, app, displays).and_then(|w| display_of(w, displays)).or(under_pointer)
 }
 
 #[cfg(test)]
@@ -475,46 +480,74 @@ mod tests {
     }
 
     #[test]
-    fn the_focused_window_is_the_frontmost_normal_window_of_the_frontmost_app() {
-        let editor = window(EDITOR, 1600.0, 100.0, 1200.0, 800.0);
+    fn the_focused_window_is_the_frontmost_normal_window_when_the_frontmost_app_owns_it() {
+        let browser = window(BROWSER, 0.0, 33.0, 1512.0, 949.0);
         let windows = [
             // The menu bar and a menu (high layers), a floating palette, then the windows.
             Window { pid: 0, layer: 24, alpha: 1.0, bounds: Rect::new(0.0, 0.0, 1512.0, 33.0) },
             Window { pid: EDITOR, layer: 101, alpha: 1.0, bounds: Rect::new(1700.0, 30.0, 220.0, 300.0) },
             Window { pid: BROWSER, layer: 3, alpha: 1.0, bounds: Rect::new(100.0, 100.0, 300.0, 300.0) },
-            window(BROWSER, 0.0, 33.0, 1512.0, 949.0),
-            editor,
-            window(EDITOR, 200.0, 100.0, 800.0, 600.0),
+            browser,
+            window(EDITOR, 1600.0, 100.0, 1200.0, 800.0),
+            window(BROWSER, 1700.0, 100.0, 800.0, 600.0),
         ];
-        assert_eq!(focused_window(&windows, Some(EDITOR)), Some(editor.bounds), "behind another app's window, it still has the focus");
-        assert_eq!(focused_window(&windows, Some(BROWSER)), Some(windows[3].bounds));
+        assert_eq!(focused_window(&windows, Some(BROWSER), &SCREENS), Some(browser.bounds));
     }
 
     #[test]
-    fn invisible_and_tiny_windows_are_not_the_focused_one() {
+    fn a_frontmost_app_whose_windows_are_behind_another_apps_has_no_focused_window() {
+        // A click on the desktop of the external screen: Finder comes to the front without bringing
+        // its window forward, buried behind the browser on the built-in screen. The pointer decides.
+        let windows = [window(BROWSER, 0.0, 33.0, 1512.0, 949.0), window(FINDER, 100.0, 100.0, 900.0, 500.0)];
+        assert_eq!(focused_window(&windows, Some(FINDER), &SCREENS), None);
+        assert_eq!(focused_display(&windows, Some(FINDER), &SCREENS, Some(EXTERNAL)), Some(EXTERNAL));
+        // Only a sliver of it left at the bottom of the screen ("click wallpaper to reveal desktop"
+        // moved the windows aside), behind the browser: the same.
+        let windows = [window(BROWSER, 1600.0, 100.0, 1200.0, 800.0), window(FINDER, 100.0, 970.0, 900.0, 500.0)];
+        assert_eq!(focused_display(&windows, Some(FINDER), &SCREENS, Some(EXTERNAL)), Some(EXTERNAL));
+    }
+
+    #[test]
+    fn a_frontmost_app_whose_window_is_on_top_has_the_focused_window() {
+        // Finder brought forward with its window (a click in it, ⌘-Tab).
+        let finder = window(FINDER, 100.0, 100.0, 900.0, 500.0);
+        let windows = [finder, window(BROWSER, 0.0, 33.0, 1512.0, 949.0)];
+        assert_eq!(focused_window(&windows, Some(FINDER), &SCREENS), Some(finder.bounds));
+        assert_eq!(focused_display(&windows, Some(FINDER), &SCREENS, Some(EXTERNAL)), Some(BUILT_IN));
+    }
+
+    #[test]
+    fn invisible_tiny_and_off_screen_windows_are_not_the_focused_one() {
         let windows = [
             Window { pid: EDITOR, layer: 0, alpha: 0.0, bounds: Rect::new(0.0, 0.0, 800.0, 600.0) },
-            window(EDITOR, 10.0, 10.0, 1.0, 1.0),
-            window(EDITOR, 10.0, 10.0, 400.0, 20.0),
-            window(EDITOR, 0.0, 0.0, 0.0, 0.0),
+            window(BROWSER, 10.0, 10.0, 1.0, 1.0),
+            window(BROWSER, 10.0, 10.0, 400.0, 20.0),
+            window(BROWSER, 0.0, 0.0, 0.0, 0.0),
+            // On no screen (kept off screen, or on a screen just unplugged).
+            window(BROWSER, 9000.0, 0.0, 800.0, 600.0),
             window(EDITOR, 1600.0, 100.0, 300.0, 200.0),
         ];
-        assert_eq!(focused_window(&windows, Some(EDITOR)), Some(windows[4].bounds));
+        assert_eq!(focused_window(&windows, Some(EDITOR), &SCREENS), Some(windows[5].bounds));
     }
 
     #[test]
     fn an_app_without_a_window_has_no_focused_window() {
         // Finder frontmost after a click on the desktop (its desktop is left out of the list).
         let windows = [window(EDITOR, 1600.0, 100.0, 1200.0, 800.0)];
-        assert_eq!(focused_window(&windows, Some(FINDER)), None);
-        assert_eq!(focused_window(&[], Some(FINDER)), None);
+        assert_eq!(focused_window(&windows, Some(FINDER), &SCREENS), None);
+        assert_eq!(focused_window(&[], Some(FINDER), &SCREENS), None);
     }
 
     #[test]
     fn with_the_frontmost_app_unknown_the_frontmost_normal_window_has_the_focus() {
-        let windows = [Window { pid: 0, layer: 24, alpha: 1.0, bounds: Rect::new(0.0, 0.0, 1512.0, 33.0) }, window(BROWSER, 10.0, 10.0, 5.0, 5.0), window(EDITOR, 1600.0, 100.0, 1200.0, 800.0)];
-        assert_eq!(focused_window(&windows, None), Some(windows[2].bounds));
-        assert_eq!(focused_window(&windows[..2], None), None);
+        let windows = [
+            Window { pid: 0, layer: 24, alpha: 1.0, bounds: Rect::new(0.0, 0.0, 1512.0, 33.0) },
+            window(BROWSER, 10.0, 10.0, 5.0, 5.0),
+            window(FINDER, 9000.0, 0.0, 800.0, 600.0),
+            window(EDITOR, 1600.0, 100.0, 1200.0, 800.0),
+        ];
+        assert_eq!(focused_window(&windows, None, &SCREENS), Some(windows[3].bounds));
+        assert_eq!(focused_window(&windows[..3], None, &SCREENS), None);
     }
 
     #[test]
@@ -544,10 +577,11 @@ mod tests {
 
     #[test]
     fn the_active_screen_is_the_focused_windows_else_the_pointers() {
-        let windows = [window(EDITOR, 1600.0, 100.0, 1200.0, 800.0), window(BROWSER, -1000.0, 300.0, 800.0, 600.0), window(FINDER, 9000.0, 0.0, 800.0, 600.0)];
+        let windows = [window(FINDER, 9000.0, 0.0, 800.0, 600.0), window(EDITOR, 1600.0, 100.0, 1200.0, 800.0), window(BROWSER, -1000.0, 300.0, 800.0, 600.0)];
         assert_eq!(focused_display(&windows, Some(EDITOR), &SCREENS, Some(BUILT_IN)), Some(EXTERNAL));
-        assert_eq!(focused_display(&windows, Some(BROWSER), &SCREENS, Some(BUILT_IN)), Some(THIRD));
         assert_eq!(focused_display(&windows, None, &SCREENS, Some(BUILT_IN)), Some(EXTERNAL));
+        // Its window behind another app's: the pointer's screen.
+        assert_eq!(focused_display(&windows, Some(BROWSER), &SCREENS, Some(BUILT_IN)), Some(BUILT_IN));
         // No window: the pointer's screen.
         assert_eq!(focused_display(&windows, Some(42), &SCREENS, Some(BUILT_IN)), Some(BUILT_IN));
         assert_eq!(focused_display(&windows, Some(42), &SCREENS, None), None);

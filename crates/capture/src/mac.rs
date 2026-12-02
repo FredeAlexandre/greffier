@@ -9,7 +9,7 @@
 //! filter changes to another screen, live, without stopping the stream (the audio keeps flowing).
 //! The active screen comes from the frontmost app (NSWorkspace), macOS's list of windows on screen
 //! (CoreGraphics: front to back, with their owner, layer and frame) and, when that app has no
-//! window, the pointer; none of them needs a permission (the window list's titles would, but they
+//! window in front, the pointer; none of them needs a permission (the window list's titles would, but they
 //! are not read). The frame size is fixed for the whole recording ([`frame_size`]: the largest
 //! screen's at the start); ScreenCaptureKit scales every screen to fit in it, with black bars,
 //! aspect ratio kept. Without the screen (audio only), the stream is on the main screen, as its
