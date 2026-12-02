@@ -493,11 +493,12 @@ impl App {
         self.core.recording().is_some()
     }
     /// The recording page shows the recorded screen: a recording of the screen, its page open, the
-    /// window on screen (always, headless).
+    /// window seen (always, headless): not hidden or closed (Rune), not minimized or wholly
+    /// covered (AppKit's occlusion, which Rune does not tell).
     pub fn preview_shown(&self) -> bool {
         self.page == Page::Recording
             && self.core.recording().is_some_and(|r| r.sources.screen)
-            && self.handle.as_ref().is_none_or(rune::AppHandle::is_visible)
+            && (!self.live || self.handle.as_ref().is_none_or(rune::AppHandle::is_visible) && greffier_menubar::window_seen())
     }
     /// Installs the menu bar icon. Its choices do the same as the global shortcut, on the UI
     /// thread (`AppHandle::update`), like it.
