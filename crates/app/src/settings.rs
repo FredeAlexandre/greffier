@@ -1,8 +1,8 @@
 //! What the UI knows of the remembered settings: the meetings folder (which
 //! `GREFFIER_FOLDER=/path` replaces for a single launch, without touching the settings: trials
-//! on a copy, sample meetings), the real adapters and the Mac's clock. The settings file and the
-//! lexicon are read and written by the core ([`greffier_core::settings`],
-//! [`greffier_core::Greffier::lexicon`]).
+//! on a copy, sample meetings; `GREFFIER_APP_FOLDER` likewise replaces the app folder), the real
+//! adapters and the Mac's clock. Both folders, the settings file and the lexicon are found, read
+//! and written by the core ([`greffier_core::settings`], [`greffier_core::Greffier::lexicon`]).
 
 use std::path::{Path, PathBuf};
 
@@ -15,16 +15,18 @@ pub fn remembered() -> PersistedSettings {
     PersistedSettings::read(&app_folder())
 }
 
-/// The chosen meetings folder, if one was chosen.
+/// The meetings folder for the window: the core's ([`settings::meetings_folder`]), except that
+/// in the sandbox a `GREFFIER_FOLDER` outside it (the user's meetings, or another worktree's) is
+/// ignored.
 pub fn meetings_folder() -> Option<PathBuf> {
-    match std::env::var_os("GREFFIER_FOLDER").map(PathBuf::from) {
-        Some(d) if outside_sandbox(&d) => {
+    let replaced = settings::replaced_meetings_folder().filter(|d| {
+        let outside = outside_sandbox(d);
+        if outside {
             eprintln!("greffier: GREFFIER_FOLDER {} ignored: outside the sandbox (GREFFIER_REAL_HOME=1 to open it)", d.display());
-            remembered().meetings_folder
         }
-        Some(d) => Some(d),
-        None => remembered().meetings_folder,
-    }
+        !outside
+    });
+    settings::meetings_folder_for(replaced, &app_folder())
 }
 
 /// In the sandbox, `folder` lies outside it: the user's meetings, or another worktree's.
@@ -35,7 +37,7 @@ fn outside_sandbox(folder: &Path) -> bool {
 /// Remembers the meetings folder (and creates it if it does not exist); with `GREFFIER_FOLDER`,
 /// only creates it.
 pub fn choose_meetings_folder(folder: &Path) -> Result<(), String> {
-    if std::env::var_os("GREFFIER_FOLDER").is_some() {
+    if settings::replaced_meetings_folder().is_some() {
         return settings::create_meetings_folder(folder);
     }
     settings::choose_meetings_folder(&app_folder(), folder)

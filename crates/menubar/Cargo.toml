@@ -3,7 +3,7 @@ name = "greffier-menubar"
 version = "0.0.1"
 edition = "2024"
 publish = false
-description = "Greffier's menu bar icon: what its menu shows (pure, tested logic) and, on macOS, the NSStatusItem written in objc2 from the main thread."
+description = "Greffier's menu bar icon and application menu: what their menus show (pure, tested logic) and, on macOS, the NSStatusItem and NSMenu written in objc2 from the main thread."
 
 [dependencies]
 

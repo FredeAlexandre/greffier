@@ -6,10 +6,20 @@
 //! `cargo run` opens the window. `cargo run -- --snap out.png --scene meeting` renders a scene
 //! headless (`--list-scenes` for the list): headless, the app starts from the prototype's fake
 //! data, never from the meetings folder. `GREFFIER_FOLDER=… cargo run` opens another meetings
-//! folder for a single launch.
+//! folder for a single launch (`GREFFIER_APP_FOLDER=…` another app folder). `cargo run -- list`
+//! and the other commands never reach this library: `main.rs` hands them to `greffier-cli`.
+//!
+//! The live app is also the Greffier process the command line talks to (ADR 0006,
+//! `command_line.rs`): it holds the app folder's lock (a second launch asks it to show its window
+//! and exits) and answers on `greffier.sock` there, each request on the UI thread as the user's
+//! own action. `greffier --background`, as the command line launches it, starts without a window
+//! nor Dock icon (the menu bar icon shows the progress); opening it shows the window of the same
+//! process, and until then it quits on its own after 5 minutes idle (`GREFFIER_IDLE_QUIT`
+//! seconds). Headless runs, scenes and the tests driving [`spec`] never take the lock nor listen.
 
 #![forbid(unsafe_code)]
 
+mod command_line;
 mod import;
 mod speakers;
 mod meeting;
@@ -21,6 +31,7 @@ mod settings;
 mod sidebar;
 mod watch;
 mod timeline;
+pub mod viewport;
 mod title;
 mod ui;
 mod check;
@@ -28,11 +39,12 @@ mod check;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rune::{AppHandle, AppSpec, Chrome, Cx, El, FileDialogOptions, Key, KeyEvent, Player, PlayerState, PointerPress, Shortcut, ShortcutError, ShortcutId, Spring, TextEdit, Tx, Waker};
+use rune::{AppHandle, AppSpec, Chrome, Cx, El, FileDialogOptions, Key, KeyEvent, MediaSource, Player, PlayerState, PointerPress, Shortcut, ShortcutError, ShortcutId, Spring, TextEdit, Tx, Waker};
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarToggle, SplitView};
 use rune_kit::{ControlSize, Kit, ShortcutRecorderState};
 
-use greffier_menubar::{Choice, MenubarIcon};
+use greffier_cli::server::{IDLE_QUIT, IdlePolicy, Listener};
+use greffier_menubar::{AppMenu, Choice, MenubarIcon};
 use greffier_capture::sleep::KeepAwake;
 use greffier_core::adapters::{PermissionState, Permissions, ResourceState};
 use greffier_core::fake::FakeResources;
@@ -42,6 +54,9 @@ use record_shortcut::RecordShortcut;
 pub use record_shortcut::{Registrar, Registration};
 pub use sidebar::{Period, period};
 pub use check::Target;
+pub use command_line::{IDLE_QUIT_VARIABLE, Launch, idle_quit_delay, run};
+pub use viewport::Viewport;
+pub use greffier_menubar::AppChoice;
 
 pub const SPEEDS: [f64; 3] = [1.0, 1.5, 2.0];
 
@@ -88,6 +103,15 @@ pub struct App {
     pub follow: bool,
     pub current: Option<usize>,
     pub followed: Option<usize>,
+    /// The stretch of the open meeting the timeline shows (zoom and pan).
+    pub timeline: Viewport,
+    /// The timeline's view as of the last `poll`: the view differs from it in the frame that
+    /// moves it, whose timeline then lands at once (`timeline::view`).
+    pub timeline_drawn: Viewport,
+    /// The user is dragging playback on the timeline: it does not page along meanwhile.
+    pub scrubbing: bool,
+    /// Which wheel deltas pan the timeline: a swipe it took pans to its end.
+    pub timeline_swipe: viewport::Swipe,
     /// Frames since the Transcript tab opened (the list must exist before it can scroll).
     pub transcript_frames: u32,
     /// Phase of the recording animation (pulse, levels).
@@ -146,6 +170,8 @@ pub struct App {
     pub process_imported: Option<MeetingId>,
     /// The menu bar icon (window only, installed at launch).
     pub menu_bar: Option<MenubarIcon>,
+    /// The application menu, the menu bar's « Greffier » menu (window only, installed at launch).
+    pub app_menu: Option<AppMenu>,
     /// The « Changer le titre » window, open when `Some`.
     pub rename: Option<title::Renaming>,
     /// The « Refaire la transcription » window, open when `Some`.
@@ -169,6 +195,13 @@ pub struct App {
     /// The notification permission, for the permissions card: macOS's when live, none otherwise
     /// (the tests bring their own).
     pub notifications: Option<Box<dyn NotificationPermission>>,
+    /// Started by the command line without a window (`--background`): no Dock icon until the
+    /// window shows ([`App::show_window`]).
+    pub background: bool,
+    /// When an app started in the background quits on its own.
+    pub idle: IdlePolicy,
+    /// The socket the command line talks to (live only).
+    listener: Option<Listener>,
 }
 
 /// The macOS notification permission, which « Bilan prêt » needs.
@@ -248,9 +281,7 @@ impl App {
                     self.register_marker_shortcut(false);
                     self.open(meeting);
                     self.toast = Some(Toast { text: "Enregistrement interrompu : ce qui a été capturé est gardé.".into(), meeting: Some(meeting), until: self.clock + 8.0, error: false });
-                    if let Some(h) = &self.handle {
-                        h.open();
-                    }
+                    self.show_window();
                 }
                 Event::DeletionProposed(id) => self.short_recordings.push(id),
                 Event::MeetingImported(id) => self.imported(id),
@@ -302,6 +333,11 @@ impl App {
             self.playing = false;
             self.current = None;
             self.followed = None;
+            // `timeline_drawn` stays as drawn: a zoomed view giving way to the new meeting's whole
+            // one is a view move, so the timeline lands at once rather than morphing.
+            self.timeline = Viewport::FULL;
+            self.scrubbing = false;
+            self.timeline_swipe = viewport::Swipe::default();
             self.picking = None;
             self.doubt = 0;
             self.correction = None;
@@ -360,10 +396,20 @@ impl App {
             p.seek(self.pos);
         }
         self.current = self.meeting().and_then(|m| m.utterance_at(self.pos));
+        self.reveal_on_timeline(self.pos);
     }
     pub fn seek_and_play(&mut self, t: f64) {
         self.seek(t);
         self.play();
+    }
+    /// Moves playback `by` seconds, from the −10 s and +10 s buttons. A click leaves nothing
+    /// focused, so Space plays or pauses at once rather than pressing the button again; pressed
+    /// with Space, the button keeps focus and Space skips again.
+    pub fn skip(&mut self, by: f64, tx: &mut Tx) {
+        self.seek(self.pos + by);
+        if !tx.by_keys() {
+            tx.blur();
+        }
     }
     fn play(&mut self) {
         // A video the player cannot open ignores `play`: say why rather than flicker.
@@ -376,6 +422,8 @@ impl App {
             p.play();
         }
         self.playing = true;
+        // Playback starts in view: the timeline then pages along (`Viewport::follow`).
+        self.reveal_on_timeline(self.pos);
     }
     fn pause(&mut self) {
         self.listen_until = None;
@@ -411,6 +459,10 @@ impl App {
             return;
         }
         let settings = self.core.settings().clone();
+        // The player belongs to the previous folder's meeting: it must not follow a meeting of
+        // the new folder that has the same id.
+        self.video = None;
+        self.playing = false;
         self.core = real_core(&dir, true);
         self.command(Command::ChangeSettings(settings));
         self.folder = Some(dir);
@@ -418,8 +470,6 @@ impl App {
         self.needs_folder = false;
         self.follow_core();
         self.folder_error = None;
-        self.video = None;
-        self.playing = false;
         if self.page == Page::Welcome && resources_missing(&self.core) {
             self.page = Page::Installation;
         } else if matches!(self.page, Page::Welcome | Page::Meeting(_)) {
@@ -446,16 +496,63 @@ impl App {
         self.menu_bar = MenubarIcon::new(move |choice| match choice {
             Choice::Start => h.update(|s: &mut App, _| if !s.recorded() { s.toggle_recording() }),
             Choice::Stop => h.update(|s: &mut App, _| if s.recorded() { s.toggle_recording() }),
-            Choice::Open => h.open(),
-            Choice::Quit => h.quit(),
+            Choice::Open => h.update(|s: &mut App, _| s.show_window()),
+            Choice::Quit => h.update(|s: &mut App, tx| s.quit(tx)),
         });
         self.show_menu_bar();
     }
-    /// What follows the core's state outside the window: the menu bar icon and the keep-awake
-    /// assertion.
+    /// Puts Greffier's items in the application menu (the menu bar's « Greffier » menu). Its
+    /// choices run on the UI thread (`AppHandle::update`), as the menu bar icon's.
+    fn install_app_menu(&mut self) {
+        let Some(h) = self.handle.clone() else { return };
+        self.app_menu = AppMenu::install(self.menu_bar_state(), move |choice| h.update(move |s: &mut App, _| s.choose_in_app_menu(choice)));
+    }
+    /// A choice in the application menu. « Réglages… » opens the settings page, as the sidebar's
+    /// « Réglages », and shows the window if it was closed (`show_window`, as the click on « Bilan
+    /// prêt »). « Quitter Greffier » quits as the menu bar icon's does; like it, it is greyed out
+    /// during a recording.
+    pub fn choose_in_app_menu(&mut self, choice: AppChoice) {
+        match choice {
+            AppChoice::Settings => {
+                self.page = Page::Settings;
+                self.show_window();
+            }
+            AppChoice::Quit => {
+                if let Some(h) = &self.handle {
+                    h.quit();
+                }
+            }
+        }
+    }
+    /// What follows the core's state, after each command and each step of its time: the menu
+    /// bar icon, the keep-awake assertion and the open meeting's player.
     fn follow_core(&mut self) {
         self.show_menu_bar();
         self.keep_awake();
+        self.follow_recording();
+    }
+    /// The open meeting's player follows its recording when the meeting's folder is renamed
+    /// (its title, from the summary or by hand, #42): the player opens its file by path when it
+    /// needs it, so left on the old path it fails at the next « Lire ». Checked without touching
+    /// the disk: the recording is always in the meeting's folder. Playback picks up where it was,
+    /// playing or paused; after the end, from the beginning, as an ended player's next « Lire »
+    /// does (put at the end without having ended, the new player would end again at once).
+    fn follow_recording(&mut self) {
+        let Page::Meeting(id) = self.page else { return };
+        let Some(player) = self.player() else { return };
+        let Some(folder) = self.core.meeting_folder(id) else { return };
+        if matches!(player.source(), MediaSource::File(file) if file.parent() == Some(folder.as_path())) {
+            return;
+        }
+        let pos = if player.state() == PlayerState::Ended { 0.0 } else { player.time() };
+        let playing = player.is_playing();
+        self.load_video(id);
+        if let Some(p) = self.player() {
+            p.seek(pos);
+            if playing {
+                p.play();
+            }
+        }
     }
     /// The Mac does not sleep during a recording (nor does the screen) or a processing: the
     /// assertion follows [`Greffier::keep_mac_awake`] (taken again when the reason changes).
@@ -472,14 +569,20 @@ impl App {
             }
         }
     }
-    /// Shows the recording state in the menu bar.
+    /// Shows the recording state in the menu bar: its icon and the application menu.
     fn show_menu_bar(&mut self) {
-        let state = match self.core.recording() {
-            Some(r) => greffier_menubar::State::Recording { duration: r.duration },
-            None => greffier_menubar::State::Ready { possible: !self.needs_folder },
-        };
+        let state = self.menu_bar_state();
         if let Some(b) = &mut self.menu_bar {
             b.show(state);
+        }
+        if let Some(m) = &self.app_menu {
+            m.show(state);
+        }
+    }
+    fn menu_bar_state(&self) -> greffier_menubar::State {
+        match self.core.recording() {
+            Some(r) => greffier_menubar::State::Recording { duration: r.duration },
+            None => greffier_menubar::State::Ready { possible: !self.needs_folder },
         }
     }
     pub fn start_recording(&mut self) {
@@ -491,9 +594,9 @@ impl App {
             self.record_error = self.try_command(Command::StartRecording).err().map(|r| r.to_string());
             if self.recorded() {
                 self.register_marker_shortcut(true);
-            } else if let Some(h) = &self.handle {
+            } else {
                 // Started from the menu bar or the shortcut with the window hidden: show why.
-                h.open();
+                self.show_window();
             }
         }
         if let Some((_, p)) = &self.video {
@@ -641,6 +744,15 @@ impl App {
         }
         if self.confirm_delete == Some(id) {
             self.confirm_delete = None;
+        }
+        if self.rename.as_ref().is_some_and(|r| r.meeting == id) {
+            self.rename = None;
+        }
+        if self.redo_transcription.as_ref().is_some_and(|r| r.meeting == id) {
+            self.redo_transcription = None;
+        }
+        if self.process_imported == Some(id) {
+            self.process_imported = None;
         }
         self.short_recordings.retain(|r| *r != id);
     }
@@ -829,6 +941,10 @@ impl App {
             follow: true,
             current: None,
             followed: None,
+            timeline: Viewport::FULL,
+            timeline_drawn: Viewport::FULL,
+            scrubbing: false,
+            timeline_swipe: viewport::Swipe::default(),
             transcript_frames: 0,
             rec_phase: 0.0,
             picking: None,
@@ -858,6 +974,7 @@ impl App {
             import: None,
             process_imported: None,
             menu_bar: None,
+            app_menu: None,
             rename: None,
             redo_transcription: None,
             redo_menu: false,
@@ -868,6 +985,9 @@ impl App {
             permissions_shown: None,
             live,
             notifications: live.then(|| Box::new(MacNotifications) as Box<dyn NotificationPermission>),
+            background: false,
+            idle: IdlePolicy::new(false, IDLE_QUIT, 0.0),
+            listener: None,
         }
     }
 }
@@ -900,6 +1020,10 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     s.clock = clock;
     let mut active = false;
     let mut changed = false;
+    let pos_before = s.pos;
+    // The frame that moved the timeline's view has been drawn: what changes on the timeline from
+    // now on moves on its springs again, until the view moves next. No commit is needed for that.
+    s.timeline_drawn = s.timeline;
 
     // The shortcut field left the screen while capturing (a recording started from the menu bar
     // opens its page): the capture ends there, and the global shortcut comes back.
@@ -935,6 +1059,11 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
             s.playing = false;
         }
         s.current = s.meeting().and_then(|m| m.utterance_at(s.pos));
+    }
+    // The timeline pages along with playback when the playhead leaves its view (it lands at
+    // once, as any move of the view does: `timeline::view`).
+    if s.playing && s.follow_on_timeline(pos_before) {
+        changed = true;
     }
     // « Écouter » on a passage to check stops at the end of its excerpt.
     if s.listen_until.is_some_and(|t| s.playing && s.pos >= t) {
@@ -1002,6 +1131,8 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         }
     }
 
+    s.quit_when_idle(clock, active, tx);
+
     if active {
         s.last = Some(clock);
         tx.wake_after(Duration::from_millis(80));
@@ -1048,6 +1179,15 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.show_tab(TABS[i], tx);
             return true;
         }
+    }
+    // ⌘0: the timeline shows the whole meeting again. The physical key too, for a layout (French
+    // AZERTY) where 0 is shifted. Plain ⌘ only: not with ⌥, ⇧ (⇧⌘0 on AZERTY types 0) or ⌃,
+    // which on macOS comes with ⌘ (elsewhere, Ctrl is the ⌘ key).
+    let plain = ev.mods.cmd && !ev.mods.alt && !ev.mods.shift && !(ev.mods.ctrl && ev.mods.logo);
+    if plain && (ev.is_command('0') || tx.physical_key() == Some(rune::PhysicalKeyCode::Digit0)) && s.meeting().is_some() {
+        s.reset_timeline();
+        tx.instant();
+        return true;
     }
     if s.meeting().is_none() || ev.mods.cmd || s.text_field_open() {
         return false;
@@ -1372,33 +1512,98 @@ pub fn spec() -> AppSpec<App> {
     }
 }
 
-/// The app with its window's chrome, its « Fichier » menu and its global shortcuts; in the window,
-/// also its menu bar icon and the click on « Bilan prêt ».
-pub fn app() -> rune::App<App> {
+/// Rune's own words in French: the menu bar's Édition and Fenêtre menus and their items (and the
+/// same Cut, Copy, Paste and Select All in a text field's menu). `None` keeps Rune's English.
+pub fn rune_label(label: rune::Label<'_>) -> Option<String> {
+    use rune::Label;
+    let text = match label {
+        Label::Menu("Edit") => "Édition",
+        Label::Menu("Window") => "Fenêtre",
+        Label::Undo => "Annuler",
+        Label::Redo => "Rétablir",
+        Label::Cut => "Couper",
+        Label::Copy => "Copier",
+        Label::Paste => "Coller",
+        Label::SelectAll => "Tout sélectionner",
+        Label::Minimize => "Placer dans le Dock",
+        Label::Close => "Fermer",
+        _ => return None,
+    };
+    Some(text.into())
+}
+
+/// The app with its window's chrome, its menus (« Greffier », « Fichier », « Présentation »,
+/// Rune's « Édition » and « Fenêtre » in French) and its global shortcuts; in the window, also its
+/// menu bar icon, the click on « Bilan prêt » and, if `launch` serves, the command line's socket.
+/// Started in the background, it has no window nor Dock icon until it is opened (the menu bar's
+/// « Ouvrir », the Finder or the Dock, a second launch), and quits on its own once idle.
+pub fn app(launch: Launch) -> rune::App<App> {
+    // Before the window starts: Rune titles its menus then.
+    rune::set_labels(rune_label);
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
     let spec = spec();
     let import = rune::MenuItem::new("Importer…", |s: &mut App, tx: &mut rune::Tx| s.pick_import(tx)).id("import").menu("Fichier").key_equivalent("cmd+i".parse().expect("shortcut"));
+    // `--background` is ours: Rune gets the other arguments.
+    let rune_args = std::env::args().skip(1).filter(|a| a != "--background");
+    let idle_quit = idle_quit_delay();
+    // The timeline's whole meeting again, where ⌘0 shows. `on_key` sees ⌘0 first (on any
+    // keyboard layout): on a meeting page it takes it and the item stays out of it, so it runs
+    // once; elsewhere the item runs, and there is no timeline to change.
+    let whole = rune::MenuItem::new("Afficher toute la réunion", |s: &mut App, tx: &mut rune::Tx| {
+        s.reset_timeline();
+        tx.instant();
+    })
+    .id("whole-meeting")
+    .menu("Présentation")
+    .key_equivalent("cmd+0".parse().expect("shortcut"))
+    .keys_first();
     // Closing the window keeps the app (and the menu bar icon) running: ⌘Q quits it.
-    let app = rune::App::new(spec).chrome(chrome).menu_item(import).keep_running();
+    let mut app = rune::App::new(spec)
+        .init(move || if launch.background { init().in_background(idle_quit) } else { init() })
+        .args(rune_args)
+        .chrome(chrome)
+        .menu_item(import)
+        .menu_item(whole)
+        .keep_running()
+        .on_reopen(command_line::on_reopen)
+        .on_quit(|s: &mut App, _| s.listener = None);
+    if launch.background {
+        // No Dock icon nor activation until the window shows (`App::window_shown`); the Edit
+        // and Window menus, which a regular app gets by itself, then come with the app menu.
+        app = app.windowless().accessory().standard_menus();
+    }
     let handle = app.handle();
     let shared = handle.clone();
     let shared_for_clicks = handle.clone();
-    handle.update(move |s, _| {
+    handle.update(move |s, tx| {
         s.shortcuts = Some(Box::new(shared.clone()));
         s.handle = Some(shared);
         s.register_record_shortcut();
         if s.live {
             s.install_menu_bar();
+            // Once winit's and Rune's menus are in place (the first update runs after the
+            // window started).
+            s.install_app_menu();
             // A click on « Bilan prêt » opens the meeting, even if the window was closed.
-            // `h.open()` shows the window, restores it only if minimized and activates the app.
-            // Not `rune_notify::bring_to_front()`: it deminiaturizes a window that is not
-            // minimized, and AppKit then throws an exception that aborts the app (macOS 27).
+            // `show_window` (`h.open()`) shows the window, restores it only if minimized and
+            // activates the app. Not `rune_notify::bring_to_front()`: it deminiaturizes a window
+            // that is not minimized, and AppKit then throws an exception that aborts the app
+            // (macOS 27).
             let h = shared_for_clicks.clone();
             rune_notify::on_click(move |click| {
                 let Some(name) = click.get("folder").map(str::to_owned) else { return };
-                h.open();
-                h.update(move |s: &mut App, _| s.open_folder_named(&name));
+                h.update(move |s: &mut App, _| {
+                    s.show_window();
+                    s.open_folder_named(&name);
+                });
             });
+        }
+        if launch.serve {
+            s.listen(tx);
+        }
+        // Without a window nothing else wakes `poll`, which counts the idle time.
+        if launch.background {
+            tx.wake_after(Duration::from_millis(100));
         }
     });
     app
