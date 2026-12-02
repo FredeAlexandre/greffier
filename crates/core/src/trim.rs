@@ -2,13 +2,19 @@
 //! track, and cutting off what follows.
 //!
 //! [`meeting_end`] reads the level of the "Mac audio only" track (the other participants): the
-//! meeting is the last long burst of activity there, with the short bursts that follow it
-//! closely (a goodbye, the leave chime), and then a long silence. A short sound far into that
-//! silence (a notification hours later, a system sound, a short clip) is not the meeting: it
-//! neither ends it nor breaks the silence after it. The microphone track guards the cut: if the
-//! user is still heard speaking in the part that would go (an in-person meeting, a talk after the
-//! call), no end is proposed. Cutting meeting content is much worse than keeping a few minutes
-//! too many, which the user can trim by hand.
+//! meeting is the last long burst of activity there, with the bursts that follow it closely
+//! enough (a goodbye, the leave chime, a short wrap-up after a break), and then a long silence. A
+//! short sound far into that silence (a notification hours later, a system sound, a short clip)
+//! is not the meeting: it neither ends it nor breaks the silence after it.
+//!
+//! The microphone track speaks for the user. Their speech right after the others' last word (the
+//! user's closing words) extends the end; speech that goes on too long after it, or a lot of it
+//! later, means the meeting may go on in the room: no end is proposed. Speech is told from the
+//! room and the keyboard by the user's own voice, as the microphone heard it during the meeting:
+//! loud enough compared with it, and dense over seconds, where typing is spiky (see
+//! [`EndDetection`] and ADR 0007 for the values and their limits). Cutting meeting content is
+//! much worse than keeping a few minutes too many, which the user can trim by hand: in doubt,
+//! a later end or none.
 
 /// The parameters of [`meeting_end`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,22 +40,52 @@ pub struct EndDetection {
     /// The activity, in seconds, that tells a few words (a goodbye) from a notification, which
     /// lasts a second or two.
     pub voice_active: f64,
+    /// A burst holding at least [`EndDetection::wrap_up_active`] of activity belongs to the
+    /// meeting up to this far after its last sound, in seconds: a short wrap-up after a break.
+    pub wrap_up_gap: f64,
+    /// The activity, in seconds, of a wrap-up: clearly more than any notification or ringtone
+    /// (1 to 10 s), less than half a minute of conversation (about three quarters active).
+    pub wrap_up_active: f64,
     /// Kept after the meeting's last sound, in seconds, so the last words are not cut.
     pub margin: f64,
     /// An end that would keep less than this, in seconds, is not proposed: too little to be sure
     /// it was the meeting, and trimming there would throw almost everything away.
     pub min_kept: f64,
-    /// A microphone window this far above the microphone's noise floor, in dB, is active: a voice
-    /// close to the Mac, not the room.
+    /// A microphone window below this, in dBFS, is digital silence (a microphone not in use, a
+    /// headset taking over): it is neither the room nor the voice.
+    pub digital_silence: f32,
+    /// A microphone window is speech only this far above the microphone's noise floor at least,
+    /// in dB: above the room's own ups and downs.
     pub microphone_rise: f32,
+    /// A microphone window is speech when it comes within this many dB of the user's voice (the
+    /// loud end of what the microphone heard during the meeting). Measured on real meetings, the
+    /// speech windows that loud fill 54 to 73 % of their bursts.
+    pub voice_margin: f32,
+    /// Without the user's voice to measure (a microphone silent during the meeting), it is taken
+    /// this many dB over the noise floor.
+    pub assumed_voice_rise: f32,
     /// Microphone sounds less than this apart, in seconds, make one burst: the pauses of speech.
     pub microphone_pause: f64,
-    /// A microphone burst is speech once it holds this much activity, in seconds: a key pressed,
-    /// a cough or a short burst of typing holds less.
+    /// A microphone burst is speech once it holds this much activity, in seconds: a sentence;
+    /// a key, a cough or a short flurry of keys holds less.
     pub microphone_sustained: f64,
-    /// When the part that would be cut holds this much microphone speech, in seconds, the user
-    /// is still talking after the call (or the meeting is in person): no end is proposed.
+    /// A microphone burst is speech only if its active windows fill at least this share of it:
+    /// speech is dense over seconds (54 to 73 % on real meetings), typing spiky (a keystroke in
+    /// about a third of the windows at 60 words a minute).
+    pub microphone_density: f64,
+    /// The user's speech starting less than this after the meeting's end, in seconds, extends
+    /// it, link by link: the user's closing words, as [`EndDetection::attach_gap`] for the others.
+    pub closing_gap: f64,
+    /// The user's closing words end at most this long after the others' last sound, in seconds;
+    /// speech going on further means the meeting may go on in the room: no end is proposed.
+    pub closing_reach: f64,
+    /// When the part that would be cut holds this much of the user's speech, in seconds, within
+    /// any [`EndDetection::microphone_span`], the meeting may go on in the room (an in-person
+    /// meeting, a talk after the call): no end is proposed.
     pub microphone_guard: f64,
+    /// The stretch, in seconds, over which [`EndDetection::microphone_guard`] is counted:
+    /// speech is continuous, the bits of the keyboard taken for it are scattered over hours.
+    pub microphone_span: f64,
 }
 
 impl Default for EndDetection {
@@ -62,12 +98,21 @@ impl Default for EndDetection {
             attach_gap: 120.0,
             voice_attach_gap: 240.0,
             voice_active: 5.0,
+            wrap_up_gap: 600.0,
+            wrap_up_active: 12.0,
             margin: 5.0,
             min_kept: 60.0,
-            microphone_rise: 20.0,
+            digital_silence: -100.0,
+            microphone_rise: 6.0,
+            voice_margin: 12.0,
+            assumed_voice_rise: 20.0,
             microphone_pause: 1.0,
-            microphone_sustained: 3.0,
-            microphone_guard: 60.0,
+            microphone_sustained: 4.0,
+            microphone_density: 0.5,
+            closing_gap: 120.0,
+            closing_reach: 240.0,
+            microphone_guard: 90.0,
+            microphone_span: 300.0,
         }
     }
 }
@@ -81,6 +126,13 @@ struct Burst {
     first: usize,
     last: usize,
     active: usize,
+}
+
+impl Burst {
+    /// The share of its windows that are active.
+    fn density(&self) -> f64 {
+        self.active as f64 / (self.last - self.first + 1) as f64
+    }
 }
 
 /// The bursts of the windows `active` says are active, sounds at most `max_gap` windows apart
@@ -103,14 +155,18 @@ fn bursts(n: usize, active: impl Fn(usize) -> bool, max_gap: usize) -> Vec<Burst
 /// Mac-audio track and of the microphone track (one level in dBFS per `window` seconds; the
 /// microphone's may be empty, without such a track).
 ///
-/// The meeting's activity is the last burst of the Mac audio that is surely the meeting
+/// The others' part of the meeting is the last burst of the Mac audio that is surely the meeting
 /// ([`EndDetection::min_active`]), with the bursts that follow it closely enough
-/// ([`EndDetection::attach_gap`], [`EndDetection::voice_attach_gap`]). The end is its last sound
-/// plus the margin, if at least [`EndDetection::min_silence`] follows it, sounds farther away
-/// aside. `None` when the meeting goes on to the end, when the silence after it is too short,
-/// when no burst is surely the meeting (an in-person meeting, with a silent Mac audio), when the
-/// end would keep less than [`EndDetection::min_kept`], or when the microphone still hears the
-/// user speak in the part that would go ([`EndDetection::microphone_guard`]).
+/// ([`EndDetection::attach_gap`], [`EndDetection::voice_attach_gap`],
+/// [`EndDetection::wrap_up_gap`]). The user's speech that follows it closely extends it
+/// ([`EndDetection::closing_gap`]). The end is the last sound plus the margin, if at least
+/// [`EndDetection::min_silence`] follows it, sounds farther away aside.
+///
+/// `None` when the meeting goes on to the end, when the silence after it is too short, when no
+/// burst is surely the meeting (an in-person meeting, with a silent Mac audio), when the end would
+/// keep less than [`EndDetection::min_kept`], or when the user is heard speaking too long after
+/// the others ([`EndDetection::closing_reach`]) or too much in the part that would go
+/// ([`EndDetection::microphone_guard`]).
 pub fn meeting_end(mac_audio: &[f32], microphone: &[f32], window: f64, params: &EndDetection) -> Option<f64> {
     if mac_audio.is_empty() || window <= 0.0 {
         return None;
@@ -122,12 +178,27 @@ pub fn meeting_end(mac_audio: &[f32], microphone: &[f32], window: f64, params: &
     let mut last = all[anchor].last;
     for b in &all[anchor + 1..] {
         let gap = b.first - last;
-        let voice = b.active >= windows(params.voice_active);
-        if gap <= windows(params.attach_gap) || (voice && gap <= windows(params.voice_attach_gap)) {
+        let reaches = |gap_s: f64, active_s: f64| gap <= windows(gap_s) && b.active >= windows(active_s);
+        if reaches(params.attach_gap, 0.0) || reaches(params.voice_attach_gap, params.voice_active) || reaches(params.wrap_up_gap, params.wrap_up_active) {
             last = b.last;
         } else {
             // The bursts after it are farther still: noise in the silence.
             break;
+        }
+    }
+    // The user's closing words.
+    let speech = Speech::of(microphone, last + 1, params, window);
+    let others_end = last;
+    for b in &speech.bursts {
+        if b.last <= last {
+            continue;
+        }
+        if b.first > last + windows(params.closing_gap) {
+            break;
+        }
+        last = b.last;
+        if last - others_end > windows(params.closing_reach) {
+            return None;
         }
     }
     let end = (last + 1) as f64 * window;
@@ -135,27 +206,64 @@ pub fn meeting_end(mac_audio: &[f32], microphone: &[f32], window: f64, params: &
     if total - end < params.min_silence || proposed < params.min_kept {
         return None;
     }
-    let cut_from = windows(proposed).min(microphone.len());
-    (microphone_speech(&microphone[cut_from..], noise_floor(microphone), window, params) < params.microphone_guard).then_some(proposed)
+    (speech.most_within(windows(proposed), windows(params.microphone_span)) < windows(params.microphone_guard)).then_some(proposed)
 }
 
-/// The microphone's noise floor: the level it stays above nine tenths of the time, in dBFS.
-fn noise_floor(microphone: &[f32]) -> f32 {
-    if microphone.is_empty() {
-        return f32::MIN;
+/// The user's speech on the microphone track: its bursts, in order.
+struct Speech {
+    bursts: Vec<Burst>,
+}
+
+impl Speech {
+    /// The speech in these microphone levels, the user's voice measured on the first `meeting`
+    /// windows (the meeting, as the Mac audio gives it).
+    ///
+    /// The noise floor is the level the microphone stays above nine tenths of the time, digital
+    /// silence aside; the user's voice, the level it stays under nineteen twentieths of the
+    /// meeting, digital silence aside ([`EndDetection::assumed_voice_rise`] over the floor
+    /// without enough of it). A window is active within [`EndDetection::voice_margin`] of the
+    /// voice, and [`EndDetection::microphone_rise`] over the floor at least; the bursts of active
+    /// windows that are long ([`EndDetection::microphone_sustained`]) and dense
+    /// ([`EndDetection::microphone_density`]) are speech.
+    fn of(microphone: &[f32], meeting: usize, params: &EndDetection, window: f64) -> Speech {
+        let heard = |levels: &[f32]| levels.iter().copied().filter(|&l| l >= params.digital_silence).collect::<Vec<f32>>();
+        let Some(floor) = percentile(heard(microphone), 0.10) else { return Speech { bursts: Vec::new() } };
+        let meeting = heard(&microphone[..meeting.min(microphone.len())]);
+        let voice = if (meeting.len() as f64) * window >= params.microphone_sustained { percentile(meeting, 0.95) } else { None };
+        let voice = voice.unwrap_or(floor + params.assumed_voice_rise);
+        let speech = (floor + params.microphone_rise).max(voice - params.voice_margin);
+        let sustained = (params.microphone_sustained / window).round() as usize;
+        let pause = (params.microphone_pause / window).round() as usize;
+        let bursts = bursts(microphone.len(), |i| microphone[i] >= speech, pause).into_iter().filter(|b| b.active >= sustained && b.density() >= params.microphone_density).collect();
+        Speech { bursts }
     }
-    let mut sorted = microphone.to_vec();
-    sorted.sort_by(f32::total_cmp);
-    sorted[sorted.len() / 10]
+
+    /// The most speech, in windows, within any `span` windows from window `from` on.
+    fn most_within(&self, from: usize, span: usize) -> usize {
+        let parts: Vec<(usize, usize, usize)> = self.bursts.iter().filter(|b| b.last >= from).map(|b| (b.first.max(from), b.last, b.active)).collect();
+        // A stretch starting at each burst's start holds the most there is from it on.
+        (0..parts.len())
+            .map(|i| {
+                let until = parts[i].0 + span;
+                parts[i..].iter().take_while(|p| p.0 < until).map(|&(first, last, active)| {
+                    // A burst running past the stretch counts for its share inside it.
+                    let length = last - first + 1;
+                    let inside = (until.min(last + 1) - first).min(length);
+                    active * inside / length
+                }).sum()
+            })
+            .max()
+            .unwrap_or(0)
+    }
 }
 
-/// The seconds of speech in these microphone levels: the active windows of the bursts that hold
-/// at least [`EndDetection::microphone_sustained`] of activity.
-fn microphone_speech(microphone: &[f32], floor: f32, window: f64, params: &EndDetection) -> f64 {
-    let rise = floor + params.microphone_rise;
-    let sustained = (params.microphone_sustained / window).round() as usize;
-    let pause = (params.microphone_pause / window).round() as usize;
-    bursts(microphone.len(), |i| microphone[i] > rise, pause).iter().filter(|b| b.active >= sustained).map(|b| b.active as f64 * window).sum()
+/// The value `levels` stay above a `share` of the time; `None` without levels.
+fn percentile(mut levels: Vec<f32>, share: f64) -> Option<f32> {
+    if levels.is_empty() {
+        return None;
+    }
+    levels.sort_by(f32::total_cmp);
+    Some(levels[((levels.len() as f64 * share) as usize).min(levels.len() - 1)])
 }
 
 // --- The trim proposal, before processing --------------------------------------------------------

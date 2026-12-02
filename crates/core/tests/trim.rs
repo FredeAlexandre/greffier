@@ -249,6 +249,203 @@ fn a_few_words_said_after_the_call_do_not_hold_the_end() {
     assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0);
 }
 
+// The cases of the fourth QA pass: the user's closing words, a wrap-up after a pause, and
+// microphones as they are (loud typing, a quiet voice, an open space, a mic switched mid-way).
+
+/// A deterministic pseudo-random sequence (xorshift), for fixtures that look like real levels.
+struct Noise(u64);
+
+impl Noise {
+    /// A number in `0.0..1.0`.
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    /// A number in `a..b`.
+    fn between(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.next()
+    }
+}
+
+/// `seconds` of a voice `rise` dB over a room at `room` (± 3 dB from word to word), with the
+/// pauses and dips of speech: 1.5 s of voice, a fifth of its windows 8 dB lower (consonants,
+/// a softer word), then 0.5 s of the room.
+fn voice_over(room: f32, rise: f32, seconds: f64, seed: u64) -> Vec<f32> {
+    let mut noise = Noise(seed | 1);
+    let n = (seconds / WINDOW).round() as usize;
+    (0..n)
+        .map(|i| match i % 20 {
+            15.. => room + noise.between(0.0, 2.0),
+            _ if noise.next() < 0.2 => room + rise - 8.0 + noise.between(-3.0, 3.0),
+            _ => room + rise + noise.between(-3.0, 3.0),
+        })
+        .collect()
+}
+
+/// `seconds` of the microphone during solo work, as it is: the room at `room` (± 1 dB), and runs
+/// of dense typing (5 to 20 s, a keystroke in about a third of the windows, at 20 to 30 dB over
+/// the room, as fast typing at 60 words a minute gives with 100 ms windows) between pauses of 2 to
+/// 30 s; and every 4 minutes a 3 s flurry of keys at a steady 25 dB over the room.
+fn typing(room: f32, seconds: f64, seed: u64) -> Vec<f32> {
+    let mut noise = Noise(seed | 1);
+    let n = (seconds / WINDOW).round() as usize;
+    let mut v = Vec::with_capacity(n);
+    while v.len() < n {
+        let run = (noise.between(5.0, 20.0) / WINDOW as f32) as usize;
+        v.extend((0..run).map(|_| if noise.next() < 0.35 { room + noise.between(20.0, 30.0) } else { room + noise.between(0.0, 3.0) }));
+        let pause = (noise.between(2.0, 30.0) / WINDOW as f32) as usize;
+        v.extend((0..pause).map(|_| room + noise.between(-1.0, 1.0)));
+    }
+    v.truncate(n);
+    let (period, flurry) = ((240.0 / WINDOW) as usize, (3.0 / WINDOW) as usize);
+    for start in (period / 2..n).step_by(period) {
+        for l in v.iter_mut().skip(start).take(flurry) {
+            *l = room + 25.0;
+        }
+    }
+    v
+}
+
+/// An open space: the room at −45 dBFS, colleagues talking a few metres away (bursts 4 to 7 dB
+/// over it), and typing.
+const OPEN_SPACE: f32 = -45.0;
+
+fn open_space(seconds: f64, seed: u64) -> Vec<f32> {
+    let mut noise = Noise(seed | 1);
+    let mut v = typing(OPEN_SPACE, seconds, seed);
+    let mut i = 0;
+    while i < v.len() {
+        let gap = (noise.between(5.0, 40.0) / WINDOW as f32) as usize;
+        let talk = (noise.between(2.0, 8.0) / WINDOW as f32) as usize;
+        for l in v.iter_mut().skip(i + gap).take(talk) {
+            *l = l.max(OPEN_SPACE + noise.between(4.0, 7.0));
+        }
+        i += gap + talk;
+    }
+    v
+}
+
+/// An end is proposed after the call, which ends at `call_end` seconds, and at most a closing
+/// gap later: typing as loud and dense as speech right after the call (a flurry of keys) may be
+/// taken for the user's closing words, which only keeps a little more.
+fn assert_proposed_after(found: Option<f64>, call_end: f64) {
+    let p = EndDetection::default();
+    let found = found.unwrap_or_else(|| panic!("no end found, the call ends at {call_end} s"));
+    assert!((call_end..=call_end + p.closing_gap + p.margin + 10.0).contains(&found), "end found at {found} s, the call ends at {call_end} s");
+}
+
+/// The end is `None`, or keeps everything up to `kept` seconds: never a cut of meeting content.
+fn assert_keeps(found: Option<f64>, kept: f64) {
+    assert!(found.is_none_or(|e| e >= kept), "end proposed at {found:?} s, cutting what goes on to {kept} s");
+}
+
+#[test]
+fn the_users_closing_words_after_the_others_last_word_are_kept() {
+    // The others' last word at 1500 s, then the user speaks alone for 10 to 55 s.
+    for talk in [10.0, 30.0, 55.0] {
+        let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+        let microphone = concat(&[voice(1500.0), voice(talk), level(ROOM, 3600.0 - talk)]);
+        assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0 + talk);
+    }
+}
+
+#[test]
+fn the_users_closing_words_after_a_short_pause_extend_the_end_link_by_link() {
+    // A minute of silence after the call, then 20 s of the user, 40 s of silence, 15 s more.
+    let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+    let microphone = concat(&[voice(1500.0), level(ROOM, 60.0), voice(20.0), level(ROOM, 40.0), voice(15.0), level(ROOM, 3465.0)]);
+    assert_near(end_with_microphone(&mac_audio, &microphone), 1635.0);
+}
+
+#[test]
+fn hours_of_dense_typing_after_the_call_do_not_hold_the_end() {
+    // The 24/11 case with the keyboard as it sounds: the call ends at 25:13, then two hours of
+    // fast typing and key flurries, at 20 to 30 dB over the room.
+    let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
+    for seed in [1, 2, 3] {
+        let microphone = concat(&[voice(1513.0), typing(ROOM, 2.0 * 3600.0, seed)]);
+        assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
+    }
+}
+
+#[test]
+fn in_an_open_space_the_colleagues_and_the_keyboard_do_not_hold_the_end() {
+    // A room at −45 dBFS, the user's voice 20 dB over it during the call; after it, colleagues a
+    // few metres away and typing.
+    let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
+    let microphone = concat(&[voice_over(OPEN_SPACE, 20.0, 1513.0, 4), open_space(2.0 * 3600.0, 5)]);
+    assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
+}
+
+#[test]
+fn in_an_open_space_a_talk_after_the_call_is_not_cut() {
+    let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+    let microphone = concat(&[voice_over(OPEN_SPACE, 20.0, 1500.0, 6), voice_over(OPEN_SPACE, 18.0, 600.0, 7), open_space(3000.0, 8)]);
+    assert_keeps(end_with_microphone(&mac_audio, &microphone), 2100.0);
+}
+
+#[test]
+fn with_a_quiet_microphone_an_in_person_meeting_is_not_cut_after_a_clip() {
+    // The voices only 12 to 18 dB over a noisy room; the Mac audio silent but for a 90 s clip at
+    // 10 minutes.
+    for rise in [12.0, 15.0, 18.0] {
+        let mac_audio = concat(&[level(SILENCE, 600.0), level(-28.0, 90.0), level(SILENCE, 3000.0)]);
+        let microphone = voice_over(-50.0, rise, 3690.0, 9);
+        assert_keeps(end_with_microphone(&mac_audio, &microphone), 3690.0);
+    }
+}
+
+#[test]
+fn with_a_quiet_microphone_a_presentation_before_a_short_goodbye_is_not_cut() {
+    // A 25-minute call, then the user presents alone for 10 minutes (the others silent), then a
+    // 3 s goodbye from them.
+    for rise in [12.0, 18.0] {
+        let mac_audio = concat(&[speech(1500.0), level(SILENCE, 600.0), level(-30.0, 3.0), level(SILENCE, 3600.0)]);
+        let microphone = concat(&[voice_over(-50.0, rise, 2100.0, 10), level(-50.0, 3603.0)]);
+        assert_keeps(end_with_microphone(&mac_audio, &microphone), 2103.0);
+    }
+}
+
+#[test]
+fn with_a_quiet_microphone_a_talk_after_the_call_is_not_cut() {
+    // The user goes on talking for 10 minutes after the call, 18 dB over the room.
+    let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+    let microphone = concat(&[voice_over(-50.0, 18.0, 1500.0, 11), voice_over(-50.0, 18.0, 600.0, 12), level(-50.0, 3000.0)]);
+    assert_keeps(end_with_microphone(&mac_audio, &microphone), 2100.0);
+}
+
+#[test]
+fn digital_silence_on_the_microphone_is_not_its_noise_floor() {
+    // AirPods for the first 15 minutes of the call (the Mac's microphone track is digital
+    // silence), then the built-in microphone: the room and the keyboard after the call.
+    let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
+    let microphone = concat(&[level(SILENCE, 900.0), voice(613.0), typing(ROOM, 2.0 * 3600.0, 13)]);
+    assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
+    // With the microphone silent through the whole call, the room after it is no speech either.
+    let microphone = concat(&[level(SILENCE, 1513.0), typing(ROOM, 2.0 * 3600.0, 14)]);
+    assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
+}
+
+#[test]
+fn a_short_wrap_up_after_a_long_pause_belongs_to_the_meeting() {
+    // A 20-minute call, a 5-minute pause, then 30 to 40 s of call.
+    for wrap_up in [30.0, 35.0, 40.0] {
+        let levels = concat(&[speech(1200.0), level(SILENCE, 300.0), speech(wrap_up), level(SILENCE, 3600.0)]);
+        assert_near(end(&levels), 1500.0 + wrap_up);
+    }
+}
+
+#[test]
+fn a_ringtone_a_few_minutes_after_the_call_is_still_not_the_meeting() {
+    // An 8 s ringtone, and a 10 s one, five to nine minutes after the call.
+    for (after, ring) in [(300.0, 8.0), (540.0, 10.0)] {
+        let levels = concat(&[speech(1200.0), level(SILENCE, after), level(-26.0, ring), level(SILENCE, 3600.0)]);
+        assert_near(end(&levels), 1200.0);
+    }
+}
+
 // --- The proposal before processing, and the trim ---------------------------------------------
 
 use std::path::{Path, PathBuf};
