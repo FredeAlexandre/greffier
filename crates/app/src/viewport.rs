@@ -135,15 +135,16 @@ impl Viewport {
     }
 
     /// The instants to label on the ruler of a band `w` points wide, and their step in seconds.
-    /// The whole meeting keeps its ruler from before zooming: steps of 5, 10 or 30 minutes, its
-    /// labels from one step in, while more than 0.3 of a step clear of the end. Zoomed in, the step shrinks with the
+    /// The whole meeting keeps its ruler from before zooming: steps of 5, 10 or 30 minutes (or
+    /// longer, in a band too narrow for them: [`whole_step`]), its labels from one step in, while
+    /// more than 0.3 of a step clear of the end. Zoomed in, the step shrinks with the
     /// visible span ([`step`]) down to a second, and every label, drawn from [`label_lead`] left
     /// of its instant, lies whole on the band.
     pub fn ticks(&self, duration: f64, w: f32) -> (f64, Vec<f64>) {
         let (start, span) = self.range(duration);
         let mut out = Vec::new();
         if self.is_full(duration) {
-            let step = whole_step(duration);
+            let step = whole_step(duration, w);
             let mut t = step;
             while t < duration - step * 0.3 {
                 out.push(t);
@@ -213,15 +214,21 @@ pub fn label_lead(_step: f64) -> f32 {
     19.0
 }
 
-/// The ruler's step for the whole of a meeting of `duration` seconds.
-fn whole_step(duration: f64) -> f64 {
-    if duration > 5400.0 {
+/// The ruler's step for the whole of a meeting of `duration` seconds, in a band `w` points wide:
+/// 5 minutes up to half an hour, 10 minutes up to an hour and a half, 30 minutes beyond, as
+/// before zooming existed; but never so short that labels stand closer than a label's width and
+/// a [`LABEL_GAP`] (the narrowest window holds a 1 h 30 meeting's 10-minute labels 56 points
+/// apart): then the next of 10 minutes, 30 minutes, an hour or two.
+fn whole_step(duration: f64, w: f32) -> f64 {
+    let usual = if duration > 5400.0 {
         1800.0
     } else if duration > 1800.0 {
         600.0
     } else {
         300.0
-    }
+    };
+    let least = f64::from(label_width(usual)) + LABEL_GAP;
+    [300.0, 600.0, 1800.0, 3600.0, 7200.0].into_iter().filter(|&s| s >= usual).find(|&s| s / duration.max(1.0) * f64::from(w.max(1.0)) >= least).unwrap_or(7200.0)
 }
 
 /// The ruler's step for `span` visible seconds of a meeting of `duration` seconds, in a band `w`
@@ -230,8 +237,8 @@ fn whole_step(duration: f64) -> f64 {
 /// [`LABEL_GAP`]. Zooming in from the whole meeting thus keeps its step at first, and the band
 /// always shows at least three labels.
 fn step(span: f64, duration: f64, w: f32) -> f64 {
+    let whole = whole_step(duration, w);
     let w = f64::from(w.max(1.0));
-    let whole = whole_step(duration);
     let whole_apart = whole / duration.max(1.0) * w;
     STEPS
         .into_iter()
@@ -532,7 +539,7 @@ mod tests {
             for w in [500.0, 884.0, 1400.0] {
                 let mut v = Viewport::default();
                 v.zoom_at(1.02, w / 2.0, d, w);
-                assert_eq!(v.ticks(d, w).0, whole_step(d), "{d} s in {w} points");
+                assert_eq!(v.ticks(d, w).0, whole_step(d, w), "{d} s in {w} points");
             }
         }
     }

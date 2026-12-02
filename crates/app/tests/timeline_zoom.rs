@@ -707,3 +707,28 @@ fn the_whole_view_keeps_a_marker_set_just_past_the_end() {
 
     assert!(shown(&rt, "mk0"), "the marker past the end is still drawn on the whole view");
 }
+
+#[test]
+fn in_the_narrowest_window_the_whole_meetings_ruler_keeps_its_labels_apart() {
+    // 980 points, the window's least width, on every processed meeting (1 h 26 to 2 h 34, and
+    // two of them made 1 h 30 long, the longest with steps of 10 minutes before): 12 points
+    // between labels at least, as on the zoomed ruler.
+    let mut meetings = greffier_core::demo::meetings();
+    for (m, d) in meetings.iter_mut().filter(|m| m.status == Status::Done).zip([5400.0, 5399.0]) {
+        m.duration = d;
+    }
+    let mut rt = app_sized(core_with(meetings), (980.0, 640.0));
+    let ids: Vec<_> = state(&mut rt, |s| s.core.meetings().iter().filter(|m| m.status == Status::Done).map(|m| m.id).collect());
+    assert!(ids.len() > 3);
+    for id in ids {
+        rt.update(move |s, _| s.open_at(id, 0.0));
+        settle(&mut rt);
+        let labels = ruler_labels(&rt);
+        let d = state(&mut rt, |s| s.meeting().unwrap().duration);
+        assert!(!labels.is_empty(), "{d} s: a ruler");
+        for pair in labels.windows(2) {
+            let gap = pair[1][0] - (pair[0][0] + pair[0][2]);
+            assert!(gap >= 12.0, "{d} s: labels {gap} points apart: {labels:?}");
+        }
+    }
+}

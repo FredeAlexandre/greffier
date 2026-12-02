@@ -18,7 +18,12 @@ pub const SIZE: (f32, f32) = (1360.0, 860.0);
 
 /// A runtime on the app driven by `core`, its first frame built.
 pub fn app_on(core: Greffier) -> Runtime<App> {
-    let mut rt = rune::App::new(greffier::spec()).init(move || App::with_core(core)).headless_runtime(SIZE, Env::new(false, 1.0));
+    app_sized(core, SIZE)
+}
+
+/// [`app_on`], in a window of this size.
+pub fn app_sized(core: Greffier, size: (f32, f32)) -> Runtime<App> {
+    let mut rt = rune::App::new(greffier::spec()).init(move || App::with_core(core)).headless_runtime(size, Env::new(false, 1.0));
     rt.frame(0.0);
     rt
 }
