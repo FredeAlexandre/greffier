@@ -5,8 +5,10 @@
 //! They need the "Screen & System Audio Recording" and "Microphone" permissions for the app that
 //! runs them (Terminal, the IDE: macOS asks the app at the top of the process tree), and ffprobe /
 //! ffmpeg (`brew install ffmpeg`): without ffprobe they are skipped, without a permission they
-//! fail and say which one to grant. They record the main screen and the microphone, and one of
-//! them plays a short tone on the Mac's output.
+//! fail and say which one to grant. They record the active screen and the microphone, one of them
+//! plays a short tone on the Mac's output, and with two screens or more one opens a window on each
+//! screen, one after the other, to check that the recording follows the focus. Run them in the VM
+//! (`docs/agents/isolation.md`): they take the screen, the sound and the focus.
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
@@ -14,12 +16,13 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use greffier_capture::following::FOCUS_DEBOUNCE;
 use greffier_capture::sleep::KeepAwake;
 use greffier_capture::writer::FRAGMENT_INTERVAL;
-use greffier_capture::MacCapture;
+use greffier_capture::{MacCapture, frame_size};
 use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, Sources};
 use greffier_core::{Command as CoreCommand, Greffier};
-use objc2_core_graphics::{CGDisplayPixelsHigh, CGDisplayPixelsWide, CGMainDisplayID};
+use objc2_core_graphics::{CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGGetActiveDisplayList, CGMainDisplayID};
 use serde_json::Value;
 
 /// How long each recording lasts.
@@ -52,16 +55,12 @@ fn a_recording_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
     let v = video[0];
     assert_eq!(v["codec_name"], "h264", "{v:#?}");
 
-    // The main screen, fitted in 1920 × 1080, aspect ratio kept, even dimensions.
+    // The largest connected screen, fitted in 1920 × 1080 (aspect ratio kept, even dimensions:
+    // the unit tests of `frame_size` and `image_size`), whatever screen it starts on.
     let (w, h) = (int(&v["width"]), int(&v["height"]));
-    let main = CGMainDisplayID();
-    let (sw, sh) = (CGDisplayPixelsWide(main) as f64, CGDisplayPixelsHigh(main) as f64);
     assert!(w <= 1920 && h <= 1080, "{w}×{h} does not fit in 1920×1080");
     assert!(w % 2 == 0 && h % 2 == 0, "{w}×{h}: odd dimension");
-    let (ratio, screen_ratio) = (w as f64 / h as f64, sw / sh);
-    assert!((ratio / screen_ratio - 1.0).abs() < 0.005, "{w}×{h} (ratio {ratio:.4}) does not keep the screen's {sw}×{sh} (ratio {screen_ratio:.4})");
-    let fills = w >= 1918 || h >= 1078 || (w as f64 - sw).abs() <= 1.0;
-    assert!(fills, "{w}×{h}: smaller than needed to fit the {sw}×{sh} screen in 1080p");
+    assert_eq!((w as usize, h as usize), expected_frame(), "not the largest screen's size");
 
     // 30 fps, constant: as many frames as 30 per second of video.
     assert_eq!(v["r_frame_rate"], "30/1", "{v:#?}");
@@ -133,6 +132,89 @@ fn the_mac_audio_goes_to_the_mix_and_to_its_own_track_only() {
         responsible_app()
     );
     assert!(mix > -40.0, "the mix (first track) is silent ({mix} dB) while the Mac audio track carries the tone ({mac_audio} dB)");
+}
+
+#[test]
+#[ignore = "real Mac: records the screen and the microphone, opens windows that take the focus (cargo xtask smoke)"]
+fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() {
+    let Some(ffprobe) = program("ffprobe") else { return skip("ffprobe not found (brew install ffmpeg)") };
+    let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
+    let screens = connected_screens();
+    let main = CGMainDisplayID();
+    let Some(&other) = screens.iter().find(|s| **s != main) else { return skip("a single screen: nothing to follow") };
+    let _one = one_capture();
+    require_permissions(Sources::default());
+    let temp = TempDir::new("following");
+    let file = temp.0.join("recording.mp4");
+
+    // A window takes the focus on the main screen, the recording starts there; then a window
+    // takes it on the other screen and keeps it well past the debounce (the helper takes up to a
+    // second to show its window).
+    let (on_main, on_other) = (1.5, FOCUS_DEBOUNCE.as_secs_f64() + 4.0);
+    let _main_window = FocusWindow::open(main, on_main + on_other + 5.0);
+    std::thread::sleep(Duration::from_secs(2));
+    let mut capture = MacCapture::new();
+    capture.start(CaptureRequest { file: file.clone(), sources: Sources::default() }).unwrap_or_else(|e| panic!("the capture does not start: {e}"));
+    let start = Instant::now();
+    let mut other_window = None;
+    let mut moved_at = 0.0;
+    while start.elapsed().as_secs_f64() < on_main + on_other {
+        if other_window.is_none() && start.elapsed().as_secs_f64() >= on_main {
+            moved_at = start.elapsed().as_secs_f64();
+            other_window = Some(FocusWindow::open(other, on_other + 5.0));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if let Some(e) = capture.poll(0.1).error {
+            panic!("{e}");
+        }
+    }
+    let returned = capture.stop().unwrap_or_else(|e| panic!("the capture does not stop: {e}"));
+
+    // The frame size: the largest screen's, set at the start.
+    let expected = expected_frame();
+    let probe = probe(&ffprobe, &file);
+    let streams = probe["streams"].as_array().expect("streams");
+    let video = streams.iter().find(|s| s["codec_type"] == "video").expect("a video track");
+    assert_eq!((int(&video["width"]) as usize, int(&video["height"]) as usize), expected, "the video track is not the largest screen's size");
+
+    // The audio tracks last as long as the video: they kept flowing through the switch.
+    let video_duration = number(&video["duration"]);
+    assert!((returned - video_duration).abs() < 0.3, "stop() announced {returned:.2} s, the video lasts {video_duration:.2} s");
+    let audio: Vec<&Value> = streams.iter().filter(|s| s["codec_type"] == "audio").collect();
+    assert_eq!(audio.len(), 3, "three audio tracks: {streams:#?}");
+    for a in audio {
+        let d = number(&a["duration"]);
+        assert!((d - video_duration).abs() < 0.3, "audio track {} lasts {d:.2} s, the video {video_duration:.2} s", a["index"]);
+    }
+
+    // Each screen is fitted in that frame: black bars on two sides if its aspect ratio differs,
+    // never stretched. Before the move, the main screen; at the end, the other one.
+    let (w, h) = expected;
+    let (main_bars, other_bars) = (bars(main, expected), bars(other, expected));
+    eprintln!("frame {w}×{h}; bars (left and right, top and bottom): main screen {main_bars:?}, other screen {other_bars:?}; focus moved at {moved_at:.1} s");
+    if main_bars.0.max(main_bars.1) < 8 && other_bars.0.max(other_bars.1) < 8 {
+        return skip("the screens have the frame's aspect ratio: no bars to see the switch by");
+    }
+    let end = video_duration - 0.5;
+    assert!(end > moved_at + FOCUS_DEBOUNCE.as_secs_f64() + 2.0, "the recording ends too early to show the other screen");
+    let before = gray_frame(&ffmpeg, &file, (moved_at - 0.5).max(0.2), expected);
+    let after = gray_frame(&ffmpeg, &file, end, expected);
+    for (name, frame, own, theirs) in [("before the move (main screen)", &before, main_bars, other_bars), ("at the end (other screen)", &after, other_bars, main_bars)] {
+        let (own_band, their_band) = (brightest_in_bars(frame, expected, own), brightest_in_bars(frame, expected, theirs));
+        eprintln!("{name}: brightest pixel in its own bars {own_band:?}, in the other screen's {their_band:?}");
+        if let Some(b) = own_band {
+            assert!(b <= 20, "{name}: the bars of the screen that should be shown are not black (brightest pixel {b}): wrong screen, or stretched");
+        }
+        // Where only the other screen has bars, this one has picture: proof of which one it is.
+        if own_band.is_none()
+            && let Some(b) = their_band
+        {
+            assert!(b > 20, "{name}: black where the screen should fill the frame (brightest pixel {b}): the other screen is still shown");
+        }
+    }
+    // Between the bars, the picture: even a dark screen has some text on it.
+    let lit = after.iter().filter(|p| **p > 20).count();
+    assert!(lit > w * h / 100, "at {end:.1} s the frame is almost all black ({lit} lit pixels): the other screen's picture is missing");
 }
 
 #[test]
@@ -299,12 +381,95 @@ fn max_volume(ffmpeg: &Path, file: &Path, index: usize) -> f64 {
         .unwrap_or_else(|| panic!("no level for audio track {index}:\n{log}"))
 }
 
+/// The brightest pixel inside `bars` (left and right, top and bottom), 2 px from their inner edge
+/// for the scaler's blur; `None` if the screen has no bars (under 8 px).
+fn brightest_in_bars(frame: &[u8], (w, h): (usize, usize), (bar_x, bar_y): (usize, usize)) -> Option<u8> {
+    if bar_x.max(bar_y) < 8 {
+        return None;
+    }
+    let band: Vec<u8> = if bar_y >= bar_x {
+        frame[..(bar_y - 2) * w].iter().chain(&frame[(h - bar_y + 2) * w..]).copied().collect()
+    } else {
+        frame.chunks(w).flat_map(|row| row[..bar_x - 2].iter().chain(&row[w - bar_x + 2..])).copied().collect()
+    };
+    band.into_iter().max()
+}
+
+/// The frame at `seconds`, in 8-bit gray, row by row.
+fn gray_frame(ffmpeg: &Path, file: &Path, seconds: f64, (w, h): (usize, usize)) -> Vec<u8> {
+    let out = Command::new(ffmpeg).args(["-v", "error", "-ss", &format!("{seconds:.3}"), "-i"]).arg(file).args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]).output().expect("ffmpeg");
+    assert_eq!(out.stdout.len(), w * h, "frame at {seconds:.2} s: {}", String::from_utf8_lossy(&out.stderr));
+    out.stdout
+}
+
 fn number(v: &Value) -> f64 {
     v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_f64()).unwrap_or_else(|| panic!("not a number: {v}"))
 }
 
 fn int(v: &Value) -> i64 {
     v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or_else(|| panic!("not an integer: {v}"))
+}
+
+// --- Screens and focus ---
+
+/// The connected screens, the main one first.
+fn connected_screens() -> Vec<CGDirectDisplayID> {
+    let mut ids = [0; 16];
+    let mut count = 0;
+    let error = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    assert_eq!(error, CGError::Success, "CGGetActiveDisplayList");
+    ids[..count as usize].to_vec()
+}
+
+/// The frame size the capture should pick: the largest connected screen's.
+fn expected_frame() -> (usize, usize) {
+    let main = CGMainDisplayID();
+    let size = |id| (CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id));
+    let others: Vec<(usize, usize)> = connected_screens().into_iter().filter(|s| *s != main).map(size).collect();
+    frame_size(size(main), &others)
+}
+
+/// The black bars of `screen` fitted in a frame: (left and right, top and bottom), in pixels.
+fn bars(screen: CGDirectDisplayID, (w, h): (usize, usize)) -> (usize, usize) {
+    let b = CGDisplayBounds(screen);
+    let scale = (w as f64 / b.size.width).min(h as f64 / b.size.height);
+    (((w as f64 - b.size.width * scale) / 2.0) as usize, ((h as f64 - b.size.height * scale) / 2.0) as usize)
+}
+
+/// A white window in the middle of a screen, in front and with the focus, from a helper process
+/// (osascript running AppKit) that lives until dropped or for its given lifetime.
+struct FocusWindow(std::process::Child);
+
+/// The helper: its arguments are the window's frame in CoreGraphics's coordinates (from the top
+/// left of the main screen) and its lifetime in seconds.
+const FOCUS_WINDOW: &str = "function run(argv) {
+  ObjC.import('Cocoa');
+  const [x, y, w, h, seconds] = argv.map(Number);
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy(0);
+  const top = $.NSScreen.screens.objectAtIndex(0).frame.size.height;
+  const window = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(x, top - y - h, w, h), 15, 2, false);
+  window.backgroundColor = $.NSColor.whiteColor;
+  window.makeKeyAndOrderFront(null);
+  window.orderFrontRegardless;
+  app.activateIgnoringOtherApps(true);
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(seconds));
+}";
+
+impl FocusWindow {
+    fn open(screen: CGDirectDisplayID, seconds: f64) -> FocusWindow {
+        let b = CGDisplayBounds(screen);
+        let (w, h) = (b.size.width / 2.0, b.size.height / 2.0);
+        let frame = [b.origin.x + w / 2.0, b.origin.y + h / 2.0, w, h, seconds].map(|v| format!("{v:.0}"));
+        FocusWindow(Command::new("/usr/bin/osascript").args(["-l", "JavaScript", "-e", FOCUS_WINDOW]).args(frame).spawn().expect("osascript"))
+    }
+}
+
+impl Drop for FocusWindow {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 // --- Keep awake ---

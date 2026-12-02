@@ -20,6 +20,7 @@ objc2-core-media = "0.3"
 objc2-core-video = "0.3"
 objc2-core-audio-types = "0.3"
 objc2-core-graphics = "0.3"
+objc2-app-kit = "0.3"
 
 [dev-dependencies]
 # The smoke tests (tests/real_capture.rs) read ffprobe's JSON.
