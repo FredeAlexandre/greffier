@@ -53,8 +53,8 @@ use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFRunLoop, CFString, CFType, CGPoint, CGRect};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGEvent, CGGetActiveDisplayList, CGGetDisplaysWithPoint, CGMainDisplayID, CGPreflightScreenCaptureAccess,
-    CGRectMakeWithDictionaryRepresentation, CGRequestScreenCaptureAccess, CGWindowListCopyWindowInfo, CGWindowListOption, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
-    kCGWindowOwnerPID,
+    CGRectMakeWithDictionaryRepresentation, CGRequestScreenCaptureAccess, CGWindowListCopyWindowInfo, CGWindowListOption, kCGDisplayStreamYCbCrMatrix_ITU_R_709_2, kCGNullWindowID, kCGWindowAlpha,
+    kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerPID,
 };
 use objc2_core_media::{CMAudioFormatDescriptionGetStreamBasicDescription, CMBlockBuffer, CMSampleBuffer, CMTime};
 use objc2_core_video::{
@@ -811,7 +811,12 @@ impl Capture for MacCapture {
                 config.setHeight(2);
                 config.setMinimumFrameInterval(CMTime::new(1, 1));
             }
+            // NV12 in video range, BT.709: what the preview's conversion assumes ([`crate::preview`]).
+            // Left unset (the configuration's matrix is then null), ScreenCaptureKit already gave
+            // BT.709: the recordings made before it was set are tagged BT.709, video range. Set, so
+            // that the assumption cannot drift; the recording's colours are unchanged.
             config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+            config.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
             config.setShowsCursor(true);
             config.setQueueDepth(8);
             config.setCapturesAudio(sources.mac_audio);

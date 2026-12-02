@@ -3,8 +3,9 @@
 //! keeps the latest frame (one retain): it never converts anything.
 //!
 //! The frames are NV12 in video range (`420v`: a full-size luma plane, then a half-size plane of
-//! interleaved Cb and Cr), with ScreenCaptureKit's default BT.709 matrix. Nearest-neighbour
-//! sampling is enough for a picture a few hundred points wide.
+//! interleaved Cb and Cr) with the BT.709 matrix, both set on the stream's configuration
+//! (`mac.rs`; BT.709 is also ScreenCaptureKit's default). Nearest-neighbour sampling is enough for
+//! a picture a few hundred points wide.
 
 /// An NV12 frame's planes, as CoreVideo lays them out: each row may be followed by padding.
 pub struct Nv12<'a> {

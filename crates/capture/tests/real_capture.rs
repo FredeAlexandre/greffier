@@ -55,6 +55,8 @@ fn a_recording_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
     assert_eq!(video.len(), 1, "one video track: {streams:#?}");
     let v = video[0];
     assert_eq!(v["codec_name"], "h264", "{v:#?}");
+    // BT.709, video range: what the stream is set to, and what the preview converts from.
+    assert_eq!((&v["color_space"], &v["color_range"]), (&Value::from("bt709"), &Value::from("tv")), "{v:#?}");
 
     // The largest connected screen, fitted in 1920 × 1080 (aspect ratio kept, even dimensions:
     // the unit tests of `frame_size` and `image_size`), whatever screen it starts on.
