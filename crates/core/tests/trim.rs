@@ -728,7 +728,9 @@ fn processing_waits_for_the_trim_decision() {
     let refused = bench.greffier.execute(Command::Process(id)).unwrap_err();
     assert_eq!(refused, Rejection::Impossible(Reason::EndToConfirm));
     // The command line says it in English: the decision is the user's, in Greffier's window.
-    assert_eq!(refused.english(), "Greffier proposes an end for this meeting's recording: trim it or ignore the proposal in Greffier's window before processing");
+    // Both say what the card's buttons say: « Recadrer », « Garder tout ».
+    assert_eq!(refused.to_string(), "la fin de la réunion est à confirmer avant le traitement : recadre, ou garde tout");
+    assert_eq!(refused.english(), "Greffier proposes an end for this meeting's recording: trim it (\"Recadrer\") or keep it whole (\"Garder tout\") in Greffier's window before processing");
     assert_eq!(bench.greffier.execute(Command::Redo { meeting: id, stage: Stage::Transcription }).unwrap_err(), Rejection::Impossible(Reason::EndToConfirm));
     assert_eq!(bench.meeting(id).status, Status::ToProcess);
 }
