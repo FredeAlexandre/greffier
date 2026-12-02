@@ -186,10 +186,6 @@ pub fn pinch_zoom(delta: f32) -> f64 {
 
 /// The ruler's steps, in seconds: no two next to each other more than 2.5 times apart.
 const STEPS: [f64; 12] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0];
-/// From this step on, the ruler labels hours and minutes (H:MM), as the whole meeting does;
-/// below, hours, minutes and seconds, so that "1:14" across a few minutes is not read as 1 min
-/// 14 s.
-const MINUTES: f64 = 300.0;
 /// The least room, in points, between two ruler labels.
 const LABEL_GAP: f64 = 12.0;
 /// Zoomed in, labels stand at least this share of the band apart (unless the whole meeting's
@@ -197,29 +193,24 @@ const LABEL_GAP: f64 = 12.0;
 /// always holds three of them.
 const SPREAD: f64 = 3.0 * 2.5;
 
-/// Instant `t` as the ruler labels it at `step`: H:MM from [`MINUTES`] on, else H:MM:SS.
-pub fn label(t: f64, step: f64) -> String {
-    if step >= MINUTES {
-        let m = (t / 60.0).round() as u64;
-        format!("{}:{:02}", m / 60, m % 60)
-    } else {
-        crate::ui::ts(t)
-    }
+/// Instant `t` as the ruler labels it at `step`: H:MM:SS at every step, as the player says it,
+/// so that "0:05" is never read as five seconds, nor "1:14" as 1 min 14 s.
+pub fn label(t: f64, _step: f64) -> String {
+    crate::ui::ts(t)
 }
 
 /// The widest a ruler label at `step` is, in points ([`label`] in the ruler's font, under ten
-/// hours): H:MM:SS measures up to about 45.1 points, H:MM about 26. The app's tests check every
-/// digit against it (`tests/timeline_zoom.rs`).
-pub fn label_width(step: f64) -> f32 {
-    if step >= MINUTES { 27.0 } else { 46.0 }
+/// hours): H:MM:SS measures up to about 45.1 points. The app's tests check every digit against
+/// it (`tests/timeline_zoom.rs`).
+pub fn label_width(_step: f64) -> f32 {
+    46.0
 }
 
 /// How far left of its instant a ruler label at `step` is drawn, in points: a little under half
 /// its width, so that it stands about its instant, its middle up to a few points right of it
-/// (H:MM:SS labels, 41 to 45 points wide, from 19 points left: 1.5 to 3.5 points right). H:MM
-/// labels keep the whole meeting's 12 points from before zooming, and stay put as a zoom starts.
-pub fn label_lead(step: f64) -> f32 {
-    if step >= MINUTES { 12.0 } else { 19.0 }
+/// (labels 41 to 45 points wide, from 19 points left: 1.5 to 3.5 points right).
+pub fn label_lead(_step: f64) -> f32 {
+    19.0
 }
 
 /// The ruler's step for the whole of a meeting of `duration` seconds.
@@ -559,16 +550,14 @@ mod tests {
     }
 
     #[test]
-    fn ruler_labels_read_hours_and_minutes_from_five_minute_steps_and_seconds_below() {
-        // The whole meeting's steps, and wider ones zoomed in.
-        assert_eq!(label(4440.0, 300.0), "1:14");
-        assert_eq!(label(4200.0, 1800.0), "1:10");
-        // Below, "1:14" across a few minutes would read as 1 min 14 s.
-        assert_eq!(label(4440.0, 120.0), "1:14:00");
+    fn ruler_labels_read_hours_minutes_and_seconds_at_every_step() {
+        // As the player says it: "0:05" could be read as five seconds, "1:14" as 1 min 14 s.
+        assert_eq!(label(300.0, 300.0), "0:05:00");
+        assert_eq!(label(4440.0, 300.0), "1:14:00");
+        assert_eq!(label(4200.0, 1800.0), "1:10:00");
         assert_eq!(label(4440.0, 60.0), "1:14:00");
         assert_eq!(label(4445.0, 5.0), "1:14:05");
         assert_eq!(label(20.0, 1.0), "0:00:20");
-        assert!(label_width(60.0) > label_width(300.0), "a label in seconds is wider");
     }
 
     /// Every zoom from the whole meeting of `d` seconds down to the shortest, in a band `w`

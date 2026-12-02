@@ -127,10 +127,9 @@ pub fn find_button(m: &Meeting, k: &Kit) -> El {
         .key("trim-find")
 }
 
-/// « 25:13 », or « 1:02:13 » past an hour.
+/// « 0:25:13 »: hours, minutes and seconds, as the player and the timeline say it.
 pub fn clock(t: f64) -> String {
-    let t = t.max(0.0).round() as u64;
-    if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }
+    ui::ts(t.max(0.0).round())
 }
 
 /// The card shown in place of the processing card while the trim is pending.
@@ -247,8 +246,8 @@ pub fn timeline_overlay(s: &App, m: &Meeting, k: &Kit, x: impl Fn(f64) -> f32, w
     if !(-HANDLE_W / 2.0..=width + HANDLE_W / 2.0).contains(&at) {
         return overlay;
     }
-    // Hours, minutes and seconds, as the ruler's hours and minutes (« 0:28:05 » by « 0:30 »).
-    let label = text(ui::ts(end.round())).font(ui::tnum(k.ty.text_xsmall_medium)).color(rune::Color::WHITE).px(5.0).py(1.0).radius(4.0).fill(accent);
+    // Hours, minutes and seconds, as the player, the card and the ruler (« 0:28:05 »).
+    let label = text(clock(end)).font(ui::tnum(k.ty.text_xsmall_medium)).color(rune::Color::WHITE).px(5.0).py(1.0).radius(4.0).fill(accent);
     let handle = col()
         .key("trim-handle")
         .absolute(left + at - HANDLE_W / 2.0, -20.0)

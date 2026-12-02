@@ -499,14 +499,15 @@ fn the_rulers_labels_stay_put_as_a_zoom_starts() {
     let ticks = state(&mut rt, |s| s.timeline.ticks(s.meeting().unwrap().duration.max(1.0), w));
     assert_eq!(whole.len(), ticks.1.len());
 
-    // As before zooming existed: each label drawn from 12 points left of its instant.
+    // Each label drawn from `label_lead` left of its instant.
     let d = state(&mut rt, |s| s.meeting().unwrap().duration.max(1.0));
+    let lead = label_lead(ticks.0);
     for (r, &t) in whole.iter().zip(&ticks.1) {
-        assert!((r[0] - (x0 + Viewport::FULL.x(t, d, w) - 12.0)).abs() < 0.01, "{t} s at {r:?}");
+        assert!((r[0] - (x0 + Viewport::FULL.x(t, d, w) - lead)).abs() < 0.01, "{t} s at {r:?}");
     }
 
     // A hair of zoom around the second label: its step stays, and so do its labels.
-    let at = (whole[1][0] + 12.0, over_tracks(&rt, 0.0).1);
+    let at = (whole[1][0] + lead, over_tracks(&rt, 0.0).1);
     cmd_wheel(&mut rt, at, 1.0);
     assert!(state(&mut rt, |s| s.timeline_zoomed()));
     let zoomed = ruler_labels(&rt);
@@ -515,7 +516,7 @@ fn the_rulers_labels_stay_put_as_a_zoom_starts() {
     let v = state(&mut rt, |s| s.timeline);
     for (r, &t) in zoomed.iter().zip(&now) {
         assert_eq!(r[1], whole[0][1], "{t} s: at the same height as the whole meeting's labels");
-        assert!((r[0] - (x0 + v.x(t, d, w) - 12.0)).abs() < 0.01, "{t} s: drawn from 12 points left of it, at {r:?}");
+        assert!((r[0] - (x0 + v.x(t, d, w) - lead)).abs() < 0.01, "{t} s: drawn from {lead} points left of it, at {r:?}");
     }
     let i = now.iter().position(|&t| t == ticks.1[1]).expect("the second label still there");
     assert!((zoomed[i][0] - whole[1][0]).abs() < 0.05, "the label under the pointer held still: {:?} then {:?}", whole[1], zoomed[i]);
@@ -654,7 +655,7 @@ fn the_rulers_labels_are_never_wider_than_it_makes_room_for() {
         }
     };
     check(&mut rt, "the whole meeting");
-    // Each hour's five-minute steps (H:MM), then each digit in every place of H:MM:SS
+    // Each hour's five-minute steps, then each digit in every place of H:MM:SS
     // (n:nn:nn, the tens of minutes and seconds stopping at 5).
     for span in [3000.0, 5.0] {
         for n in 0..10u32 {

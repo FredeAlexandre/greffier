@@ -182,6 +182,37 @@ fn dragging_the_handle_moves_the_end_that_recadrer_keeps() {
     assert!((kept - moved).abs() < 0.01, "kept {kept}, chosen {moved}");
 }
 
+/// The texts under the element with this key.
+fn texts_in(rt: &Runtime<App>, key: &str) -> Vec<String> {
+    let elements = rt.elements();
+    let Some(root) = elements.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)) else { return vec![] };
+    let path = root.path.clone();
+    elements.iter().filter(|e| !e.exiting && e.path.starts_with(&path)).filter_map(|e| e.text.clone().or_else(|| e.label.clone())).collect()
+}
+
+/// « 0:28:05 »: hours, minutes and seconds, as the player says it.
+fn is_player_time(t: &str) -> bool {
+    let parts: Vec<&str> = t.split(':').collect();
+    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) && parts[1].len() == 2 && parts[2].len() == 2
+}
+
+#[test]
+fn the_card_the_handle_and_the_ruler_say_times_as_the_player_does() {
+    let mut rt = app_with(&FakeTrash::new());
+    let id = record_40_minutes(&mut rt);
+    let found = wait_for_proposal(&mut rt, id);
+    let t = found.round() as u64;
+    let said = format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60);
+
+    let card = texts_in(&rt, "trim-proposal").join(" ");
+    assert!(card.contains(&format!("Fin de réunion détectée à {said}")), "{card}");
+    assert!(card.contains(&format!("garde les {said} du début")), "{card}");
+    assert_eq!(texts_in(&rt, "trim-label"), [said]);
+    // The ruler of the whole meeting too: « 0:10:00 », not « 0:10 », which could be seconds.
+    let ruler: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/tl-ruler/")).filter_map(|e| e.text).collect();
+    assert!(!ruler.is_empty() && ruler.iter().all(|t| is_player_time(t)), "{ruler:?}");
+}
+
 fn cmd_wheel(rt: &mut Runtime<App>, (x, y): (f32, f32), dy: f32) {
     rt.wheel_event(rune::WheelEvent::new(0.0, dy).at(x, y).mods(rune::Mods { cmd: true, ..rune::Mods::default() }));
     settle(rt);
