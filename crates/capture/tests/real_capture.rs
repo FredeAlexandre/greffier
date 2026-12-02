@@ -159,6 +159,9 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
     let start = Instant::now();
     let mut other_window = None;
     let mut moved_at = 0.0;
+    // The preview, read as the app reads it: the screen changes (a window opens, the recording
+    // switches screen), so new pictures come and the last one differs from the first.
+    let (mut first, mut last, mut pictures) = (None::<PreviewFrame>, None::<PreviewFrame>, 0);
     while start.elapsed().as_secs_f64() < on_main + on_other {
         if other_window.is_none() && start.elapsed().as_secs_f64() >= on_main {
             moved_at = start.elapsed().as_secs_f64();
@@ -168,7 +171,15 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
         if let Some(e) = capture.poll(0.1).error {
             panic!("{e}");
         }
+        if let Some(p) = capture.preview(last.as_ref().map_or(0, |p| p.sequence)) {
+            pictures += 1;
+            first.get_or_insert_with(|| p.clone());
+            last = Some(p);
+        }
     }
+    let (first, last) = (first.expect("no preview of the recorded screen"), last.expect("no preview"));
+    assert!(pictures >= 2, "the preview did not follow the screen's changes ({pictures} picture)");
+    assert_ne!(first.rgba, last.rgba, "the preview's last picture is its first one: it did not follow the switch");
     let returned = capture.stop().unwrap_or_else(|e| panic!("the capture does not stop: {e}"));
 
     // The frame size: the largest screen's, set at the start.
@@ -292,8 +303,10 @@ fn one_capture() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Records [`SECONDS`] with the real capture; `started` runs once the capture has started.
-/// Meanwhile, the recording page's preview is read as the app reads it: a new picture each time,
-/// at the frame's aspect ratio, when the screen is recorded; none otherwise.
+/// Meanwhile, the recording page's preview is read as the app reads it: a picture of the frame
+/// scaled down, not all black, when the screen is recorded; none otherwise. (A still screen sends
+/// only idle frames, without pixels: it may give a single picture. The focus test checks that the
+/// pictures change.)
 /// Returns the duration announced by `stop()`.
 fn record(file: &Path, sources: Sources, started: impl FnOnce()) -> f64 {
     require_permissions(sources);
@@ -301,14 +314,13 @@ fn record(file: &Path, sources: Sources, started: impl FnOnce()) -> f64 {
     capture.start(CaptureRequest { file: file.to_path_buf(), sources }).unwrap_or_else(|e| panic!("the capture does not start: {e}"));
     started();
     let start = Instant::now();
-    let (mut preview, mut pictures) = (None::<PreviewFrame>, 0);
+    let mut preview = None::<PreviewFrame>;
     while start.elapsed().as_secs_f64() < SECONDS {
         std::thread::sleep(Duration::from_millis(250));
         if let Some(e) = capture.poll(0.25).error {
             panic!("{e}");
         }
         if let Some(p) = capture.preview(preview.as_ref().map_or(0, |p| p.sequence)) {
-            pictures += 1;
             preview = Some(p);
         }
     }
@@ -317,7 +329,6 @@ fn record(file: &Path, sources: Sources, started: impl FnOnce()) -> f64 {
         let (w, h) = expected_frame();
         assert_eq!((p.width, p.height), preview_size(w, h, PREVIEW_BOUNDS), "the preview is not the frame scaled down");
         assert_eq!(p.rgba.len(), (p.width * p.height * 4) as usize);
-        assert!(pictures >= 2, "the preview did not change during the recording ({pictures} picture)");
         assert!(p.rgba.chunks(4).any(|px| px[..3] != [0, 0, 0]), "the preview is all black");
     } else {
         assert!(preview.is_none() && capture.preview(0).is_none(), "a preview without the screen");
