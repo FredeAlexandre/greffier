@@ -211,6 +211,8 @@ pub struct App {
     pub login_item: Option<Box<dyn LoginItem>>,
     /// The login item's status as last drawn in the settings (read again while they show).
     pub login_shown: Option<login::Status>,
+    /// When the login item's status was last read (`clock`): an XPC call, once a second at most.
+    login_read_at: f64,
     /// Why the login item could not be changed.
     pub login_error: Option<String>,
     /// Whether a recording runs, for macOS's « may Greffier quit? », which can't wait for the UI
@@ -565,6 +567,7 @@ impl App {
         }
         self.login_error = done.err();
         self.login_shown = Some(item.status());
+        self.login_read_at = self.clock;
     }
     /// The login item's status, for the settings switch: unavailable outside the live installed
     /// app.
@@ -1075,6 +1078,7 @@ impl App {
             listener: None,
             login_item: (live && settings::installed_app()).then(|| Box::new(login::MacLoginItem) as Box<dyn LoginItem>),
             login_shown: None,
+            login_read_at: f64::NEG_INFINITY,
             login_error: None,
             recording_now: Arc::default(),
         }
@@ -1198,18 +1202,24 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         s.permissions_shown = None;
     }
     // The login switch follows macOS too: turned on again in System Settings, it shows within a
-    // second.
+    // second. Read once a second at most (an XPC call), not on each frame of an animation.
     if s.page == Page::Settings
         && let Some(item) = &s.login_item
     {
-        let now = item.status();
-        if s.login_shown != Some(now) {
-            s.login_shown = Some(now);
-            changed = true;
+        if s.login_shown.is_none() || s.clock - s.login_read_at >= 1.0 {
+            let now = item.status();
+            s.login_read_at = s.clock;
+            if s.login_shown != Some(now) {
+                s.login_shown = Some(now);
+                changed = true;
+            }
         }
-        if now == login::Status::NeedsApproval && !active {
+        if s.login_shown == Some(login::Status::NeedsApproval) && !active {
             tx.wake_after(Duration::from_secs(1));
         }
+    } else {
+        // Read again as soon as the settings show again.
+        s.login_shown = None;
     }
     // A file changed in the meetings folder: the core rereads what changed outside the app.
     if s.watch.as_ref().is_some_and(watch::FolderWatch::has_changed) {

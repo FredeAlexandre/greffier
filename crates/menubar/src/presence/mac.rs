@@ -140,6 +140,9 @@ fn settle(mtm: MainThreadMarker) {
         later(0.0, then);
     } else if TRIES.with(|t| t.replace(t.get().saturating_sub(1))) > 0 {
         later(0.1, sel!(settle:));
+    } else {
+        let icon = if policy == NSApplicationActivationPolicy::Regular { "show" } else { "hide" };
+        eprintln!("greffier: macOS refused the activation policy {} times: the Dock icon may not {icon} until the window opens or closes again", RETRIES + 1);
     }
 }
 

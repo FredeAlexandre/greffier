@@ -121,3 +121,15 @@ fn the_login_switch_shows_a_change_made_in_system_settings() {
     assert_eq!(item.settings_opened(), 1);
     assert_eq!(item.status(), Status::NeedsApproval);
 }
+
+/// Asking macOS for the login item's status is an XPC call: not on every frame while the settings
+/// show (an animation draws 60 a second), once a second is enough to follow System Settings.
+#[test]
+fn the_login_status_is_read_at_most_once_a_second_while_the_settings_show() {
+    let item = FakeLoginItem::new(Status::Off);
+    let mut rt = settings_with_login_item(&item);
+    let before = item.reads();
+    wait(&mut rt, 3.0);
+    let reads = item.reads() - before;
+    assert!((1..=4).contains(&reads), "{reads} reads in 3 s of frames");
+}

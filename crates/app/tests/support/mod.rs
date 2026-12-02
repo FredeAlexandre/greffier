@@ -315,11 +315,11 @@ impl greffier::NotificationPermission for FakeNotifications {
 /// Greffier's login item as the test sets it, standing for macOS: registering turns it on,
 /// unregistering off; opening System Settings is counted and changes nothing.
 #[derive(Clone)]
-pub struct FakeLoginItem(std::rc::Rc<std::cell::Cell<greffier_menubar::login::Status>>, std::rc::Rc<std::cell::Cell<u32>>);
+pub struct FakeLoginItem(std::rc::Rc<std::cell::Cell<greffier_menubar::login::Status>>, std::rc::Rc<std::cell::Cell<u32>>, std::rc::Rc<std::cell::Cell<u32>>);
 
 impl FakeLoginItem {
     pub fn new(status: greffier_menubar::login::Status) -> FakeLoginItem {
-        FakeLoginItem(std::rc::Rc::new(std::cell::Cell::new(status)), Default::default())
+        FakeLoginItem(std::rc::Rc::new(std::cell::Cell::new(status)), Default::default(), Default::default())
     }
     pub fn status(&self) -> greffier_menubar::login::Status {
         self.0.get()
@@ -332,10 +332,15 @@ impl FakeLoginItem {
     pub fn settings_opened(&self) -> u32 {
         self.1.get()
     }
+    /// How many times the app asked macOS for the status.
+    pub fn reads(&self) -> u32 {
+        self.2.get()
+    }
 }
 
 impl greffier_menubar::login::LoginItem for FakeLoginItem {
     fn status(&self) -> greffier_menubar::login::Status {
+        self.2.set(self.2.get() + 1);
         self.0.get()
     }
     fn register(&self) -> Result<(), String> {
