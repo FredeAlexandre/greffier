@@ -620,7 +620,7 @@ fn known_limit_typing_close_to_the_voice_withholds_the_proposal() {
     // (press and release) and typing phrases reach 48 to 85 % density, over the 35 % bar. The
     // 24/11 case with such typing 5 dB under the user's voice: the keys pass for speech, through
     // the closing words and the 90 s guard, and no end is proposed. Nothing is cut; the user
-    // trims by hand. Follow-up (issue to open after #47): tell loud typing from speech.
+    // trims by hand. Follow-up: #74, tell loud typing from speech.
     let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
     for seed in [1, 3, 5] {
         let microphone = concat(&[voice(1513.0), typing_with_releases(ROOM, 27.0, 2.0 * 3600.0, seed)]);
