@@ -23,5 +23,9 @@ objc2-core-graphics = "0.3"
 objc2-app-kit = "0.3"
 
 [dev-dependencies]
-# The smoke tests (tests/real_capture.rs) read ffprobe's JSON.
+# The smoke tests (tests/real_capture.rs, tests/real_trim.rs) read ffprobe's JSON.
 serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The trim's smoke test (tests/real_trim.rs) reads the Mac-audio levels with the real engine.
+greffier-engines = { path = "../engines" }

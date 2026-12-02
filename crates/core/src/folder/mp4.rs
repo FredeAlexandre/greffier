@@ -140,15 +140,62 @@ pub fn has_video(path: &Path) -> Option<bool> {
     }))
 }
 
+/// MP4 dates count from January 1, 1904.
+const FROM_1904_TO_1970: u64 = 2_082_844_800;
+
 /// The creation date stored in `moov/mvhd`, if present (0 means absent).
 pub fn creation_date(path: &Path) -> Option<std::time::SystemTime> {
     let (_, moov) = moov(path)?;
     let (_, mvhd) = boxes(&moov).find(|(n, _)| n == b"mvhd")?;
     let seconds = if *mvhd.first()? == 1 { u64_a(mvhd, 4)? } else { u32_a(mvhd, 4)? };
-    // MP4 dates count from January 1, 1904.
-    const FROM_1904_TO_1970: u64 = 2_082_844_800;
     let unix = seconds.checked_sub(FROM_1904_TO_1970).filter(|_| seconds > 0)?;
     Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(unix))
+}
+
+/// Writes `date` as the creation date of the movie (`moov/mvhd`) and of each of its tracks
+/// (`tkhd` and `mdia/mdhd`), in place: a trimmed recording keeps the date of the one it was cut
+/// from. Only the creation dates change; the modification dates and the rest of the file do not
+/// move. Does nothing to a file whose `moov` cannot be read.
+pub fn set_creation_date(path: &Path, date: std::time::SystemTime) -> std::io::Result<()> {
+    let Some((moov_at, moov)) = moov(path) else { return Ok(()) };
+    let seconds = date.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) + FROM_1904_TO_1970;
+    // Where each creation date is, with its width: after (version, flags), 64 bits in version 1,
+    // 32 bits in version 0.
+    let mut fields: Vec<(u64, bool)> = Vec::new();
+    let mut field = |at: usize, content: &[u8]| {
+        if !content.is_empty() {
+            fields.push((moov_at + (at + 4) as u64, content[0] == 1));
+        }
+    };
+    for (name, at, content) in children(&moov) {
+        match &name {
+            b"mvhd" => field(at, content),
+            b"trak" => {
+                for (name, trak_at, trak) in children(content) {
+                    match &name {
+                        b"tkhd" => field(at + trak_at, trak),
+                        b"mdia" => {
+                            if let Some((_, mdhd_at, mdhd)) = children(trak).find(|(n, _, _)| n == b"mdhd") {
+                                field(at + trak_at + mdhd_at, mdhd);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
+    for (at, wide) in fields {
+        f.seek(SeekFrom::Start(at))?;
+        if wide {
+            f.write_all(&seconds.to_be_bytes())?;
+        } else {
+            f.write_all(&u32::try_from(seconds).unwrap_or(u32::MAX).to_be_bytes())?;
+        }
+    }
+    f.sync_all()
 }
 
 /// Seconds without a picture at the start of the video: the empty edit (media time -1) that

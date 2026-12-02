@@ -74,6 +74,8 @@ fn claude_reviews_then_writes_the_summary_of_a_tiny_meeting() {
         clock: Box::new(FakeClock(DateTime::new(2026, 11, 21, 16, 30))),
         trash: Box::new(FakeTrash::new()),
         mp4_muxing: Box::new(FakeMp4Muxer),
+        audio_levels: Box::new(greffier_core::fake::FakeAudioLevels::none()),
+        trimmer: Box::new(greffier_core::fake::FakeTrimmer::new(0.0)),
     };
     let mut g = Greffier::open(&folder, adapters);
     g.execute(Command::StartRecording).expect("recording");

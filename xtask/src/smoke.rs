@@ -1,8 +1,8 @@
 //! `cargo xtask smoke [--with-claude] [--only SUITE]`: runs the `#[ignore]`d tests against the real
 //! Mac, which `cargo test` leaves out: the capture (ScreenCaptureKit, the MP4 read back by
-//! ffprobe, the keep-awake assertion), the engines (whisper.cpp, pyannote) and, with
-//! `--with-claude` because it costs tokens, the review and summary by the `claude` CLI. Their
-//! output goes by as it comes; a summary follows, with the tests skipped for lack of a
+//! ffprobe, the keep-awake assertion), the trim (a medium written by ffmpeg, cut by
+//! AVFoundation), the engines (whisper.cpp, pyannote) and, with `--with-claude` because it costs
+//! tokens, the review and summary by the `claude` CLI. Their output goes by as it comes; a summary follows, with the tests skipped for lack of a
 //! prerequisite (model, meeting audio, ffprobe, signed-in `claude`).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,9 +19,10 @@ struct Suite {
     harness: &'static [&'static str],
 }
 
-const SUITES: [Suite; 3] = [
+const SUITES: [Suite; 4] = [
     // One recording at a time; the child process of the cut-recording test does nothing alone.
     Suite { name: "capture", package: "greffier-capture", test: "real_capture", harness: &["--test-threads=1", "--skip", "child_process_"] },
+    Suite { name: "trim", package: "greffier-capture", test: "real_trim", harness: &[] },
     Suite { name: "engines", package: "greffier-engines", test: "real_engines", harness: &[] },
     Suite { name: "claude", package: "greffier-tools", test: "real_claude", harness: &[] },
 ];
@@ -41,14 +42,14 @@ pub fn main(args: &[String]) -> Result<()> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--with-claude" => with_claude = true,
-            "--only" => only = Some(args.next().ok_or_else(|| Failure("--only needs a suite: capture, engines or claude.".into()))?.clone()),
-            other => return Err(Failure(format!("unexpected argument \"{other}\" (--with-claude, --only capture|engines|claude)."))),
+            "--only" => only = Some(args.next().ok_or_else(|| Failure("--only needs a suite: capture, trim, engines or claude.".into()))?.clone()),
+            other => return Err(Failure(format!("unexpected argument \"{other}\" (--with-claude, --only capture|trim|engines|claude)."))),
         }
     }
     if let Some(o) = &only
         && !SUITES.iter().any(|s| s.name == o)
     {
-        return Err(Failure(format!("unknown suite \"{o}\": capture, engines or claude.")));
+        return Err(Failure(format!("unknown suite \"{o}\": capture, trim, engines or claude.")));
     }
     let chosen: Vec<&Suite> = SUITES.iter().filter(|s| only.as_deref().map_or(s.name != "claude" || with_claude, |o| o == s.name)).collect();
 

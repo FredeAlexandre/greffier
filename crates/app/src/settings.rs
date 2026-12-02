@@ -78,7 +78,7 @@ impl greffier_core::adapters::Clock for MacClock {
 /// The app's adapters: real transcription (whisper.cpp, models from the app folder), real
 /// diarization (pyannote in the private Python), review and summary through the `claude` CLI
 /// (relisten through whisper.cpp), real capture (ScreenCaptureKit), the Mac's clock, the real
-/// resources and the Mac's trash.
+/// resources, the Mac's trash, and the trim (Mac-audio levels, passthrough export).
 pub fn adapters() -> greffier_core::adapters::Adapters {
     use greffier_core::adapters::Adapters;
     use greffier_tools::claude::{AgentClaude, MacClaude};
@@ -95,6 +95,8 @@ pub fn adapters() -> greffier_core::adapters::Adapters {
         capture: Box::new(greffier_capture::MacCapture::new()),
         trash: Box::new(greffier_capture::MacTrash),
         mp4_muxing: Box::new(greffier_capture::MacMp4Muxer),
+        audio_levels: Box::new(greffier_engines::MacAudioLevels),
+        trimmer: Box::new(greffier_capture::MacTrimmer),
     }
 }
 

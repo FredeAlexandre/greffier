@@ -5,11 +5,14 @@
 //!   with the vault's parameters.
 //! - [`PyannoteDiarizer`]: the same mix track, split into speaker turns by pyannote community-1
 //!   in the app's private Python ([`pyannote`]), while whisper transcribes.
+//! - [`MacAudioLevels`]: the level of the "Mac audio only" track, where the core looks for the
+//!   meeting's end before proposing a trim ([`levels`]).
 //!
 //! `cargo test` does not run these engines (the core is tested with fake adapters); the smoke
 //! tests (`tests/real_engines.rs`, `cargo xtask smoke`) run them on an excerpt of a real meeting.
 
 pub mod audio;
+pub mod levels;
 pub mod pyannote;
 pub mod resampling;
 pub mod whisper;
@@ -19,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use greffier_core::Word;
+pub use levels::MacAudioLevels;
 pub use pyannote::PyannoteDiarizer;
 use greffier_core::adapters::{TaskProgress, TranscriptionRequest, Task, BoxedTask, Transcriber};
 

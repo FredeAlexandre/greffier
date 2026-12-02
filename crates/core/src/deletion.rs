@@ -13,6 +13,8 @@ impl Greffier {
     /// stopped (it goes back to to-process).
     pub(crate) fn delete(&mut self, id: MeetingId) -> Result<(), Rejection> {
         let name = self.meeting(id).ok_or(Rejection::UnknownMeeting(id))?.folder_name.clone();
+        // A trim writes into the folder too: stopped first, its copy removed, as processing is.
+        self.forget_trim(id);
         if self.meeting(id).is_some_and(|r| r.status.in_queue()) {
             self.remove_from_queue(id);
             self.meeting_mut(id)?.status = crate::Status::ToProcess;

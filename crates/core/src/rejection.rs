@@ -87,6 +87,27 @@ pub enum Reason {
     Import(ImportError),
     /// The file system or an adapter failed; `detail`: its message, as it gave it.
     Failed { what: Operation, detail: String },
+    /// The meeting is being recorded or processed: its recording is not trimmed.
+    BeingProcessed,
+    /// The meeting's trim (its end sought, proposed or to place) is already under way.
+    TrimUnderWay,
+    /// A stage is done: the transcription would no longer match a trimmed recording.
+    AlreadyTranscribed,
+    /// Only an MP4 recording is trimmed.
+    NotTrimmable,
+    /// Processing waits for the trim's proposal: Greffier is still seeking the meeting's end.
+    EndBeingSought,
+    /// Processing waits for the user to trim at the proposed end or ignore it.
+    EndToConfirm,
+    /// Processing waits for the user to place the end, no end having been found.
+    EndToPlace,
+    /// The recording is being trimmed.
+    BeingTrimmed,
+    /// The part to keep does not lie within the recording, or is shorter than
+    /// [`crate::trim::MIN_KEPT`].
+    OutsideRecording,
+    /// The title changes once the trim ends.
+    TitleWhileTrimming,
 }
 
 /// What failed, for [`Reason::Failed`].
@@ -98,6 +119,8 @@ pub enum Operation {
     StartCapture,
     /// Checking an action in this summary file.
     CheckAction(PathBuf),
+    /// Making room for the trimmed copy in the meeting's folder.
+    PrepareTrim,
 }
 
 impl Reason {
@@ -142,7 +165,18 @@ impl Reason {
                 Operation::CreateMeetingFolder => format!("the meeting's folder could not be created: {detail}"),
                 Operation::StartCapture => format!("the recording could not start: {detail}"),
                 Operation::CheckAction(path) => format!("the action could not be checked in {}: {detail}", path.display()),
+                Operation::PrepareTrim => format!("the meeting's folder does not take the trim: {detail}"),
             },
+            Reason::BeingProcessed => "the meeting is being processed".into(),
+            Reason::TrimUnderWay => "the meeting's trim is already under way".into(),
+            Reason::AlreadyTranscribed => "the meeting already has a transcription: it can no longer be trimmed".into(),
+            Reason::NotTrimmable => "only an MP4 recording can be trimmed".into(),
+            Reason::EndBeingSought => "Greffier is still looking for the meeting's end: processing waits for its proposal, which the user trims at or ignores in Greffier's window".into(),
+            Reason::EndToConfirm => "Greffier proposes an end for this meeting's recording: trim it or ignore the proposal in Greffier's window before processing".into(),
+            Reason::EndToPlace => "the meeting's end is to be placed and the recording trimmed, or the trim cancelled, in Greffier's window before processing".into(),
+            Reason::BeingTrimmed => "the meeting's recording is being trimmed".into(),
+            Reason::OutsideRecording => format!("the part to keep must lie within the recording and last at least {} s", crate::trim::MIN_KEPT),
+            Reason::TitleWhileTrimming => "the title can change once the trim ends".into(),
         }
     }
 }
@@ -182,7 +216,18 @@ impl fmt::Display for Reason {
                 Operation::CreateMeetingFolder => write!(f, "dossier de la réunion : {detail}"),
                 Operation::StartCapture => f.write_str(detail),
                 Operation::CheckAction(path) => write!(f, "{} : {detail}", path.display()),
+                Operation::PrepareTrim => write!(f, "le dossier de la réunion n'accepte pas le recadrage : {detail}"),
             },
+            Reason::BeingProcessed => f.write_str("la réunion est en cours de traitement"),
+            Reason::TrimUnderWay => f.write_str("un recadrage est déjà en cours"),
+            Reason::AlreadyTranscribed => f.write_str("la réunion a déjà une transcription : elle ne se recadre plus"),
+            Reason::NotTrimmable => f.write_str("seul un enregistrement MP4 se recadre"),
+            Reason::EndBeingSought => f.write_str("Greffier cherche encore la fin de la réunion : attends la proposition, ou ignore-la."),
+            Reason::EndToConfirm => f.write_str("la fin de la réunion est à confirmer avant le traitement : recadre ou ignore la proposition"),
+            Reason::EndToPlace => f.write_str("place la fin de la réunion et recadre, ou annule le recadrage"),
+            Reason::BeingTrimmed => f.write_str("l'enregistrement est en cours de recadrage"),
+            Reason::OutsideRecording => write!(f, "le passage à garder doit tenir dans l'enregistrement et durer au moins {} s", crate::trim::MIN_KEPT),
+            Reason::TitleWhileTrimming => f.write_str("le titre pourra changer à la fin du recadrage"),
         }
     }
 }
