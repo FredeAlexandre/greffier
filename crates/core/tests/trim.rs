@@ -284,11 +284,13 @@ fn voice_over(room: f32, rise: f32, seconds: f64, seed: u64) -> Vec<f32> {
         .collect()
 }
 
-/// `seconds` of the microphone during solo work, as it is: the room at `room` (± 1 dB), and runs
-/// of dense typing (5 to 20 s, a keystroke in about a third of the windows, at 20 to 30 dB over
-/// the room, as fast typing at 60 words a minute gives with 100 ms windows) between pauses of 2 to
-/// 30 s; and every 4 minutes a 3 s flurry of keys at a steady 25 dB over the room.
-fn typing(room: f32, seconds: f64, seed: u64) -> Vec<f32> {
+/// `seconds` of the microphone during solo work, typing modelled sparse: the room at `room`
+/// (± 1 dB), and runs of typing (5 to 20 s, a keystroke in about a third of the windows, each in
+/// one window alone, at 20 to 30 dB over the room) between pauses of 2 to 30 s; and every 4
+/// minutes a 3 s flurry of keys at a steady 25 dB over the room. Real keyboards are not that
+/// sparse: a key's press and release, about 100 ms apart, fill two windows in a row
+/// ([`typing_with_releases`]).
+fn sparse_typing(room: f32, seconds: f64, seed: u64) -> Vec<f32> {
     let mut noise = Noise(seed | 1);
     let n = (seconds / WINDOW).round() as usize;
     let mut v = Vec::with_capacity(n);
@@ -314,7 +316,7 @@ const OPEN_SPACE: f32 = -45.0;
 
 fn open_space(seconds: f64, seed: u64) -> Vec<f32> {
     let mut noise = Noise(seed | 1);
-    let mut v = typing(OPEN_SPACE, seconds, seed);
+    let mut v = sparse_typing(OPEN_SPACE, seconds, seed);
     let mut i = 0;
     while i < v.len() {
         let gap = (noise.between(5.0, 40.0) / WINDOW as f32) as usize;
@@ -360,12 +362,13 @@ fn the_users_closing_words_after_a_short_pause_extend_the_end_link_by_link() {
 }
 
 #[test]
-fn hours_of_dense_typing_after_the_call_do_not_hold_the_end() {
-    // The 24/11 case with the keyboard as it sounds: the call ends at 25:13, then two hours of
-    // fast typing and key flurries, at 20 to 30 dB over the room.
+fn hours_of_sparse_typing_after_the_call_do_not_hold_the_end() {
+    // The 24/11 case: the call ends at 25:13, then two hours of typing, each key alone in its
+    // window, and key flurries, at 20 to 30 dB over the room. Keys pressed and released in two
+    // windows close to the voice are a known limit (see the test after the fixture below).
     let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
     for seed in [1, 3, 5, 7] {
-        let microphone = concat(&[voice(1513.0), typing(ROOM, 2.0 * 3600.0, seed)]);
+        let microphone = concat(&[voice(1513.0), sparse_typing(ROOM, 2.0 * 3600.0, seed)]);
         assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
     }
 }
@@ -421,10 +424,10 @@ fn digital_silence_on_the_microphone_is_not_its_noise_floor() {
     // AirPods for the first 15 minutes of the call (the Mac's microphone track is digital
     // silence), then the built-in microphone: the room and the keyboard after the call.
     let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
-    let microphone = concat(&[level(SILENCE, 900.0), voice(613.0), typing(ROOM, 2.0 * 3600.0, 13)]);
+    let microphone = concat(&[level(SILENCE, 900.0), voice(613.0), sparse_typing(ROOM, 2.0 * 3600.0, 13)]);
     assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
     // With the microphone silent through the whole call, the room after it is no speech either.
-    let microphone = concat(&[level(SILENCE, 1513.0), typing(ROOM, 2.0 * 3600.0, 14)]);
+    let microphone = concat(&[level(SILENCE, 1513.0), sparse_typing(ROOM, 2.0 * 3600.0, 14)]);
     assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
 }
 
@@ -583,6 +586,45 @@ fn closing_words_softer_than_the_meeting_voice_are_kept() {
         let closing = sentences(ROOM, 32.0 - softer, 40.0, (1.2, 2.5), 23);
         let microphone = concat(&[voice_over(ROOM, 32.0, 1500.0, 24), closing.clone(), level(ROOM, 3600.0)]);
         assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0 + seconds(&closing));
+    }
+}
+
+/// `seconds` of typing as real keyboards sound in 100 ms windows: each key's press and release
+/// in two windows in a row, `rise` dB over the room at `room` (± 2 dB), about five keys a second
+/// in runs of 5 to 20 s, between pauses of 2 to 30 s.
+fn typing_with_releases(room: f32, rise: f32, seconds: f64, seed: u64) -> Vec<f32> {
+    let mut noise = Noise(seed | 1);
+    let n = (seconds / WINDOW).round() as usize;
+    let mut v = Vec::with_capacity(n + 300);
+    while v.len() < n {
+        let run_end = v.len() + (noise.between(5.0, 20.0) / WINDOW as f32) as usize;
+        while v.len() < run_end {
+            v.push(room + rise + noise.between(-2.0, 2.0));
+            v.push(room + rise + noise.between(-2.0, 2.0));
+            for _ in 0..noise.between(0.0, 1.0).round() as usize {
+                v.push(room + noise.between(0.0, 2.0));
+            }
+        }
+        for _ in 0..(noise.between(2.0, 30.0) / WINDOW as f32) as usize {
+            v.push(room + noise.between(-1.0, 1.0));
+        }
+    }
+    v.truncate(n);
+    v
+}
+
+#[test]
+fn known_limit_typing_close_to_the_voice_withholds_the_proposal() {
+    // Documents an accepted limit (ADR 0007), not a wish: QA measured real typing recordings
+    // with the same 100 ms windows, where 56 to 99 % of the active windows sit in runs of two
+    // (press and release) and typing phrases reach 48 to 85 % density, over the 35 % bar. The
+    // 24/11 case with such typing 5 dB under the user's voice: the keys pass for speech, through
+    // the closing words and the 90 s guard, and no end is proposed. Nothing is cut; the user
+    // trims by hand. Follow-up (issue to open after #47): tell loud typing from speech.
+    let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
+    for seed in [1, 3, 5] {
+        let microphone = concat(&[voice(1513.0), typing_with_releases(ROOM, 27.0, 2.0 * 3600.0, seed)]);
+        assert_eq!(end_with_microphone(&mac_audio, &microphone), None, "seed {seed}");
     }
 }
 
@@ -890,7 +932,7 @@ fn processing_waits_for_the_trim_decision() {
     let refused = bench.greffier.execute(Command::Process(id)).unwrap_err();
     assert_eq!(refused, Rejection::Impossible(Reason::EndBeingSought));
     // The card's button reads « Ignorer », « Ignorer et traiter tout » or « Annuler ».
-    assert_eq!(refused.to_string(), "Greffier cherche encore la fin de la réunion : attends sa proposition, ou arrête la recherche dans sa fenêtre.");
+    assert_eq!(refused.to_string(), "Greffier cherche encore la fin de la réunion : attends sa proposition, ou arrête la recherche dans sa fenêtre");
     assert_eq!(refused.english(), "Greffier is still looking for the meeting's end: processing waits for its proposal, or for the user to stop the search in Greffier's window");
     proposal(&mut bench, id);
     let refused = bench.greffier.execute(Command::Process(id)).unwrap_err();

@@ -71,9 +71,11 @@ pub struct EndDetection {
     /// or a click holds less)...
     pub microphone_phrase: f64,
     /// ...and if its sounds of two windows or more (0.2 s, a syllable) fill at least this share
-    /// of it: speech is dense and continuous over a phrase (54 to 87 % on three real meetings),
-    /// typing spiky (a keystroke in about a third of the windows at 60 words a minute, most of
-    /// them alone: about 20 % in sounds of two windows).
+    /// of it: speech is dense and continuous over a phrase (54 to 87 % on three real meetings).
+    /// It keeps out isolated sounds (clicks, a key now and then), not typing: a key's press and
+    /// release, about 100 ms apart, fill two windows in a row, and real typing reaches 48 to 85
+    /// % (ADR 0007, a known limit). Typing is told from speech by its level alone, below the
+    /// voice ([`EndDetection::voice_margin`]).
     pub microphone_density: f64,
     /// Phrases less than this apart, in seconds, are one stretch of speech: the pauses between
     /// sentences (1.2 to 2.5 s).

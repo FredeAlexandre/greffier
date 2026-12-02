@@ -223,7 +223,7 @@ impl fmt::Display for Reason {
             Reason::TrimUnderWay => f.write_str("un recadrage est déjà en cours"),
             Reason::AlreadyTranscribed => f.write_str("la réunion a déjà une transcription : elle ne se recadre plus"),
             Reason::NotTrimmable => f.write_str("seul un enregistrement MP4 se recadre"),
-            Reason::EndBeingSought => f.write_str("Greffier cherche encore la fin de la réunion : attends sa proposition, ou arrête la recherche dans sa fenêtre."),
+            Reason::EndBeingSought => f.write_str("Greffier cherche encore la fin de la réunion : attends sa proposition, ou arrête la recherche dans sa fenêtre"),
             Reason::EndToConfirm => f.write_str("la fin de la réunion est à confirmer avant le traitement : recadre l'enregistrement, ou garde-le entier"),
             Reason::EndToPlace => f.write_str("place la fin de la réunion et recadre, ou annule le recadrage"),
             Reason::BeingTrimmed => f.write_str("l'enregistrement est en cours de recadrage"),

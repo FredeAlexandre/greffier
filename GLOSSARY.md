@@ -35,7 +35,7 @@ An instant marked by the user during the recording, to find it again later on th
 _Avoid_: bookmark
 
 **Trim** (UI: *Recadrer*, *Recadrage*):
-Cutting off the part of a recording that is not the meeting (left running after the meeting ended, or started too early), before the meeting is processed.
+Cutting off the part of a recording that is not the meeting, before the meeting is processed. Greffier's window cuts the end (a recording left running after the meeting ended); the core takes any range of the recording to keep.
 _Avoid_: crop, cut, truncate
 
 **Import** (UI: *Importer*):
