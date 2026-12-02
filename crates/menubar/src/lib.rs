@@ -5,6 +5,13 @@
 //! What they show is computed here, without AppKit ([`menu`], [`app_menu`]); the macOS adapters
 //! ([`MenubarIcon`], [`AppMenu`]) only display it and return the user's [`Choice`]s and
 //! [`AppChoice`]s. Neither the core nor the Rune UI sees `objc2`.
+//!
+//! Greffier lives in the menu bar: [`presence`] decides when it also has a window and a Dock
+//! icon and whether it may quit, and [`login`] is its « Ouvrir Greffier au démarrage du Mac »
+//! setting, in the same way.
+
+pub mod login;
+pub mod presence;
 
 /// What the app tells the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
