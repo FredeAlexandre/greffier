@@ -279,7 +279,9 @@ fn a_launch_that_fails_says_why() {
 
 #[test]
 fn import_prints_the_identifier_then_waits_for_the_end() {
-    let s = serve(fixtures(), adapters, 50.0);
+    // At 10× the shortest stage lasts 0.45 s: polled every 20 ms, a loaded runner still sees
+    // each one (at 50×, 90 ms, CI once missed the review).
+    let s = serve(fixtures(), adapters, 10.0);
     let (_outside, file) = media();
     let o = run_in(&cx(&s), &["import", file.to_str().unwrap(), "--title", "Appel client", "--wait", "--timeout", "30"]);
     assert_eq!(o.code, 0, "{}", o.err);
