@@ -27,7 +27,7 @@ and downloadable packages.
 cargo run            # the window (first build: ~2 min)
 cargo run -- help    # the command line for agents (search, list, show, rename…), without the window
 cargo test           # the core on its fake adapters, the UI driven headless (crates/app/tests), the rest
-cargo xtask smoke    # the real adapters on this Mac: capture (records 5 s, plays a tone), whisper, pyannote
+cargo xtask smoke    # the real adapters on this Mac: capture (records 5 s, plays a tone), trim, whisper, pyannote
 cargo xtask smoke --with-claude   # and the review and summary by `claude` (costs Claude tokens)
 cargo xtask bench    # the benchmark scenarios (time, heap): docs/agents/benchmarks.md
 ```
@@ -153,6 +153,7 @@ Scenes and the app's tests keep fake resources.
 | ⇧⌘R or the red button | starts / stops a recording (time sped up ×20 in scenes) |
 | ⌘M while recording | sets a marker, visible later on the timeline |
 | Arrêter (stop) | the meeting arrives, goes through Transcription → Review → Summary, "Bilan prêt" banner |
+| A recording left running (scene `trim`) | past 6 min, the end is looked for on the Mac audio: « Fin de réunion détectée à 28:05 », a handle on the timeline to drag, « Recadrer », before processing; « Recadrer… » on a meeting not processed yet looks again, or lets the end be placed by hand (scene `trim-by-hand`) |
 | "Réunion du sam. 21/11" | meeting not processed yet: speaker count, "Transcrire et faire le bilan" |
 | "Revue de release" | full-width video, timeline by topic and by speaker, decisions (◆), markers |
 | Space, ← → | play / pause, ±10 s |
@@ -190,14 +191,15 @@ lives in `crates/`, except `xtask/`.
   (`Greffier::execute`) and time is moved forward with `Greffier::advance`. It only knows the
   adapters' interfaces.
   - `adapters.rs`: the interfaces of everything that leaves the process (capture, transcriber,
-    diarizer, agent, resources, trash, MP4 muxing, clock); `fake.rs`: their fakes.
+    diarizer, agent, resources, trash, MP4 muxing, Mac-audio levels, trim, clock); `fake.rs`: their fakes.
   - `meeting.rs`: meeting, status, speakers, utterances, passages to check; `summary.rs`: what is
     read from the Markdown summary; `attribution.rs`: words attributed to speakers, and utterances
     (the vault's rules); `time.rs`: meeting dates and times.
   - `folder/`: the meetings folder (naming, sheet, transcriptions, import, renaming, fingerprints,
     MP4 duration); `identifier.rs`: a meeting's identifier (`2026-11-20-0939`) and what may name
     it; `watch.rs`, `search.rs`, `deletion.rs`, `title.rs`: reread the folder, search,
-    move to the trash, rename from the title.
+    move to the trash, rename from the title; `trim.rs`: the meeting's end found on the Mac-audio
+    track, and the trim of a recording not processed yet (ADR 0007).
   - `settings.rs`: where the app and meetings folders are (`GREFFIER_APP_FOLDER`,
     `GREFFIER_FOLDER`), the remembered settings (`settings.json` in the app folder); `resources.rs`: the
     resource catalog (URLs, sizes, sha256) and its adapter; `lexicon.rs` and
@@ -208,9 +210,9 @@ lives in `crates/`, except `xtask/`.
   summary, prompts in `resources/`), `mac.rs` (curl, sha256, bundled uv, private Python),
   `subprocess.rs` (work on a thread, waiting for a program that can be stopped).
 - `crates/engines/` (`greffier-engines`): whisper.cpp built from its sources, audio decoded by AVFoundation,
-  pyannote (`diarize.py`) and the relisten.
+  pyannote (`diarize.py`), the relisten, and the Mac-audio levels where the meeting's end is looked for.
 - `crates/capture/` (`greffier-capture`): ScreenCaptureKit and AVAssetWriter, the keep-awake assertion,
-  the Mac trash, MP4 muxing of imported media. `crates/menubar/` (`greffier-menubar`): the menu bar icon
+  the Mac trash, MP4 muxing of imported media, the trim of a recording without re-encoding. `crates/menubar/` (`greffier-menubar`): the menu bar icon
   and the application menu (the menu bar's « Greffier » menu).
 - `crates/cli/` (`greffier-cli`): the command line for agents (ADR 0006). Reading (`list`,
   `show`, `status`, `--json`, shapes in its `README.md`) goes to the meetings folder; writing
