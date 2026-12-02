@@ -78,7 +78,7 @@ fn record_40_minutes(rt: &mut Runtime<App>) -> MeetingId {
 fn wait_for_proposal(rt: &mut Runtime<App>, id: MeetingId) -> f64 {
     wait(rt, 2.0);
     match state(rt, |s| s.core.trim(id)) {
-        Some(TrimState::Proposed { end }) => end,
+        Some(TrimState::Proposed { end, .. }) => end,
         other => panic!("no proposal: {other:?}"),
     }
 }
@@ -174,7 +174,7 @@ fn dragging_the_handle_moves_the_end_that_recadrer_keeps() {
     let expected = found - 100.0 / f64::from(width) * duration;
     assert!((moved - expected).abs() < duration * 0.01, "moved to {moved}, expected about {expected}");
     assert!(state(&mut rt, |s| (s.pos - moved).abs() < 0.5), "the playhead goes to the end chosen");
-    assert_eq!(state(&mut rt, |s| s.core.trim(id)), Some(TrimState::Proposed { end: found }), "nothing trimmed yet");
+    assert!(matches!(state(&mut rt, |s| s.core.trim(id)), Some(TrimState::Proposed { end, .. }) if end == found), "nothing trimmed yet");
 
     tap(&mut rt, "trim-accept");
     wait(&mut rt, 1.5);
@@ -508,7 +508,7 @@ fn the_end_moved_stays_when_the_trim_fails() {
     wait(&mut rt, 1.5);
 
     state(&mut rt, |s| {
-        assert_eq!(s.core.trim(id), Some(TrimState::Proposed { end: found }));
+        assert!(matches!(s.core.trim(id), Some(TrimState::Proposed { end, .. }) if end == found));
         assert_eq!(s.trim_end(id), Some(moved), "the handle stays where the user put it");
         let toast = s.toast.as_ref().expect("a toast");
         assert!(toast.error && !toast.text.contains(".."), "{}", toast.text);

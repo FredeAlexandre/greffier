@@ -21,7 +21,7 @@ impl App {
         let moved = self.moved_trim_ends.get(&id).copied();
         match self.core.trim(id)? {
             TrimState::Analyzing => None,
-            TrimState::Proposed { end } => Some(moved.unwrap_or(end)),
+            TrimState::Proposed { end, .. } => Some(moved.unwrap_or(end)),
             TrimState::NotFound => Some(moved.unwrap_or(self.core.meeting(id)?.duration)),
             TrimState::Trimming { end, .. } => Some(end),
         }
@@ -172,7 +172,7 @@ pub fn card_for(s: &App, m: &Meeting, state: TrimState, k: &Kit) -> El {
                 .child(Progress::new(Some(progress)).build(k).key("trim-progress"))
                 .child(row().gap(8.0).child(decline(label)))
         }
-        TrimState::Proposed { end: found } => {
+        TrimState::Proposed { end: found, .. } => {
             let end = s.trim_end(id).unwrap_or(found);
             // The handle at the very end: « Recadrer » would keep everything.
             let cuts = end < m.duration - 0.5;

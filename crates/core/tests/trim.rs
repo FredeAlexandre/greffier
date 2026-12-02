@@ -4,7 +4,7 @@
 
 mod bench;
 
-use greffier_core::trim::{EndDetection, meeting_end};
+use greffier_core::trim::{EndDetection, find_end, meeting_end};
 
 /// One level per 100 ms window, as the energy extraction gives it.
 const WINDOW: f64 = 0.1;
@@ -327,13 +327,13 @@ fn open_space(seconds: f64, seed: u64) -> Vec<f32> {
     v
 }
 
-/// An end is proposed after the call, which ends at `call_end` seconds, and at most a closing
-/// gap later: typing as loud and dense as speech right after the call (a flurry of keys) may be
-/// taken for the user's closing words, which only keeps a little more.
+/// An end is proposed after the call, which ends at `call_end` seconds, and at most the closing
+/// reach later: typing as loud and dense as speech after the call (a flurry of keys) may be taken
+/// for the user's closing words, which only keeps a little more.
 fn assert_proposed_after(found: Option<f64>, call_end: f64) {
     let p = EndDetection::default();
     let found = found.unwrap_or_else(|| panic!("no end found, the call ends at {call_end} s"));
-    assert!((call_end..=call_end + p.closing_gap + p.margin + 10.0).contains(&found), "end found at {found} s, the call ends at {call_end} s");
+    assert!((call_end..=call_end + p.closing_reach + p.margin).contains(&found), "end found at {found} s, the call ends at {call_end} s");
 }
 
 /// The end is `None`, or keeps everything up to `kept` seconds: never a cut of meeting content.
@@ -364,7 +364,7 @@ fn hours_of_dense_typing_after_the_call_do_not_hold_the_end() {
     // The 24/11 case with the keyboard as it sounds: the call ends at 25:13, then two hours of
     // fast typing and key flurries, at 20 to 30 dB over the room.
     let mac_audio = concat(&[speech(1513.0), level(SILENCE, 2.0 * 3600.0)]);
-    for seed in [1, 2, 3] {
+    for seed in [1, 3, 5, 7] {
         let microphone = concat(&[voice(1513.0), typing(ROOM, 2.0 * 3600.0, seed)]);
         assert_proposed_after(end_with_microphone(&mac_audio, &microphone), 1513.0);
     }
@@ -446,6 +446,170 @@ fn a_ringtone_a_few_minutes_after_the_call_is_still_not_the_meeting() {
     }
 }
 
+// The cases of the fifth QA pass: closing words as people say them (short sentences, a goodbye),
+// a wrap-up where the user does most of the talking, a voice measured despite loud sounds.
+
+/// `seconds` of the user speaking in short sentences, `rise` dB over a room at `room`: sentences
+/// of 0.8 to 3 s (words of 0.2 to 0.6 s at the voice ± 3 dB, a fifth of their windows 8 dB lower,
+/// with 0.1 to 0.3 s between words), between pauses of `pauses` seconds; it ends on a word.
+fn sentences(room: f32, rise: f32, seconds: f64, pauses: (f32, f32), seed: u64) -> Vec<f32> {
+    let mut noise = Noise(seed | 1);
+    let n = (seconds / WINDOW).round() as usize;
+    let quiet = |noise: &mut Noise| room + noise.between(0.0, 2.0);
+    let mut v = Vec::with_capacity(n + 40);
+    let mut last_word = 0;
+    while v.len() < n {
+        let sentence_end = v.len() + (noise.between(0.8, 3.0) / WINDOW as f32) as usize;
+        while v.len() < sentence_end.min(n) {
+            for _ in 0..(noise.between(0.2, 0.6) / WINDOW as f32).round() as usize {
+                let dip = if noise.next() < 0.2 { 8.0 } else { 0.0 };
+                v.push(room + rise - dip + noise.between(-3.0, 3.0));
+            }
+            last_word = v.len();
+            for _ in 0..(noise.between(0.1, 0.3) / WINDOW as f32).round() as usize {
+                v.push(quiet(&mut noise));
+            }
+        }
+        for _ in 0..(noise.between(pauses.0, pauses.1) / WINDOW as f32).round() as usize {
+            v.push(quiet(&mut noise));
+        }
+    }
+    v.truncate(last_word.min(n));
+    v
+}
+
+/// The seconds `levels` last.
+fn seconds(levels: &[f32]) -> f64 {
+    levels.len() as f64 * WINDOW
+}
+
+#[test]
+fn closing_words_in_short_sentences_with_natural_pauses_are_kept() {
+    // The others' last word at 1500 s, then the user speaks in short sentences, 1.4 to 1.8 s
+    // apart (the VM case) or 1.2 to 2.5 s apart, for half a minute to a minute.
+    for seed in 1..=9 {
+        for (talk, pauses) in [(32.5, (1.4, 1.8)), (55.0, (1.2, 2.5))] {
+            let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+            let closing = sentences(ROOM, 32.0, talk, pauses, seed);
+            let microphone = concat(&[voice(1500.0), closing.clone(), level(ROOM, 3600.0)]);
+            assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0 + seconds(&closing));
+        }
+    }
+}
+
+#[test]
+fn closing_words_in_short_sentences_are_kept_with_a_quiet_microphone_and_in_an_open_space() {
+    for seed in 1..=3 {
+        // A voice 12 dB over a noisy room.
+        let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+        let closing = sentences(-50.0, 12.0, 40.0, (1.2, 2.5), seed);
+        let microphone = concat(&[voice_over(-50.0, 12.0, 1500.0, seed), closing.clone(), level(-50.0, 3600.0)]);
+        assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0 + seconds(&closing));
+        // An open space, colleagues and the keyboard after the closing words.
+        let mac_audio = concat(&[speech(1500.0), level(SILENCE, 2.0 * 3600.0)]);
+        let closing = sentences(OPEN_SPACE, 18.0, 40.0, (1.2, 2.5), seed);
+        let microphone = concat(&[voice_over(OPEN_SPACE, 20.0, 1500.0, seed), closing.clone(), open_space(2.0 * 3600.0, seed + 10)]);
+        assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0 + seconds(&closing));
+    }
+}
+
+#[test]
+fn a_short_goodbye_right_after_the_others_is_kept() {
+    // « Merci, bonne journée » 8 s after the others' last word: one 3 s sentence.
+    for seed in 1..=9 {
+        let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+        let goodbye = sentences(ROOM, 32.0, 3.0, (0.3, 0.6), seed);
+        let microphone = concat(&[voice(1500.0), level(ROOM, 8.0), goodbye.clone(), level(ROOM, 3600.0)]);
+        assert_near(end_with_microphone(&mac_audio, &microphone), 1508.0 + seconds(&goodbye));
+    }
+}
+
+/// When the last window of `levels` louder than `above` ends, in seconds from their start.
+fn last_heard(levels: &[f32], above: f32) -> f64 {
+    levels.iter().rposition(|&l| l > above).map_or(0.0, |i| (i + 1) as f64 * WINDOW)
+}
+
+#[test]
+fn a_wrap_up_where_the_user_does_most_of_the_talking_belongs_to_the_meeting() {
+    let others = |s: f64| level(SPEECH, s);
+    // The user speaking for `s` seconds, the room after their last word.
+    let user = |s: f64| {
+        let mut v = sentences(ROOM, 32.0, s, (0.5, 1.5), 1);
+        v.resize((s / WINDOW).round() as usize, ROOM);
+        v
+    };
+    let cases = [
+        // A 30 s wrap-up 5 minutes after the call, where the others say 11.6 s.
+        (300.0, concat(&[others(5.8), level(SILENCE, 12.0), others(5.8), level(SILENCE, 6.4)]), concat(&[level(ROOM, 5.8), user(12.0), level(ROOM, 5.8), user(6.4)])),
+        // 5 minutes after the call, the user speaks 40 s, then the others 8 s.
+        (300.0, concat(&[level(SILENCE, 40.0), others(8.0)]), concat(&[user(40.0), level(ROOM, 8.0)])),
+        // 3 minutes after the call, the others say 4 s, then the user speaks 80 s.
+        (180.0, concat(&[others(4.0), level(SILENCE, 80.0)]), concat(&[level(ROOM, 4.0), user(80.0)])),
+    ];
+    for (pause, mac, mic) in cases {
+        let mac_audio = concat(&[speech(1200.0), level(SILENCE, pause), mac.clone(), level(SILENCE, 3600.0)]);
+        let microphone = concat(&[voice(1200.0), level(ROOM, pause), mic.clone(), level(ROOM, 3600.0)]);
+        let last_sound = 1200.0 + pause + last_heard(&mac, SILENCE + 1.0).max(last_heard(&mic, ROOM + 5.0));
+        assert_near(end_with_microphone(&mac_audio, &microphone), last_sound);
+    }
+}
+
+#[test]
+fn the_user_talking_alone_minutes_after_the_call_does_not_revive_it() {
+    // A minute of the user, 5 minutes after the call, with nothing on the Mac audio: a phone
+    // call, a word with someone in the room.
+    let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+    let microphone = concat(&[voice(1500.0), level(ROOM, 300.0), sentences(ROOM, 32.0, 60.0, (0.5, 1.5), 2), level(ROOM, 3600.0)]);
+    assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0);
+}
+
+#[test]
+fn loud_sounds_during_the_meeting_do_not_raise_the_voice_closing_words_are_measured_by() {
+    // A tenth of the meeting's windows 12 dB over the user's voice (a door, a cup, a laugh close
+    // to the microphone), then 40 s of closing words at the voice.
+    let mut noise = Noise(21);
+    let meeting: Vec<f32> = voice(1500.0).into_iter().map(|l| if noise.next() < 0.1 { -18.0 } else { l }).collect();
+    let closing = sentences(ROOM, 32.0, 40.0, (1.2, 2.5), 22);
+    let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+    let microphone = concat(&[meeting, closing.clone(), level(ROOM, 3600.0)]);
+    assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0 + seconds(&closing));
+}
+
+#[test]
+fn closing_words_softer_than_the_meeting_voice_are_kept() {
+    // The user leans back once the call is over: 8 to 10 dB under the voice of the meeting.
+    for softer in [8.0, 10.0] {
+        let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+        let closing = sentences(ROOM, 32.0 - softer, 40.0, (1.2, 2.5), 23);
+        let microphone = concat(&[voice_over(ROOM, 32.0, 1500.0, 24), closing.clone(), level(ROOM, 3600.0)]);
+        assert_near(end_with_microphone(&mac_audio, &microphone), 1500.0 + seconds(&closing));
+    }
+}
+
+#[test]
+fn the_end_found_says_when_the_others_fell_silent_and_until_when_the_user_concluded() {
+    let params = EndDetection::default();
+    let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
+    // The others' last word ends at 1499.5 s; the user's closing words at 1529.5 s.
+    let microphone = concat(&[voice(1500.0), voice(30.0), level(ROOM, 3570.0)]);
+    let found = find_end(&mac_audio, &microphone, WINDOW, &params).expect("an end");
+    assert!((found.others - 1499.5).abs() < 0.05, "{found:?}");
+    assert!(found.closing.is_some_and(|c| (c - 1529.5).abs() < 0.05), "{found:?}");
+    assert!((found.end - (1529.5 + params.margin)).abs() < 0.05, "{found:?}");
+    // Without closing words, the others set the end.
+    let found = find_end(&mac_audio, &concat(&[voice(1500.0), level(ROOM, 3600.0)]), WINDOW, &params).expect("an end");
+    assert_eq!(found.closing, None);
+    assert!((found.end - (found.others + params.margin)).abs() < 0.05, "{found:?}");
+}
+
+#[test]
+fn a_long_ring_within_reach_only_moves_the_end_later() {
+    // A FaceTime or phone ring of 25 s, five minutes after the call: taken for a wrap-up, it
+    // keeps five more minutes; it never cuts the meeting.
+    let levels = concat(&[speech(1200.0), level(SILENCE, 300.0), level(-26.0, 25.0), level(SILENCE, 3600.0)]);
+    assert_near(end(&levels), 1525.0);
+}
+
 // --- The proposal before processing, and the trim ---------------------------------------------
 
 use std::path::{Path, PathBuf};
@@ -491,7 +655,7 @@ fn proposal(bench: &mut Bench, id: MeetingId) -> f64 {
         _ => None,
     });
     let end = end.unwrap_or_else(|| panic!("no proposal: {events:?}"));
-    assert_eq!(bench.greffier.trim(id), Some(TrimState::Proposed { end }));
+    assert!(matches!(bench.greffier.trim(id), Some(TrimState::Proposed { end: e, .. }) if e == end));
     end
 }
 
@@ -682,7 +846,7 @@ fn a_failed_trim_leaves_the_original_in_place_and_the_proposal_open() {
     assert!(events.iter().any(|e| matches!(e, Event::TrimFailed { meeting, .. } if *meeting == id)), "{events:?}");
     assert_eq!(std::fs::read(&file).unwrap(), original);
     assert!(trash.trashed().is_empty());
-    assert_eq!(bench.greffier.trim(id), Some(TrimState::Proposed { end }), "the user can try again or decline");
+    assert!(matches!(bench.greffier.trim(id), Some(TrimState::Proposed { end: e, .. }) if e == end), "the user can try again or decline");
     assert_eq!(bench.meeting(id).status, Status::ToProcess);
     assert!(stray_files(&bench, id).is_empty(), "{:?}", stray_files(&bench, id));
 }
