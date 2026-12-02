@@ -378,11 +378,12 @@ struct Watch {
 }
 
 impl Watch {
-    /// Polls every [`FOCUS_POLL`], or at once when woken up, until asked to stop or the stream
-    /// breaks.
+    /// Polls every [`FOCUS_POLL`] (every [`RESTART_INTERVAL`] while the stream is being
+    /// restarted), or at once when woken up, until asked to stop or the stream breaks.
     fn run(&mut self, wake: &mpsc::Receiver<()>) {
         loop {
-            if let Err(mpsc::RecvTimeoutError::Disconnected) = wake.recv_timeout(FOCUS_POLL) {
+            let wait = if self.lost.is_some() { RESTART_INTERVAL } else { FOCUS_POLL };
+            if let Err(mpsc::RecvTimeoutError::Disconnected) = wake.recv_timeout(wait) {
                 return;
             }
             if self.shared.quit.load(Ordering::Relaxed) || self.shared.broken.load(Ordering::Relaxed) {
