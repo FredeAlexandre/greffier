@@ -177,7 +177,9 @@ fn meter(k: &Kit, key: &str, icon: &'static rune::Icon, label: &str, phase: f64,
     }
     row().w_full().gap(12.0).center_y()
         .child(glyph(icon, 15.0, k.c.icon_muted))
-        .child(text(label.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).w(130.0))
+        // 130 pt, or less beside the preview in a small window (the same in both meters, whose bars
+        // stay aligned), down to its own width.
+        .child(text(label.to_owned()).font(k.ty.ui_medium).color(k.c.text_base).grow(1.0).max_w(130.0))
         .child(bars)
 }
 
@@ -273,15 +275,17 @@ pub fn recording(s: &App, k: &Kit) -> El {
     };
     let phase = s.rec_phase;
     let pulse = 0.5 + 0.5 * (phase * 3.0).cos().abs() as f32;
+    // Never narrower than its content (the buttons, the meters at their narrowest): when the
+    // preview cannot fit beside it, the preview goes under it.
     let status = col()
+        .key("rec-status")
         .grow(1.0)
-        .min_w(0.0)
         .gap(18.0)
         .child(
             row().w_full().gap(14.0).center_y()
                 .child(el().size(14.0, 14.0).radius(7.0).fill(red()).opacity(pulse))
-                .child(text("Enregistrement en cours").font(k.ty.body_medium).color(k.c.text_base).grow(1.0))
-                .child(text(if s.folder.is_none() { "démo : temps accéléré ×20" } else { "" }).font(k.ty.text_xsmall).color(k.c.text_faint)),
+                .child(text("Enregistrement en cours").font(k.ty.body_medium).color(k.c.text_base))
+                .child(text(if s.folder.is_none() { "démo : temps accéléré ×20" } else { "" }).font(k.ty.text_xsmall).color(k.c.text_faint).grow(1.0).align(rune::Align::End).truncate()),
         )
         .child(text(ui::ts(r.duration)).key("rec-timer").font(tnum(title_style(56.0))).color(k.c.text_base))
         .child(meter(k, "lvl-mic", &ui::MIC, "Micro", phase, 0.0, r.sources.micro.then_some(r.levels.micro)))
@@ -291,7 +295,7 @@ pub fn recording(s: &App, k: &Kit) -> El {
                 .child(Button::new("Arrêter l'enregistrement").icon(&ui::STOP).variant(ButtonVariant::Danger).on_press(|s: &mut App| s.stop_recording()).build(k).key("stop"))
                 .child(Button::new("Poser un repère").icon(&ui::FLAG).variant(ButtonVariant::Outline).shortcut("⌘M").on_press(|s: &mut App| s.add_marker()).build(k).key("marker")),
         );
-    let mut inside = row().w_full().gap(24.0).items_start().child(status);
+    let mut inside = row().w_full().flex_wrap().gap(24.0).items_start().child(status);
     if r.sources.screen {
         inside = inside.child(screen_preview(s, k));
     }
@@ -339,7 +343,9 @@ fn screen_preview(s: &App, k: &Kit) -> El {
         .pixels_fit(&s.preview.pixels, rune::SurfaceFit::Fit)
         .label("Écran enregistré");
     let caption = row().gap(6.0).center_y().child(glyph(&ui::MONITOR, 13.0, k.c.text_faint)).child(text("Écran enregistré").font(k.ty.text_xsmall).color(k.c.text_faint));
-    col().key("rec-preview-card").w_frac(0.42).max_w(360.0).shrink().gap(8.0).child(picture).child(caption)
+    // Beside the status, it shares the room with it, from 210 to 360 pt (210 at the smallest
+    // window); under it, if it does not fit beside, 360 pt.
+    col().key("rec-preview-card").grow(1.0).min_w(210.0).max_w(360.0).gap(8.0).child(picture).child(caption)
 }
 
 /// The recording shortcut's field. rune-kit words its empty field in English ("Record

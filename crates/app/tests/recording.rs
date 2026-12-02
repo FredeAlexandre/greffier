@@ -193,7 +193,7 @@ fn the_recording_page_shows_the_recorded_screen_a_few_times_a_second() {
     let [x, y, w, h] = rect(&rt, "rec-preview");
     assert!(x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch, "the preview {:?} is in the card {:?}", [x, y, w, h], [cx, cy, cw, ch]);
     assert!((w / h - 480.0 / 300.0).abs() < 0.02, "{w}×{h}");
-    assert!((200.0..=360.0).contains(&w), "a modest size: {w} wide");
+    assert!((210.0..=360.0).contains(&w), "a modest size: {w} wide");
 
     // About five pictures a second, each one new: no picture is given twice.
     let before = pictures(&mut rt);
@@ -228,4 +228,37 @@ fn without_the_screen_source_the_recording_page_has_no_preview() {
     assert!(shown(&rt, "rec-card"));
     assert!(!shown(&rt, "rec-preview"), "no preview without the screen");
     assert_eq!(pictures(&mut rt), 0);
+}
+
+/// Whether two rects ([x, y, w, h]) share any area.
+fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+#[test]
+fn the_preview_never_covers_the_recording_card_from_the_smallest_window_up() {
+    // The window's minimum size, the VM's opening size, the default.
+    for size in [(980.0, 640.0), (1024.0, 678.0), (1360.0, 860.0)] {
+        let mut rt = app_sized(demo_core(), size);
+        rt.update(|s, _| s.start_recording());
+        wait(&mut rt, 0.3);
+        let card = rect(&rt, "rec-card");
+        let preview = rect(&rt, "rec-preview-card");
+        let inside = |r: [f32; 4]| r[0] >= card[0] - 0.5 && r[0] + r[2] <= card[0] + card[2] + 0.5 && r[1] >= card[1] - 0.5 && r[1] + r[3] <= card[1] + card[3] + 0.5;
+        assert!(inside(preview), "{size:?}: the preview {preview:?} is out of the card {card:?}");
+        let status = rect(&rt, "rec-status");
+        assert!(!overlap(status, preview), "{size:?}: the preview {preview:?} covers the status {status:?}");
+        // The status column holds its content: nothing of it runs out under the preview.
+        for key in ["rec-status", "lvl-mic", "lvl-sys", "rec-timer", "stop", "marker"] {
+            let r = rect(&rt, key);
+            assert!(inside(r), "{size:?}: {key} {r:?} is out of the card {card:?}");
+            assert!(r[0] + r[2] <= status[0] + status[2] + 0.5, "{size:?}: {key} {r:?} runs out of the status {status:?}");
+            assert!(!overlap(r, preview), "{size:?}: the preview {preview:?} covers {key} {r:?}");
+        }
+        // Beside the status, never under it: the card stays compact.
+        let status = rect(&rt, "rec-status");
+        assert!(preview[0] >= status[0] + status[2] && preview[1] < status[1] + status[3], "{size:?}: the preview {preview:?} is not beside the status {status:?}");
+        let [_, _, w, _] = rect(&rt, "rec-preview");
+        assert!((210.0..=360.0).contains(&w), "{size:?}: the preview is {w} wide");
+    }
 }
