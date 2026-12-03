@@ -5,8 +5,8 @@
 //! [`adapters`] plugs in the prototype's fake adapters: a capture with sped-up time, a
 //! transcriber and a diarizer that invent a short meeting, an agent that writes its summary.
 
-use crate::adapters::{Adapters, SummaryRequest, ResourceState, SummarySpeaker, Resource, ReviewResult, SummaryResult};
-use crate::fake::{FakeCapture, FakeTrash, FakeClock, FakeMp4Muxer, FakeResources, FakeAgent, FakeDiarizer, FakeTranscriber};
+use crate::adapters::{Adapters, MeetingLevels, SummaryRequest, ResourceState, SummarySpeaker, Resource, ReviewResult, SummaryResult};
+use crate::fake::{FakeAudioLevels, FakeCapture, FakeTrash, FakeClock, FakeMp4Muxer, FakeResources, FakeAgent, FakeDiarizer, FakeTranscriber, FakeTrimmer};
 use crate::meeting::{Stage, Speaker, Word, PassageToCheck, Marker, Utterance, Meeting, Status, PassageStatus, SpeakerTurn};
 use crate::time::{DateTime, hms};
 use crate::{summary, folder};
@@ -447,7 +447,24 @@ pub fn adapters() -> Adapters {
         clock: Box::new(FakeClock(TODAY)),
         trash: Box::new(FakeTrash::new()),
         mp4_muxing: Box::new(FakeMp4Muxer),
+        // A recording's call ends at 70 % of it: past half an hour, the silence after it is long
+        // enough for a proposal.
+        audio_levels: Box::new(FakeAudioLevels::new(1.5, |r| Ok(Some(mac_audio_levels(r.duration, r.duration * 0.7))))),
+        trimmer: Box::new(FakeTrimmer::new(1.0)),
     }
+}
+
+/// The Mac-audio levels of a recording of `duration` seconds whose call ends at `end`: a
+/// conversation (1.5 s of voice, 0.5 s of pause), then digital silence.
+pub fn mac_audio_levels(duration: f64, end: f64) -> MeetingLevels {
+    let window = crate::trim::LEVEL_WINDOW;
+    let levels = (0..(duration / window).round() as usize)
+        .map(|i| {
+            let t = i as f64 * window;
+            if t >= end { -120.0 } else if t % 2.0 < 1.5 { -24.0 } else { -65.0 }
+        })
+        .collect();
+    MeetingLevels { window, mac_audio: levels, microphone: Vec::new() }
 }
 
 fn resource(name: &str, detail: &str, state: ResourceState, size: u64, total: u64, stages: &[Stage]) -> Resource {

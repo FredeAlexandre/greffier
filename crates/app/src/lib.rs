@@ -25,6 +25,7 @@ mod speakers;
 mod meeting;
 mod overlays;
 mod pages;
+pub mod preview;
 mod record_shortcut;
 mod redo;
 mod settings;
@@ -33,10 +34,13 @@ mod watch;
 mod timeline;
 pub mod viewport;
 mod title;
+mod trim;
 mod ui;
 mod check;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rune::{AppHandle, AppSpec, Chrome, Cx, El, FileDialogOptions, Key, KeyEvent, MediaSource, Player, PlayerState, PointerPress, Shortcut, ShortcutError, ShortcutId, Spring, TextEdit, Tx, Waker};
@@ -44,6 +48,8 @@ use rune_kit::shell::{self, PaneMotion, PaneState, SidebarToggle, SplitView};
 use rune_kit::{ControlSize, Kit, ShortcutRecorderState};
 
 use greffier_cli::server::{IDLE_QUIT, IdlePolicy, Listener};
+use greffier_menubar::login::{self, LoginItem};
+use greffier_menubar::presence::{self, Step};
 use greffier_menubar::{AppMenu, Choice, MenubarIcon};
 use greffier_capture::sleep::KeepAwake;
 use greffier_core::adapters::{PermissionState, Permissions, ResourceState};
@@ -116,6 +122,8 @@ pub struct App {
     pub transcript_frames: u32,
     /// Phase of the recording animation (pulse, levels).
     pub rec_phase: f64,
+    /// The recording page's preview of the recorded screen.
+    pub preview: preview::Preview,
     /// Correcting a speaker's name or merging a speaker, in the Speakers tab.
     pub picking: Option<speakers::Picking>,
     pub toast: Option<Toast>,
@@ -166,8 +174,15 @@ pub struct App {
     pub watch: Option<watch::FolderWatch>,
     /// The import window, open when `Some`.
     pub import: Option<import::Draft>,
-    /// The meeting just imported: we ask when to start its processing.
-    pub process_imported: Option<MeetingId>,
+    /// The meeting just imported: we ask when to start its processing, once its trim is settled
+    /// (see [`App::process_question`]).
+    pub process_imported: Vec<MeetingId>,
+    /// Where the user moved the end of a meeting's trim (the timeline's handle), by meeting,
+    /// until the trim succeeds or is declined.
+    pub moved_trim_ends: std::collections::HashMap<MeetingId, f64>,
+    /// While the trim's handle is dragged: its meeting, and the end moved before the drag (to
+    /// put back if the drag is cancelled).
+    pub trim_grab: Option<(MeetingId, Option<f64>)>,
     /// The menu bar icon (window only, installed at launch).
     pub menu_bar: Option<MenubarIcon>,
     /// The application menu, the menu bar's « Greffier » menu (window only, installed at launch).
@@ -202,14 +217,31 @@ pub struct App {
     pub idle: IdlePolicy,
     /// The socket the command line talks to (live only).
     listener: Option<Listener>,
+    /// Greffier as a login item of macOS (« Ouvrir Greffier au démarrage du Mac »): macOS's in
+    /// the live installed app, none otherwise (a sandboxed build, the tests bring their own).
+    pub login_item: Option<Box<dyn LoginItem>>,
+    /// The login item's status as last drawn in the settings (read again while they show).
+    pub login_shown: Option<login::Status>,
+    /// When the login item's status was last read (`clock`): an XPC call, once a second at most.
+    login_read_at: f64,
+    /// Why the login item could not be changed.
+    pub login_error: Option<String>,
+    /// Whether a recording runs, for macOS's « may Greffier quit? », which can't wait for the UI
+    /// thread (`presence::guard_quit`). Follows the core ([`App::follow_core`]).
+    pub recording_now: Arc<AtomicBool>,
 }
 
-/// The macOS notification permission, which « Bilan prêt » needs.
+/// macOS's notifications: their permission, and posting « Bilan prêt » or « Fin de réunion
+/// détectée » when Greffier is not in front.
 pub trait NotificationPermission {
     /// Where it stands; `None` when the app cannot post (only the installed app can).
     fn state(&self) -> Option<PermissionState>;
     /// The macOS prompt, or Greffier's page in System Settings › Notifications once refused.
     fn request(&self);
+    /// Greffier is the app in front: what it would notify, its window already shows.
+    fn app_focused(&self) -> bool;
+    /// Posts a notification; one with the same id replaces it.
+    fn post(&self, notification: &rune_notify::Notification);
 }
 
 /// macOS's notification permission.
@@ -221,6 +253,12 @@ impl NotificationPermission for MacNotifications {
     }
     fn request(&self) {
         greffier_capture::notifications::request();
+    }
+    fn app_focused(&self) -> bool {
+        rune_notify::app_focused()
+    }
+    fn post(&self, notification: &rune_notify::Notification) {
+        rune_notify::post(notification);
     }
 }
 
@@ -237,7 +275,7 @@ impl App {
         self.search.is_some()
             || self.rename.is_some()
             || self.import.is_some()
-            || self.process_imported.is_some()
+            || self.process_question().is_some()
             || self.confirm_delete.is_some()
             || !self.short_recordings.is_empty()
             || self.redo_transcription.is_some()
@@ -285,6 +323,11 @@ impl App {
                 }
                 Event::DeletionProposed(id) => self.short_recordings.push(id),
                 Event::MeetingImported(id) => self.imported(id),
+                Event::TrimProposed { meeting, end } => self.trim_proposed(meeting, end),
+                Event::Trimmed(id) => self.trimmed(id),
+                Event::TrimFailed { meeting, message } => self.trim_failed(meeting, &message),
+                Event::NoEndFound(id) => self.no_end_found(id, None),
+                Event::EndSearchFailed { meeting, message } => self.no_end_found(meeting, Some(&message)),
                 Event::SummaryReady { meeting, title } => {
                     if self.page == Page::Meeting(meeting) {
                         self.command(Command::MarkRead(meeting));
@@ -353,14 +396,17 @@ impl App {
     /// has its toast). A click opens the meeting (`open_folder_named`), found by its folder: the
     /// id does not survive an app restart. Only the installed app can post.
     fn notify_summary(&self, id: MeetingId) {
-        if !self.live || rune_notify::app_focused() {
-            return;
-        }
         let Some(m) = self.core.meeting(id) else { return };
-        let n = rune_notify::Notification::new(format!("summary:{}", m.folder_name), "Bilan prêt")
-            .body(meeting::display_title(m, true))
-            .info("folder", m.folder_name.clone());
-        rune_notify::post(&n);
+        self.notify(rune_notify::Notification::new(format!("summary:{}", m.folder_name), "Bilan prêt").body(meeting::display_title(m, true)).info("folder", m.folder_name.clone()));
+    }
+    /// Posts `notification` when Greffier is not in front: its window would show it already.
+    /// Clicked, a notification carrying a `folder` opens that meeting.
+    pub(crate) fn notify(&self, notification: rune_notify::Notification) {
+        if let Some(n) = &self.notifications
+            && !n.app_focused()
+        {
+            n.post(&notification);
+        }
     }
     /// Opens the meeting whose folder has this name (click on a notification).
     pub fn open_folder_named(&mut self, name: &str) {
@@ -489,6 +535,83 @@ impl App {
     pub fn recorded(&self) -> bool {
         self.core.recording().is_some()
     }
+    /// The recording page shows the recorded screen: a recording of the screen, its page open, the
+    /// window seen (always, headless): not hidden or closed (Rune), not minimized or wholly
+    /// covered (AppKit's occlusion, which Rune does not tell).
+    pub fn preview_shown(&self) -> bool {
+        self.page == Page::Recording
+            && self.core.recording().is_some_and(|r| r.sources.screen)
+            && (!self.live || self.handle.as_ref().is_none_or(rune::AppHandle::is_visible) && greffier_menubar::window_seen())
+    }
+    /// Greffier lives in the menu bar and has a window and a Dock icon only when asked for
+    /// ([`presence::step`]): carries out what follows `event`. The Dock icon follows the window
+    /// ([`presence::window_wanted`], before Rune shows the window later in this turn), and the app
+    /// comes in front with it, or gives the activation back without it. On the UI thread.
+    fn present(&mut self, event: presence::Event) -> Step {
+        let step = presence::step(event);
+        match step {
+            Step::ShowWindow => {
+                self.window_shown();
+                if self.live {
+                    presence::window_wanted(true);
+                }
+                if let Some(h) = &self.handle {
+                    h.open();
+                }
+            }
+            Step::MenuBarOnly if self.live => presence::window_wanted(false),
+            Step::MenuBarOnly | Step::Nothing => {}
+        }
+        step
+    }
+    /// Whether Greffier may quit now, as the user asks ([`presence::quit_allowed`]); if not, says
+    /// why. The menu bar icon's « Quitter Greffier » is greyed out during a recording; the
+    /// application menu's stays active so that ⌘Q gets here and is answered.
+    fn may_quit(&mut self) -> bool {
+        let allowed = presence::quit_allowed(presence::QuitAsked::ByUser, self.recorded());
+        if !allowed {
+            self.quit_refused();
+        }
+        allowed
+    }
+    /// A quit refused during a recording ([`presence::quit_allowed`]): says why, in the window if
+    /// it shows (⌘Q).
+    pub fn quit_refused(&mut self) {
+        self.toast = Some(Toast { text: "Arrête l'enregistrement avant de quitter Greffier.".into(), meeting: None, until: self.clock + 5.0, error: true });
+    }
+    /// Greffier quits ([`presence::quit_allowed`] let it: no recording, or the session ends): the
+    /// socket goes, and a recording still running stops, so that its meeting is kept whole.
+    pub fn quitting(&mut self) {
+        self.listener = None;
+        if self.recorded() {
+            self.stop_recording();
+        }
+    }
+    /// « Ouvrir Greffier au démarrage du Mac »: registers or unregisters the login item, or opens
+    /// System Settings where it was turned off ([`login::toggle`], on its current status).
+    pub fn toggle_login_item(&mut self) {
+        let Some(item) = &self.login_item else { return };
+        let done = match login::toggle(item.status()) {
+            login::Action::Register => item.register(),
+            login::Action::Unregister => item.unregister(),
+            login::Action::OpenSystemSettings => {
+                item.open_system_settings();
+                Ok(())
+            }
+            login::Action::Nothing => Ok(()),
+        };
+        if let Err(e) = &done {
+            eprintln!("greffier: login item: {e}");
+        }
+        self.login_error = done.err();
+        self.login_shown = Some(item.status());
+        self.login_read_at = self.clock;
+    }
+    /// The login item's status, for the settings switch: unavailable outside the live installed
+    /// app.
+    pub fn login_status(&self) -> login::Status {
+        self.login_shown.unwrap_or(login::Status::Unavailable)
+    }
     /// Installs the menu bar icon. Its choices do the same as the global shortcut, on the UI
     /// thread (`AppHandle::update`), like it.
     fn install_menu_bar(&mut self) {
@@ -509,8 +632,8 @@ impl App {
     }
     /// A choice in the application menu. « Réglages… » opens the settings page, as the sidebar's
     /// « Réglages », and shows the window if it was closed (`show_window`, as the click on « Bilan
-    /// prêt »). « Quitter Greffier » quits as the menu bar icon's does; like it, it is greyed out
-    /// during a recording.
+    /// prêt »). « Quitter Greffier » (⌘Q) quits as the menu bar icon's does, except during a
+    /// recording: it then stays and says why ([`App::may_quit`]).
     pub fn choose_in_app_menu(&mut self, choice: AppChoice) {
         match choice {
             AppChoice::Settings => {
@@ -518,7 +641,9 @@ impl App {
                 self.show_window();
             }
             AppChoice::Quit => {
-                if let Some(h) = &self.handle {
+                if self.may_quit()
+                    && let Some(h) = &self.handle
+                {
                     h.quit();
                 }
             }
@@ -527,6 +652,7 @@ impl App {
     /// What follows the core's state, after each command and each step of its time: the menu
     /// bar icon, the keep-awake assertion and the open meeting's player.
     fn follow_core(&mut self) {
+        self.recording_now.store(self.recorded(), Ordering::Release);
         self.show_menu_bar();
         self.keep_awake();
         self.follow_recording();
@@ -579,10 +705,13 @@ impl App {
             m.show(state);
         }
     }
-    fn menu_bar_state(&self) -> greffier_menubar::State {
+    /// What the menu bar icon and the application menu show: the recording, or none; and the
+    /// meetings whose proposed end waits for an answer.
+    pub fn menu_bar_state(&self) -> greffier_menubar::State {
+        let waiting = self.core.meetings().iter().filter(|m| matches!(self.core.trim(m.id), Some(greffier_core::trim::TrimState::Proposed { .. }))).count();
         match self.core.recording() {
-            Some(r) => greffier_menubar::State::Recording { duration: r.duration },
-            None => greffier_menubar::State::Ready { possible: !self.needs_folder },
+            Some(r) => greffier_menubar::State::Recording { duration: r.duration, waiting },
+            None => greffier_menubar::State::Ready { possible: !self.needs_folder, waiting },
         }
     }
     pub fn start_recording(&mut self) {
@@ -751,10 +880,9 @@ impl App {
         if self.redo_transcription.as_ref().is_some_and(|r| r.meeting == id) {
             self.redo_transcription = None;
         }
-        if self.process_imported == Some(id) {
-            self.process_imported = None;
-        }
         self.short_recordings.retain(|r| *r != id);
+        self.process_imported.retain(|r| *r != id);
+        self.moved_trim_ends.remove(&id);
     }
     /// Watches the chosen meetings folder, once the UI is ready to be woken.
     fn watch_folder(&mut self) {
@@ -873,7 +1001,7 @@ fn prototype() -> Greffier {
 /// The window's core on a meetings folder, with the real resources, whose checks it starts right
 /// away, and the lexicon and search cache from the app folder.
 fn real_core(folder: &Path, meetings: bool) -> Greffier {
-    let mut core = if meetings { Greffier::open(folder, settings::adapters()) } else { Greffier::with_meetings(folder, settings::adapters(), vec![]) };
+    let mut core = if meetings { Greffier::launch(folder, settings::adapters()) } else { Greffier::with_meetings(folder, settings::adapters(), vec![]) };
     let lexicon = settings::lexicon_path();
     let search_cache = Some(settings::search_cache());
     for c in [Command::ChangeSettings(greffier_core::Settings { lexicon, search_cache, ..core.settings().clone() }), Command::CheckResources] {
@@ -947,6 +1075,7 @@ impl App {
             timeline_swipe: viewport::Swipe::default(),
             transcript_frames: 0,
             rec_phase: 0.0,
+            preview: preview::Preview::default(),
             picking: None,
             toast: None,
             clock: 0.0,
@@ -972,7 +1101,9 @@ impl App {
             people,
             watch: None,
             import: None,
-            process_imported: None,
+            process_imported: Vec::new(),
+            moved_trim_ends: Default::default(),
+            trim_grab: None,
             menu_bar: None,
             app_menu: None,
             rename: None,
@@ -988,6 +1119,11 @@ impl App {
             background: false,
             idle: IdlePolicy::new(false, IDLE_QUIT, 0.0),
             listener: None,
+            login_item: (live && settings::installed_app()).then(|| Box::new(login::MacLoginItem) as Box<dyn LoginItem>),
+            login_shown: None,
+            login_read_at: f64::NEG_INFINITY,
+            login_error: None,
+            recording_now: Arc::default(),
         }
     }
 }
@@ -1108,6 +1244,26 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     } else {
         s.permissions_shown = None;
     }
+    // The login switch follows macOS too: turned on again in System Settings, it shows within a
+    // second. Read once a second at most (an XPC call), not on each frame of an animation.
+    if s.page == Page::Settings
+        && let Some(item) = &s.login_item
+    {
+        if s.login_shown.is_none() || s.clock - s.login_read_at >= 1.0 {
+            let now = item.status();
+            s.login_read_at = s.clock;
+            if s.login_shown != Some(now) {
+                s.login_shown = Some(now);
+                changed = true;
+            }
+        }
+        if s.login_shown == Some(login::Status::NeedsApproval) && !active {
+            tx.wake_after(Duration::from_secs(1));
+        }
+    } else {
+        // Read again as soon as the settings show again.
+        s.login_shown = None;
+    }
     // A file changed in the meetings folder: the core rereads what changed outside the app.
     if s.watch.as_ref().is_some_and(watch::FolderWatch::has_changed) {
         let events = s.core.rescan_folder();
@@ -1121,6 +1277,12 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
     s.handle(events);
     s.follow_core();
+    // The preview follows the recorded screen while its page is on screen, and only then.
+    if s.preview_shown() {
+        changed |= s.preview.refresh(&mut s.core, clock);
+    } else if !s.recorded() {
+        s.preview.clear();
+    }
 
     if let Some(t) = &s.toast {
         if clock > t.until {
@@ -1299,13 +1461,15 @@ fn scene_info(s: &mut App) {
     scene_meeting(s);
     s.tab = Tab::Info;
 }
-/// 12 min 34 of recording (time sped up ×20), a marker at 5 min 12.
+/// 12 min 34 of recording (time sped up ×20), a marker at 5 min 12, the preview showing the
+/// recorded screen.
 fn scene_recording(s: &mut App) {
     s.start_recording();
     s.core.advance(312.0 / demo::RECORDING_SPEED);
     s.add_marker();
     s.core.advance(442.0 / demo::RECORDING_SPEED);
     s.rec_phase = 1.3;
+    s.preview.refresh(&mut s.core, 0.0);
 }
 /// The recording page before starting: sources and permissions.
 fn scene_record_ready(s: &mut App) {
@@ -1366,6 +1530,51 @@ fn scene_redo_transcription(s: &mut App) {
     s.start_redo_transcription(2);
     if let Some(r) = &mut s.redo_transcription {
         r.number = Some(4);
+    }
+}
+/// A recording left running: 40 min, the call ended at 28 min; the proposed end on the timeline.
+fn scene_trim(s: &mut App) {
+    s.start_recording();
+    s.core.advance(2400.0 / demo::RECORDING_SPEED);
+    s.stop_recording();
+    s.core.advance(2.0);
+    s.seek(greffier_core::hms(0, 27, 40));
+}
+/// The proposed end moved to 30 min with the timeline's handle.
+fn scene_trim_moved(s: &mut App) {
+    scene_trim(s);
+    if let Page::Meeting(id) = s.page {
+        s.move_trim_end(id, 1800.0);
+    }
+}
+/// The proposed end on a timeline zoomed in around it (⌘ + wheel), the playhead before it.
+fn scene_trim_zoomed(s: &mut App) {
+    scene_trim(s);
+    if let Page::Meeting(id) = s.page
+        && let Some(end) = s.trim_end(id)
+    {
+        let len = s.timeline_length();
+        let w = 560.0;
+        s.zoom_timeline(8.0, s.timeline.x(end, len, w), w);
+    }
+}
+/// « Recadrer… » on a meeting whose call goes on to the end: no end found, placed by hand at
+/// 1:02:13 of a 1 h 30 recording.
+fn scene_trim_by_hand(s: &mut App) {
+    let audio = greffier_core::fake::FakeAudioLevels::new(1.5, |r| Ok(Some(demo::mac_audio_levels(r.duration, r.duration))));
+    let adapters = greffier_core::adapters::Adapters { audio_levels: Box::new(audio), ..demo::adapters() };
+    s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
+    let mut settings = s.core.settings().clone();
+    settings.process_on_stop = false;
+    s.command(Command::ChangeSettings(settings));
+    s.start_recording();
+    s.core.advance(5400.0 / demo::RECORDING_SPEED);
+    s.stop_recording();
+    s.core.advance(2.0);
+    if let Page::Meeting(id) = s.page {
+        s.find_trim_end(id);
+        s.core.advance(2.0);
+        s.move_trim_end(id, greffier_core::hms(1, 2, 13));
     }
 }
 fn scene_unprocessed(s: &mut App) {
@@ -1492,6 +1701,10 @@ pub fn spec() -> AppSpec<App> {
             ("queue", scene_queue),
             ("failed", scene_failed),
             ("unprocessed", scene_unprocessed),
+            ("trim", scene_trim),
+            ("trim-moved", scene_trim_moved),
+            ("trim-zoomed", scene_trim_zoomed),
+            ("trim-by-hand", scene_trim_by_hand),
             ("redo", scene_redo),
             ("redo-transcription", scene_redo_transcription),
             ("settings", scene_settings),
@@ -1557,20 +1770,26 @@ pub fn app(launch: Launch) -> rune::App<App> {
     .menu("Présentation")
     .key_equivalent("cmd+0".parse().expect("shortcut"))
     .keys_first();
-    // Closing the window keeps the app (and the menu bar icon) running: ⌘Q quits it.
+    // Greffier keeps running in the menu bar (icon, global shortcut) without its window: ⌘Q or
+    // « Quitter Greffier » quits it. The window opens at launch unless macOS launched Greffier
+    // at login or the command line in the background (decided in the first update), and closing
+    // it takes the Dock icon away (`App::present`).
     let mut app = rune::App::new(spec)
         .init(move || if launch.background { init().in_background(idle_quit) } else { init() })
         .args(rune_args)
         .chrome(chrome)
         .menu_item(import)
         .menu_item(whole)
-        .keep_running()
+        .windowless()
+        .on_close(|s: &mut App, _| {
+            s.present(presence::Event::WindowClosed);
+        })
         .on_reopen(command_line::on_reopen)
-        .on_quit(|s: &mut App, _| s.listener = None);
+        .on_quit(|s: &mut App, _| s.quitting());
     if launch.background {
         // No Dock icon nor activation until the window shows (`App::window_shown`); the Edit
         // and Window menus, which a regular app gets by itself, then come with the app menu.
-        app = app.windowless().accessory().standard_menus();
+        app = app.accessory().standard_menus();
     }
     let handle = app.handle();
     let shared = handle.clone();
@@ -1578,9 +1797,22 @@ pub fn app(launch: Launch) -> rune::App<App> {
     handle.update(move |s, tx| {
         s.shortcuts = Some(Box::new(shared.clone()));
         s.handle = Some(shared);
+        // The first update runs while AppKit finishes launching, with the launch's Apple event.
+        let how = if launch.background { presence::Launch::InBackground } else { presence::launch() };
+        s.present(presence::Event::Launched(how));
         s.register_record_shortcut();
         if s.live {
             s.install_menu_bar();
+            // ⌘Q, the Dock's Quit and quit Apple events: never during a recording, unless the
+            // session ends (`presence::quit_allowed`).
+            let (recording, h) = (s.recording_now.clone(), shared_for_clicks.clone());
+            presence::guard_quit(move |asked| {
+                let refused = !presence::quit_allowed(asked, recording.load(Ordering::Acquire));
+                if refused {
+                    h.update(|s: &mut App, _| s.quit_refused());
+                }
+                refused
+            });
             // Once winit's and Rune's menus are in place (the first update runs after the
             // window started).
             s.install_app_menu();

@@ -51,11 +51,16 @@ impl<T> Task<T> for FakeTask<T> {
 /// A capture whose time runs `speed` times faster than the elapsed time. It writes as it goes a
 /// small fragmented MP4 with no picture or sound (one track, one fragment per poll), whose
 /// duration reads back like that of a real recording, even cut off. Its final duration is at
-/// least `min_duration`.
+/// least `min_duration`. Its preview, when it records the screen, is a drawn video call that
+/// changes [`PREVIEW_INTERVAL`] after [`PREVIEW_INTERVAL`] of elapsed time ([`demo_screen`]).
 pub struct FakeCapture {
     speed: f64,
     min_duration: f64,
     duration: f64,
+    /// Elapsed time since the start, for the preview: pictures come in real time.
+    elapsed: f64,
+    /// The screen is recorded.
+    screen: bool,
     file: Option<PathBuf>,
     /// Milliseconds already written in the fragments, and number of the next fragment.
     written: u64,
@@ -69,7 +74,7 @@ pub struct FakeCapture {
 
 impl FakeCapture {
     pub fn new(speed: f64, min_duration: f64) -> FakeCapture {
-        FakeCapture { speed, min_duration, duration: 0.0, file: None, written: 0, fragment: 1, permissions: Permissions::GRANTED, breakdown: None, failure_on_stop: None }
+        FakeCapture { speed, min_duration, duration: 0.0, elapsed: 0.0, screen: false, file: None, written: 0, fragment: 1, permissions: Permissions::GRANTED, breakdown: None, failure_on_stop: None }
     }
 
     /// The capture stops on its own after `duration` recorded seconds, as when macOS cuts the
@@ -126,6 +131,8 @@ impl Capture for FakeCapture {
         }
         std::fs::write(&request.file, mp4::start()).map_err(|e| e.to_string())?;
         self.duration = 0.0;
+        self.elapsed = 0.0;
+        self.screen = request.sources.screen;
         self.written = 0;
         self.fragment = 1;
         self.file = Some(request.file);
@@ -136,6 +143,7 @@ impl Capture for FakeCapture {
         let mut error = None;
         if self.file.is_some() {
             self.duration += elapsed * self.speed;
+            self.elapsed += elapsed;
             if let Some((end, message)) = &self.breakdown
                 && self.duration >= *end
             {
@@ -157,6 +165,107 @@ impl Capture for FakeCapture {
         self.file.take().ok_or("aucun enregistrement en cours")?;
         Ok(self.duration)
     }
+
+    fn preview(&mut self, after: u64) -> Option<PreviewFrame> {
+        if self.file.is_none() || !self.screen {
+            return None;
+        }
+        // A new picture every PREVIEW_INTERVAL (the small margin absorbs the sum's rounding).
+        let sequence = (self.elapsed / PREVIEW_INTERVAL + 1e-6).floor() as u64 + 1;
+        if sequence <= after {
+            return None;
+        }
+        let (width, height) = DEMO_SCREEN;
+        let rgba = demo_screen((sequence - 1) as f64 * PREVIEW_INTERVAL);
+        Some(PreviewFrame { width, height, rgba, sequence })
+    }
+}
+
+/// The size of the fake capture's pictures: a 16:10 screen.
+pub const DEMO_SCREEN: (u32, u32) = (480, 300);
+
+/// The fake capture's picture at `t` seconds into the recording: a video call on a desktop, four
+/// people, the one speaking framed in green (a new one every 3 s), and the pointer going round.
+pub fn demo_screen(t: f64) -> Vec<u8> {
+    let (w, h) = (DEMO_SCREEN.0 as i32, DEMO_SCREEN.1 as i32);
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let mut put = |x: i32, y: i32, c: [u8; 3]| {
+        if (0..w).contains(&x) && (0..h).contains(&y) {
+            let i = ((y * w + x) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    };
+    let mix = |a: [u8; 3], b: [u8; 3], k: f64| -> [u8; 3] { std::array::from_fn(|i| (f64::from(a[i]) + (f64::from(b[i]) - f64::from(a[i])) * k).round() as u8) };
+    // Inside a rectangle with rounded corners.
+    let inside = |x: i32, y: i32, (x0, y0, x1, y1): (i32, i32, i32, i32), r: i32| -> bool {
+        if x < x0 || x >= x1 || y < y0 || y >= y1 {
+            return false;
+        }
+        let cx = x.clamp(x0 + r, x1 - 1 - r);
+        let cy = y.clamp(y0 + r, y1 - 1 - r);
+        (x - cx).pow(2) + (y - cy).pow(2) <= r * r
+    };
+    let window = (28, 22, w - 28, h - 22);
+    let bar = 18;
+    let tiles: Vec<(i32, i32, i32, i32)> = {
+        let (x0, y0, x1, y1) = (window.0 + 8, window.1 + bar + 8, window.2 - 8, window.3 - 8);
+        let (tw, th) = ((x1 - x0 - 6) / 2, (y1 - y0 - 6) / 2);
+        (0..4).map(|i| {
+            let (cx, cy) = (x0 + (i % 2) * (tw + 6), y0 + (i / 2) * (th + 6));
+            (cx, cy, cx + tw, cy + th)
+        }).collect()
+    };
+    let colours = [[58, 74, 94], [82, 64, 92], [62, 90, 78], [92, 78, 62]];
+    let speaking = (t / 3.0).floor() as usize % 4;
+    for y in 0..h {
+        for x in 0..w {
+            let mut c = mix([29, 43, 79], [74, 52, 96], f64::from(y) / f64::from(h));
+            if inside(x, y, window, 8) {
+                c = if y < window.1 + bar { [43, 44, 48] } else { [24, 25, 28] };
+            }
+            for (i, &tile) in tiles.iter().enumerate() {
+                if !inside(x, y, tile, 5) {
+                    continue;
+                }
+                let inner = (tile.0 + 3, tile.1 + 3, tile.2 - 3, tile.3 - 3);
+                c = if i == speaking && !inside(x, y, inner, 3) { [74, 222, 128] } else { colours[i] };
+                let (cx, cy) = ((tile.0 + tile.2) / 2, (tile.1 + tile.3) / 2 - 6);
+                let d = (x - cx).pow(2) + (y - cy).pow(2);
+                if d <= 20 * 20 {
+                    c = mix(colours[i], [235, 235, 240], 0.55);
+                }
+                if inside(x, y, (tile.0 + 8, tile.3 - 16, tile.0 + 56, tile.3 - 8), 3) {
+                    c = [20, 20, 24];
+                }
+            }
+            put(x, y, c);
+        }
+    }
+    for (i, colour) in [[255, 95, 87], [254, 188, 46], [40, 200, 64]].into_iter().enumerate() {
+        let (cx, cy) = (window.0 + 12 + 12 * i as i32, window.1 + bar / 2);
+        for y in cy - 4..=cy + 4 {
+            for x in cx - 4..=cx + 4 {
+                if (x - cx).pow(2) + (y - cy).pow(2) <= 16 {
+                    put(x, y, colour);
+                }
+            }
+        }
+    }
+    // The pointer: a white arrow outlined in black, its tip at (px, py).
+    let (tip_x, tip_y) = ((f64::from(w) / 2.0 + 150.0 * (t * 0.9).sin()) as i32, (f64::from(h) / 2.0 + 80.0 * (t * 1.3).sin()) as i32);
+    for dy in 0..14 {
+        for dx in 0..=dy * 2 / 3 {
+            let edge = dx == 0 || dx == dy * 2 / 3 || dy == 13;
+            put(tip_x + dx, tip_y + dy, if edge { [0, 0, 0] } else { [255, 255, 255] });
+        }
+    }
+    px
+}
+
+/// Writes a recording of `duration` seconds as the fake capture does (a fragmented MP4 with one
+/// silent track): a medium to import in the tests.
+pub fn write_recording(file: &Path, duration: f64) -> std::io::Result<()> {
+    std::fs::write(file, [mp4::start(), mp4::fragment(1, 0, (duration * 1000.0).round() as u32)].concat())
 }
 
 /// The boxes of the fake capture's fragmented MP4: one track at a thousandth of a second.
@@ -569,5 +678,75 @@ impl Mp4Muxer for FakeMp4Muxer {
         }
         let byte_rate = byte_rate.filter(|r| *r > 0)?;
         Some(data? as f64 / f64::from(byte_rate))
+    }
+}
+
+/// Returns, after `duration` seconds, the Mac-audio levels its function produces for the
+/// request.
+pub struct FakeAudioLevels {
+    duration: f64,
+    produce: Producer<LevelsRequest, Option<MeetingLevels>>,
+}
+
+impl FakeAudioLevels {
+    pub fn new(duration: f64, produce: impl FnMut(&LevelsRequest) -> Result<Option<MeetingLevels>, String> + 'static) -> FakeAudioLevels {
+        FakeAudioLevels { duration, produce: Box::new(produce) }
+    }
+    /// Media without a Mac-audio track: never a proposal.
+    pub fn none() -> FakeAudioLevels {
+        FakeAudioLevels::new(0.0, |_| Ok(None))
+    }
+}
+
+impl AudioLevels for FakeAudioLevels {
+    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<MeetingLevels>> {
+        FakeTask::boxed(self.duration, (self.produce)(&request))
+    }
+}
+
+/// A trim that takes `duration` seconds and writes, instead of the cut media, a small fragmented
+/// MP4 with no picture or sound (like [`FakeCapture`]'s) whose duration reads back as the part
+/// kept. It can fail, or write a file of the wrong length, like a broken export.
+#[derive(Clone, Debug, Default)]
+pub struct FakeTrimmer {
+    duration: f64,
+    failure: Option<String>,
+    wrong_length: bool,
+    /// The requests received, in order.
+    requests: std::sync::Arc<std::sync::Mutex<Vec<TrimRequest>>>,
+}
+
+impl FakeTrimmer {
+    pub fn new(duration: f64) -> FakeTrimmer {
+        FakeTrimmer { duration, ..FakeTrimmer::default() }
+    }
+    /// The trim fails with this message, writing nothing.
+    pub fn failing(mut self, message: &str) -> FakeTrimmer {
+        self.failure = Some(message.into());
+        self
+    }
+    /// The trimmed file is half as long as it should be.
+    pub fn wrong_length(mut self) -> FakeTrimmer {
+        self.wrong_length = true;
+        self
+    }
+    /// The trims asked for, in order (copies share them).
+    pub fn requests(&self) -> Vec<TrimRequest> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
+impl Trimmer for FakeTrimmer {
+    fn trim(&mut self, request: TrimRequest) -> BoxedTask<()> {
+        self.requests.lock().expect("requests").push(request.clone());
+        let result = match &self.failure {
+            Some(m) => Err(m.clone()),
+            None => {
+                let kept = (request.end - request.start) * if self.wrong_length { 0.5 } else { 1.0 };
+                let bytes = [mp4::start(), mp4::fragment(1, 0, (kept * 1000.0).round() as u32)].concat();
+                std::fs::write(&request.to, bytes).map_err(|e| format!("{} : {e}", request.to.display()))
+            }
+        };
+        FakeTask::boxed(self.duration, result)
     }
 }

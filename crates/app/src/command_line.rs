@@ -12,6 +12,8 @@ use greffier_cli::server::{self, Host, IdlePolicy, LockError};
 use greffier_core::{Event, Greffier, MeetingId, Status};
 use rune::Tx;
 
+use greffier_menubar::presence::{self, Step};
+
 use crate::{App, Toast, settings};
 
 /// Replaces the idle delay of a process started in the background, in seconds
@@ -101,22 +103,15 @@ impl App {
     pub fn answer(&mut self, request: Request, now: f64) -> Response {
         self.idle.request(now.max(self.clock));
         let response = server::answer(self, request);
-        // The question after an import, about a meeting the command line since queued.
-        if let Some(id) = self.process_imported
-            && self.core.meeting(id).is_none_or(|m| m.status != Status::ToProcess)
-        {
-            self.process_imported = None;
-        }
+        // The questions after an import, about meetings the command line since queued.
+        self.process_imported.retain(|&id| self.core.meeting(id).is_some_and(|m| m.status == Status::ToProcess));
         response
     }
 
-    /// Shows the window (and the Dock icon of an app started in the background); from then on
-    /// the app no longer quits on its own.
+    /// Shows the window in front, with the Dock icon (`App::present`); from then on the app no
+    /// longer quits on its own.
     pub fn show_window(&mut self) {
-        self.window_shown();
-        if let Some(h) = &self.handle {
-            h.open();
-        }
+        self.present(presence::Event::OpenAsked);
     }
 
     /// The window shows, however it came: the app no longer quits on its own, and one started
@@ -153,6 +148,9 @@ impl App {
     /// Quits: the socket goes first, so that the command line launches a new process rather
     /// than talk to one quitting.
     pub(crate) fn quit(&mut self, tx: &mut Tx) {
+        if !self.may_quit() {
+            return;
+        }
         self.listener = None;
         tx.quit();
     }
@@ -220,13 +218,16 @@ impl Host for App {
     }
 }
 
-/// macOS reopens the app (Dock, Finder, `open`): an app started in the background, without a
-/// Dock icon, shows its window as one opened normally would.
-pub(crate) fn on_reopen(s: &mut App, _visible: bool, _tx: &mut Tx) -> bool {
-    if !s.background {
-        s.window_shown();
-        return false;
+/// macOS reopens the app (Dock, Finder, `open`): with its window closed (or never shown, in the
+/// background or after a login launch), the window shows in front with the Dock icon, as one
+/// opened normally would; with the window shown, macOS's own handling brings it forward. True
+/// when handled here.
+pub(crate) fn on_reopen(s: &mut App, visible: bool, _tx: &mut Tx) -> bool {
+    match s.present(presence::Event::Reopened { window_shown: visible }) {
+        Step::Nothing => {
+            s.window_shown();
+            false
+        }
+        _ => true,
     }
-    s.show_window();
-    true
 }

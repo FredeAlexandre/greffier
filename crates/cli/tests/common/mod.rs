@@ -48,6 +48,14 @@ pub fn media() -> (Temp, PathBuf) {
     (t, file)
 }
 
+/// A 40-minute recording to import, long enough for Greffier to look for the meeting's end.
+pub fn long_media() -> (Temp, PathBuf) {
+    let t = Temp::new();
+    let file = t.0.join("Appel oublié.mp4");
+    greffier_core::fake::write_recording(&file, 2400.0).expect("media");
+    (t, file)
+}
+
 /// A Greffier process in a thread of this one: a core on `folder` with these adapters, the
 /// socket in `app`, time moving `speed` times faster than the clock.
 pub struct Served {

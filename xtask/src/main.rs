@@ -3,7 +3,7 @@
 //!     cargo xtask install-app [--binary PATH] [--no-launch] [--no-link]
 //!     cargo xtask vendor-whisper
 //!     cargo xtask publish-pyannote <pyannote-community-1 folder>
-//!     cargo xtask smoke [--with-claude] [--only capture|engines|claude]
+//!     cargo xtask smoke [--with-claude] [--only capture|trim|engines|claude]
 //!     cargo xtask bench [--only TEXT] [--upload]
 //!     cargo xtask sandbox [--reset] [--seed fixtures|PATH]
 //!     cargo xtask engines -- <command>
@@ -35,7 +35,7 @@ const USAGE: &str = "usage:
                                                             build, sign and install Greffier.app, link ~/.local/bin/greffier to it
     cargo xtask vendor-whisper                              copy the pinned whisper.cpp sources into crates/engines/whisper.cpp/
     cargo xtask publish-pyannote <folder>                   publish the pyannote-community-1 release
-    cargo xtask smoke [--with-claude] [--only SUITE]        run the ignored tests against the real Mac (capture, engines; claude costs tokens)
+    cargo xtask smoke [--with-claude] [--only SUITE]        run the ignored tests against the real Mac (capture, trim, engines; claude costs tokens)
     cargo xtask bench [--only TEXT] [--upload]              run the benchmark scenarios (time, heap), send them to Bencher
     cargo xtask sandbox [--reset] [--seed fixtures|PATH]    ready this worktree's sandbox home (.sandbox/home), seed its meetings
     cargo xtask engines -- <command>                        run a command using whisper, pyannote or claude once an engine slot is free

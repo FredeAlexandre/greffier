@@ -66,6 +66,8 @@ pub fn adapters() -> Adapters {
         clock: Box::new(FakeClock(DateTime::new(2026, 11, 21, 14, 2))),
         trash: Box::new(FakeTrash::new()),
         mp4_muxing: Box::new(greffier_core::fake::FakeMp4Muxer),
+        audio_levels: Box::new(greffier_core::fake::FakeAudioLevels::none()),
+        trimmer: Box::new(greffier_core::fake::FakeTrimmer::new(STAGE_DURATION)),
     }
 }
 
@@ -95,7 +97,12 @@ impl Bench {
 
     /// Restarts the core on the same meetings folder, as at the app's next launch.
     pub fn reopen(&mut self) {
-        self.greffier = Greffier::open(&self.folder, adapters());
+        self.greffier = Greffier::launch(&self.folder, adapters());
+    }
+
+    /// [`Bench::reopen`] with these adapters.
+    pub fn reopen_with(&mut self, adapters: Adapters) {
+        self.greffier = Greffier::launch(&self.folder, adapters);
     }
 
     /// The meeting whose folder has this name.

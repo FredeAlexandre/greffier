@@ -6,7 +6,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{Temp, fixtures, media};
+use common::{Temp, fixtures, long_media, media};
 use greffier_cli::protocol::{Action, Done, LiveStatus, Request, Resolution, Response, Stage};
 use greffier_cli::server::{self, Host};
 use greffier_core::{Event, Greffier, MeetingId, PassageStatus, Status};
@@ -411,6 +411,35 @@ fn import_without_processing_leaves_it_to_process() {
     assert_eq!(done.message, format!("{} · imported", done.meeting.clone().unwrap()));
     assert_eq!(h.named(&done.folder_name.unwrap()).status, Status::ToProcess);
     assert!(!h.core.busy());
+}
+
+#[test]
+fn import_of_a_long_recording_queues_it_at_once_without_a_trim_proposal() {
+    // The command line asked to process: Greffier does not hold the meeting for a trim nobody
+    // would see from here.
+    let mut h = host();
+    let (_outside, file) = long_media();
+    let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: true });
+    assert_eq!(done.message, format!("{} · imported, queued: Transcription", done.meeting.clone().unwrap()));
+    let m = h.named(&done.folder_name.unwrap());
+    assert_eq!(m.status, Status::Pending(greffier_core::Stage::Transcription));
+    assert_eq!(h.core.trim(m.id), None);
+}
+
+#[test]
+fn import_of_a_long_recording_without_processing_leaves_it_to_process_untouched() {
+    // A windowless process may quit before anyone sees a proposal: the command line's import
+    // never looks for the end. The meeting waits « à traiter »; « Recadrer… » in the window
+    // trims it, and processing it from here queues the whole recording.
+    let mut h = host();
+    let (_outside, file) = long_media();
+    let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: false });
+    let (id, identifier) = (h.named(done.folder_name.as_deref().unwrap()).id, done.meeting.clone().unwrap());
+    assert_eq!(done.message, format!("{identifier} · imported"));
+    assert_eq!(h.core.trim(id), None);
+    assert!(!h.core.busy(), "nothing keeps the process up");
+    h.ok(Action::Process { meeting: identifier, speakers: None });
+    assert_eq!(h.core.meeting(id).unwrap().status, Status::Pending(greffier_core::Stage::Transcription));
 }
 
 #[test]

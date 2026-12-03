@@ -2,7 +2,8 @@
 //! Dragging over the tracks moves playback; clicking a topic jumps to it. ⌘ (or Ctrl) + wheel
 //! and a pinch zoom it around the pointer, a horizontal swipe or Shift + wheel then pan it, and
 //! ⌘0 (also in the « Présentation » menu) or a double click on the ruler show the whole meeting
-//! again (`viewport.rs`).
+//! again (`viewport.rs`). Before processing, a proposed trim shows its end as a handle, the part
+//! after it shaded (see `trim`).
 
 use rune::{Cx, El, MagnifyEvent, Phase, Spring, Transition, Tx, WheelEvent, col, el, row, text};
 use rune_kit::Kit;
@@ -10,7 +11,7 @@ use rune_kit::Kit;
 use greffier_core::Meeting;
 use crate::viewport::{self, Swipe};
 use crate::ui::{self, dot, spk_color, tnum};
-use crate::App;
+use crate::{App, trim};
 
 const LABEL_W: f32 = 112.0;
 const CHAPTER_H: f32 = 24.0;
@@ -27,7 +28,7 @@ fn length(m: &Meeting) -> f64 {
 }
 
 impl App {
-    fn timeline_length(&self) -> f64 {
+    pub(crate) fn timeline_length(&self) -> f64 {
         self.meeting().map_or(1.0, length)
     }
     /// Zooms the timeline in by `factor` (out below 1) around `x`, in a band `w` points wide;
@@ -168,6 +169,19 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
         tracks = tracks.child(row().key(format!("lane{si}")).w_full().h(TRACK_H).child(label(dot(c, MARK_W)).child(name)).child(lane));
     }
 
+    // Before processing, a proposed trim: the recording as one lane, the part kept in the accent.
+    let trim_end = s.trim_end(m.id);
+    if let Some(end) = trim_end {
+        let mut lane = el().h(TRACK_H).grow(1.0).min_w(0.0).radius(4.0).fill(k.c.hover);
+        if visible(0.0, end, 2.0) {
+            let (x0, x1) = (x(0.0).max(-2.0), x(end).min(w + 2.0));
+            lane = lane.child(el().absolute(x0, 3.0).size((x1 - x0).max(1.5), TRACK_H - 6.0).radius(2.0).fill(k.c.text_accent.alpha(0.6)));
+        }
+        let lane = crop(lands(lane), 4.0);
+        let name = text("Enregistrement").font(k.ty.small_medium).color(k.c.text_muted).truncate().min_w(0.0);
+        tracks = tracks.child(row().key("trim-lane").w_full().h(TRACK_H).child(label(row().size(MARK_W, MARK_W)).child(name)).child(lane));
+    }
+
     // Decisions and markers: zoomed in, only those whose instant is in view. One just out of it
     // would be cropped away, yet still take the clicks next to the band's edge. The whole view
     // keeps them all, as before zooming existed: a marker set just before the recording stopped
@@ -230,9 +244,12 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     }
 
     // Playhead, above the tracks
-    let rows = active.len() as f32 + 1.0;
+    let rows = active.len() as f32 + 1.0 + if trim_end.is_some() { 1.0 } else { 0.0 };
     let tracks_h = rows * TRACK_H + (rows - 1.0) * GAP;
     let mut tracks = tracks;
+    for e in trim::timeline_overlay(s, m, k, x, w, LABEL_W, tracks_h) {
+        tracks = tracks.child(e);
+    }
     if visible(s.pos, s.pos, 1.0) {
         tracks = tracks.child(
             el().key("playhead")

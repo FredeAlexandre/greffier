@@ -1,16 +1,17 @@
 //! The icon in the macOS menu bar: an `NSStatusItem` and its `NSMenu`; and the application menu,
 //! the first menu of `NSApp.mainMenu`. Built and changed from the main thread. All of the menu
-//! bar's `unsafe` is here.
+//! bar's `unsafe` is here. Also whether the app's window can be seen ([`window_seen`]), which Rune
+//! does not tell (minimized and covered windows count as shown there).
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2::runtime::Sel;
-use objc2_app_kit::{NSApplication, NSBitmapImageRep, NSColor, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
-use objc2_foundation::{NSData, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer};
+use objc2_app_kit::{NSApplication, NSPanel, NSWindowOcclusionState, NSWindowStyleMask, NSBitmapImageRep, NSColor, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
+use objc2_foundation::{NSData, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer};
 
 use crate::{AppChoice, AppLine, Choice, Key, Standard, State, Icon, Line, app_menu, menu, duration_text};
 
@@ -70,7 +71,7 @@ pub struct MenubarIcon {
     target: Retained<MenubarTarget>,
     timer: Option<Retained<NSTimer>>,
     /// The shape of the menu shown (the state without the duration): it is rebuilt only when this changes.
-    shape: Option<Option<bool>>,
+    shape: Option<(Option<bool>, usize)>,
 }
 
 impl MenubarIcon {
@@ -91,8 +92,8 @@ impl MenubarIcon {
     /// Shows the app's state: the icon's look, the menu lines, the duration.
     pub fn show(&mut self, state: State) {
         let shape = match state {
-            State::Ready { possible } => Some(possible),
-            State::Recording { .. } => None,
+            State::Ready { possible, .. } => (Some(possible), state.waiting()),
+            State::Recording { .. } => (None, state.waiting()),
         };
         let m = menu(state);
         if self.shape != Some(shape) {
@@ -101,7 +102,7 @@ impl MenubarIcon {
             self.fill(&m.lines);
             self.schedule_timer(m.icon == Icon::Recording);
         }
-        if let State::Recording { duration } = state
+        if let State::Recording { duration, .. } = state
             && let Some((line, start)) = &mut *self.target.ivars().duration.borrow_mut()
         {
             *start = Instant::now() - Duration::from_secs_f64(duration.max(0.0));
@@ -138,6 +139,11 @@ impl MenubarIcon {
                     let item = self.line(text, None);
                     item.setEnabled(false);
                     duration = Some(item.clone());
+                    item
+                }
+                Line::Note(text) => {
+                    let item = self.line(text, None);
+                    item.setEnabled(false);
                     item
                 }
                 Line::Choice { text, choice, active } => {
@@ -318,7 +324,7 @@ impl AppMenu {
         Some(app_menu)
     }
 
-    /// Follows the app's state: Quit is greyed out during a recording.
+    /// Follows the app's state ([`app_menu`]: which of Greffier's items are active).
     pub fn show(&self, state: State) {
         let mut active = [false; 2];
         for l in app_menu(state) {
@@ -341,4 +347,15 @@ fn app_menu_item(mtm: MainThreadMarker, text: &str, action: Option<Sel>, key: Op
         item.setKeyEquivalentModifierMask(NSEventModifierFlags::Option | NSEventModifierFlags::Command);
     }
     item
+}
+
+/// Whether some of the app's window can be seen: shown, not minimized, not wholly covered by other
+/// windows, its screen awake (AppKit's occlusion state). The window is the titled one; the menu
+/// bar icon's window and Rune's panels are not titled or are panels. Off the main thread, where
+/// AppKit cannot be asked, it is taken as seen.
+pub fn window_seen() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return true };
+    NSApplication::sharedApplication(mtm).windows().iter().any(|w| {
+        w.styleMask().contains(NSWindowStyleMask::Titled) && !w.isKindOfClass(NSPanel::class()) && w.occlusionState().contains(NSWindowOcclusionState::Visible)
+    })
 }

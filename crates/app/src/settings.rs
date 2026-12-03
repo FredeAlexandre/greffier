@@ -29,6 +29,12 @@ pub fn meetings_folder() -> Option<PathBuf> {
     settings::meetings_folder_for(replaced, &app_folder())
 }
 
+/// This process is the installed app, not a build that lives in its worktree's sandbox: only it
+/// may be the login item macOS opens (a sandboxed bundle has the same bundle identifier).
+pub fn installed_app() -> bool {
+    settings::sandbox().is_none()
+}
+
 /// In the sandbox, `folder` lies outside it: the user's meetings, or another worktree's.
 fn outside_sandbox(folder: &Path) -> bool {
     settings::sandbox().is_some_and(|s| !folder.starts_with(&s) && !folder.canonicalize().is_ok_and(|f| s.canonicalize().is_ok_and(|s| f.starts_with(s))))
@@ -78,7 +84,7 @@ impl greffier_core::adapters::Clock for MacClock {
 /// The app's adapters: real transcription (whisper.cpp, models from the app folder), real
 /// diarization (pyannote in the private Python), review and summary through the `claude` CLI
 /// (relisten through whisper.cpp), real capture (ScreenCaptureKit), the Mac's clock, the real
-/// resources and the Mac's trash.
+/// resources, the Mac's trash, and the trim (Mac-audio levels, passthrough export).
 pub fn adapters() -> greffier_core::adapters::Adapters {
     use greffier_core::adapters::Adapters;
     use greffier_tools::claude::{AgentClaude, MacClaude};
@@ -95,6 +101,8 @@ pub fn adapters() -> greffier_core::adapters::Adapters {
         capture: Box::new(greffier_capture::MacCapture::new()),
         trash: Box::new(greffier_capture::MacTrash),
         mp4_muxing: Box::new(greffier_capture::MacMp4Muxer),
+        audio_levels: Box::new(greffier_engines::MacAudioLevels),
+        trimmer: Box::new(greffier_capture::MacTrimmer),
     }
 }
 

@@ -18,7 +18,13 @@ pub const SIZE: (f32, f32) = (1360.0, 860.0);
 
 /// A runtime on the app driven by `core`, its first frame built.
 pub fn app_on(core: Greffier) -> Runtime<App> {
-    let mut rt = rune::App::new(greffier::spec()).init(move || App::with_core(core)).headless_runtime(SIZE, Env::new(false, 1.0));
+    app_sized(core, SIZE)
+}
+
+/// [`app_on`] in a window of `size` points (the helpers that click check [`SIZE`]: use them in the
+/// default size only).
+pub fn app_sized(core: Greffier, size: (f32, f32)) -> Runtime<App> {
+    let mut rt = rune::App::new(greffier::spec()).init(move || App::with_core(core)).headless_runtime(size, Env::new(false, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -283,31 +289,99 @@ impl greffier_core::adapters::Capture for CaptureWithPermissions {
     fn stop(&mut self) -> Result<f64, String> {
         self.capture.stop()
     }
+    fn preview(&mut self, after: u64) -> Option<greffier_core::adapters::PreviewFrame> {
+        self.capture.preview(after)
+    }
 }
 
-/// The notification permission as the test sets it, standing for macOS: a request shows its
-/// prompt and changes nothing; the test answers it with [`FakeNotifications::set`].
+/// macOS's notifications as the test sets them: the permission (a request shows its prompt and
+/// changes nothing; the test answers it with [`FakeNotifications::set`]), whether Greffier is the
+/// app in front, and what it posted.
 #[derive(Clone)]
-pub struct FakeNotifications(std::rc::Rc<std::cell::Cell<Option<greffier_core::adapters::PermissionState>>>, std::rc::Rc<std::cell::Cell<u32>>);
+pub struct FakeNotifications {
+    state: std::rc::Rc<std::cell::Cell<Option<greffier_core::adapters::PermissionState>>>,
+    asked: std::rc::Rc<std::cell::Cell<u32>>,
+    focused: std::rc::Rc<std::cell::Cell<bool>>,
+    posted: std::rc::Rc<std::cell::RefCell<Vec<rune_notify::Notification>>>,
+}
 
 impl FakeNotifications {
+    /// Greffier not in front: its window closed or behind another app's.
     pub fn new(state: greffier_core::adapters::PermissionState) -> FakeNotifications {
-        FakeNotifications(std::rc::Rc::new(std::cell::Cell::new(Some(state))), Default::default())
+        FakeNotifications { state: std::rc::Rc::new(std::cell::Cell::new(Some(state))), asked: Default::default(), focused: Default::default(), posted: Default::default() }
     }
     pub fn set(&self, state: greffier_core::adapters::PermissionState) {
-        self.0.set(Some(state));
+        self.state.set(Some(state));
     }
     /// How many times the app asked macOS.
     pub fn asked(&self) -> u32 {
-        self.1.get()
+        self.asked.get()
+    }
+    /// Greffier comes in front, or goes behind.
+    pub fn set_focused(&self, focused: bool) {
+        self.focused.set(focused);
+    }
+    /// The notifications posted, in order.
+    pub fn posted(&self) -> Vec<rune_notify::Notification> {
+        self.posted.borrow().clone()
     }
 }
 
 impl greffier::NotificationPermission for FakeNotifications {
     fn state(&self) -> Option<greffier_core::adapters::PermissionState> {
-        self.0.get()
+        self.state.get()
     }
     fn request(&self) {
+        self.asked.set(self.asked.get() + 1);
+    }
+    fn app_focused(&self) -> bool {
+        self.focused.get()
+    }
+    fn post(&self, notification: &rune_notify::Notification) {
+        self.posted.borrow_mut().push(notification.clone());
+    }
+}
+
+/// Greffier's login item as the test sets it, standing for macOS: registering turns it on,
+/// unregistering off; opening System Settings is counted and changes nothing.
+#[derive(Clone)]
+pub struct FakeLoginItem(std::rc::Rc<std::cell::Cell<greffier_menubar::login::Status>>, std::rc::Rc<std::cell::Cell<u32>>, std::rc::Rc<std::cell::Cell<u32>>);
+
+impl FakeLoginItem {
+    pub fn new(status: greffier_menubar::login::Status) -> FakeLoginItem {
+        FakeLoginItem(std::rc::Rc::new(std::cell::Cell::new(status)), Default::default(), Default::default())
+    }
+    pub fn status(&self) -> greffier_menubar::login::Status {
+        self.0.get()
+    }
+    /// A change made in System Settings.
+    pub fn set(&self, status: greffier_menubar::login::Status) {
+        self.0.set(status);
+    }
+    /// How many times the app opened System Settings.
+    pub fn settings_opened(&self) -> u32 {
+        self.1.get()
+    }
+    /// How many times the app asked macOS for the status.
+    pub fn reads(&self) -> u32 {
+        self.2.get()
+    }
+}
+
+impl greffier_menubar::login::LoginItem for FakeLoginItem {
+    fn status(&self) -> greffier_menubar::login::Status {
+        self.2.set(self.2.get() + 1);
+        self.0.get()
+    }
+    fn register(&self) -> Result<(), String> {
+        self.0.set(greffier_menubar::login::Status::On);
+        Ok(())
+    }
+    fn unregister(&self) -> Result<(), String> {
+        self.0.set(greffier_menubar::login::Status::Off);
+        Ok(())
+    }
+    fn open_system_settings(&self) {
         self.1.set(self.1.get() + 1);
     }
 }

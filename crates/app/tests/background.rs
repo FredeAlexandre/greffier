@@ -114,7 +114,7 @@ fn an_import_from_the_command_line_asks_nothing_and_leaves_the_page_alone() {
     state(&mut rt, |s| {
         assert_eq!(s.core.meeting(id).map(|m| m.status.clone()), Some(Status::ToProcess), "processed later, as asked");
         assert!(s.import.is_none(), "no import window");
-        assert!(s.process_imported.is_none(), "no question about when to process it: the command line said");
+        assert!(s.process_imported.is_empty(), "no question about when to process it: the command line said");
         assert!(s.page == Page::Overview, "the page the user was on stays");
         assert_eq!(s.toast.as_ref().and_then(|t| t.meeting), Some(id), "a toast says it came in");
     });
@@ -131,8 +131,51 @@ fn an_import_processed_at_once_from_the_command_line_asks_nothing() {
     let id = new_meeting(&mut rt, &before);
     state(&mut rt, |s| {
         assert_eq!(queued_at(&s.core.meeting(id).expect("the meeting").status), Some(Stage::Review));
-        assert!(s.process_imported.is_none());
+        assert!(s.process_imported.is_empty());
         assert!(s.page == Page::Overview);
+    });
+}
+
+/// A 40-minute recording to import: Greffier looks for its meeting's end (the demo's call ends
+/// at 70 %).
+fn long_recording() -> PathBuf {
+    let file = temp_folder().join("Appel oublié.mp4");
+    greffier_core::fake::write_recording(&file, 2400.0).expect("recording");
+    file
+}
+
+#[test]
+fn a_long_recording_imported_from_the_command_line_without_processing_is_left_to_trim_by_hand() {
+    let mut rt = app_on(demo_core());
+    let before: Vec<MeetingId> = state(&mut rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
+
+    execute(&mut rt, Action::Import { files: vec![long_recording()], title: None, speakers: None, process: false });
+    let id = new_meeting(&mut rt, &before);
+    wait(&mut rt, 2.0);
+
+    state(&mut rt, |s| {
+        assert_eq!(s.core.trim(id), None, "the command line's import does not look for the end");
+        assert_eq!(s.core.meeting(id).map(|m| m.status.clone()), Some(Status::ToProcess));
+        assert!(s.process_imported.is_empty(), "no question: the command line said not to process");
+    });
+    rt.update(move |s, _| s.open(id));
+    settle(&mut rt);
+    assert!(shown(&rt, "trim-find"), "« Recadrer… » is there for the user");
+}
+
+#[test]
+fn a_long_recording_imported_and_processed_from_the_command_line_is_queued_whole() {
+    let mut rt = app_on(demo_core());
+    let before: Vec<MeetingId> = state(&mut rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
+
+    execute(&mut rt, Action::Import { files: vec![long_recording()], title: None, speakers: None, process: true });
+    let id = new_meeting(&mut rt, &before);
+    wait(&mut rt, 2.0);
+
+    state(&mut rt, |s| {
+        assert_eq!(s.core.trim(id), None, "no proposal held");
+        assert!(s.core.meeting(id).expect("the meeting").status.in_queue());
+        assert_eq!(s.core.meeting(id).expect("the meeting").duration, 2400.0, "the whole recording");
     });
 }
 
@@ -146,12 +189,12 @@ fn processing_from_the_command_line_answers_the_question_left_open_after_an_impo
         s.confirm_import();
     });
     let id = new_meeting(&mut rt, &before);
-    assert_eq!(state(&mut rt, |s| s.process_imported), Some(id), "the window asks when to process it");
+    assert_eq!(state(&mut rt, |s| s.process_imported.clone()), [id], "the window asks when to process it");
     let name = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").folder_name.clone());
 
     execute(&mut rt, Action::Process { meeting: name, speakers: None });
 
-    assert!(state(&mut rt, |s| s.process_imported.is_none()), "the question is moot");
+    assert!(state(&mut rt, |s| s.process_imported.is_empty()), "the question is moot");
 }
 
 #[test]

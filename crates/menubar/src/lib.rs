@@ -5,15 +5,32 @@
 //! What they show is computed here, without AppKit ([`menu`], [`app_menu`]); the macOS adapters
 //! ([`MenubarIcon`], [`AppMenu`]) only display it and return the user's [`Choice`]s and
 //! [`AppChoice`]s. Neither the core nor the Rune UI sees `objc2`.
+//!
+//! Greffier lives in the menu bar: [`presence`] decides when it also has a window and a Dock
+//! icon and whether it may quit, and [`login`] is its « Ouvrir Greffier au démarrage du Mac »
+//! setting, in the same way.
 
-/// What the app tells the menu bar.
+pub mod login;
+pub mod presence;
+
+/// What the app tells the menu bar. `waiting` counts the meetings whose proposed end waits for
+/// the user's answer in the window (Trim).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
     /// No recording. `possible` is false as long as a recording can't start (meetings folder not
     /// chosen yet).
-    Ready { possible: bool },
+    Ready { possible: bool, waiting: usize },
     /// A recording has been running for `duration` seconds.
-    Recording { duration: f64 },
+    Recording { duration: f64, waiting: usize },
+}
+
+impl State {
+    /// The meetings whose proposed end waits for the user's answer.
+    pub fn waiting(self) -> usize {
+        match self {
+            State::Ready { waiting, .. } | State::Recording { waiting, .. } => waiting,
+        }
+    }
 }
 
 /// What the user picks in the menu.
@@ -36,8 +53,10 @@ pub enum Icon {
 pub enum Line {
     /// A line that can be picked (greyed out if `active` is false).
     Choice { text: String, choice: Choice, active: bool },
-    /// An information line, never picked.
+    /// The recording's information line, never picked: it follows the clock.
     Info(String),
+    /// A note, never picked, that stays as it is.
+    Note(String),
     Separator,
 }
 
@@ -51,10 +70,17 @@ pub struct Menu {
 pub fn menu(state: State) -> Menu {
     let line = |text: &str, choice, active| Line::Choice { text: text.into(), choice, active };
     let (icon, mut lines) = match state {
-        State::Ready { possible } => (Icon::Idle, vec![line("Démarrer l'enregistrement", Choice::Start, possible)]),
-        State::Recording { duration } => (Icon::Recording, vec![Line::Info(duration_text(duration)), line("Arrêter l'enregistrement", Choice::Stop, true)]),
+        State::Ready { possible, .. } => (Icon::Idle, vec![line("Démarrer l'enregistrement", Choice::Start, possible)]),
+        State::Recording { duration, .. } => (Icon::Recording, vec![Line::Info(duration_text(duration)), line("Arrêter l'enregistrement", Choice::Stop, true)]),
     };
-    lines.extend([Line::Separator, line("Ouvrir Greffier", Choice::Open, true), Line::Separator, line("Quitter Greffier", Choice::Quit, can_quit(state))]);
+    lines.push(Line::Separator);
+    // What waits for the user, just above the way to them.
+    match state.waiting() {
+        0 => {}
+        1 => lines.push(Line::Note("Fin de réunion à confirmer".into())),
+        n => lines.push(Line::Note(format!("{n} fins de réunion à confirmer"))),
+    }
+    lines.extend([line("Ouvrir Greffier", Choice::Open, true), Line::Separator, line("Quitter Greffier", Choice::Quit, can_quit(state))]);
     Menu { icon, lines }
 }
 
@@ -101,8 +127,13 @@ pub enum AppLine {
 }
 
 /// The application menu for a state of the app: the items of every Mac app's, in French, with
-/// « Réglages… ». Quit is greyed out during a recording, as in the menu bar icon's menu.
-pub fn app_menu(state: State) -> Vec<AppLine> {
+/// « Réglages… ».
+///
+/// Quit stays active during a recording, unlike in the menu bar icon's menu: ⌘Q is its key
+/// equivalent, and AppKit swallows the key of a greyed out item without a word. Chosen, Greffier
+/// refuses it and says why in the window (`presence::quit_allowed`). The icon's menu shows the
+/// recording itself, with « Arrêter l'enregistrement » right above its greyed out Quit.
+pub fn app_menu(_state: State) -> Vec<AppLine> {
     let cmd = |key| Some(Key { key, option: false });
     let choice = |text: &str, choice, key, active| AppLine::Choice { text: text.into(), choice, key, active };
     let standard = |text: &str, action, key| AppLine::Standard { text: text.into(), action, key };
@@ -117,7 +148,7 @@ pub fn app_menu(state: State) -> Vec<AppLine> {
         standard("Masquer les autres", Standard::HideOthers, Some(Key { key: 'h', option: true })),
         standard("Tout afficher", Standard::ShowAll, None),
         AppLine::Separator,
-        choice("Quitter Greffier", AppChoice::Quit, cmd('q'), can_quit(state)),
+        choice("Quitter Greffier", AppChoice::Quit, cmd('q'), true),
     ]
 }
 
@@ -130,4 +161,10 @@ pub fn duration_text(duration: f64) -> String {
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{AppMenu, MenubarIcon};
+pub use mac::{AppMenu, MenubarIcon, window_seen};
+
+/// Elsewhere than on macOS, the window is taken as seen.
+#[cfg(not(target_os = "macos"))]
+pub fn window_seen() -> bool {
+    true
+}

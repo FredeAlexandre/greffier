@@ -14,7 +14,7 @@ mod renaming;
 pub mod watch;
 pub mod transcription;
 
-pub use mp4::{duration as mp4_duration, leading_video_gap as mp4_leading_video_gap};
+pub use mp4::{creation_date as mp4_creation_date, duration as mp4_duration, leading_video_gap as mp4_leading_video_gap};
 
 /// Whether a recording file has a picture to show: an MP4 or QuickTime file with a video
 /// track. An audio file (`.wav`, `.mp3`…) or an MP4 with sound only (an `.m4a` turned into

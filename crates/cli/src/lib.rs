@@ -155,6 +155,8 @@ greffier help
 These commands go through Greffier, started without a window if it is not running:
 greffier import <files…> [--title T] [--speakers N] [--no-process] [--wait [--timeout S]]
   Imports a media file (with its transcription, its summary) and queues it; prints the identifier.
+  Never looks for the end of a long recording: to trim it, import with --no-process and leave the
+  trim to the user (« Recadrer… » in Greffier's window), who then processes it.
 greffier process <meeting> [--speakers N] [--wait [--timeout S]]
 greffier redo <meeting> transcription|review|summary [--wait [--timeout S]]
 greffier stop <meeting>
