@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e8841e2b7da6d287ecda1c92431e0272f6cb831117563b53e0aaad77f3c9d3f7 # shrinks to words = [], turns = [SpeakerTurn { start: 3.5, end: 3.6, speaker: "SPEAKER_00" }, SpeakerTurn { start: 0.0, end: 0.1, speaker: "SPEAKER_00" }, SpeakerTurn { start: 0.0, end: 0.1, speaker: "SPEAKER_00" }, SpeakerTurn { start: 0.0, end: 0.1, speaker: "SPEAKER_00" }, SpeakerTurn { start: 0.0, end: 0.1, speaker: "SPEAKER_00" }, SpeakerTurn { start: 0.0, end: 0.1, speaker: "SPEAKER_01" }], seed = 308685002815079724
