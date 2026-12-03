@@ -109,13 +109,8 @@ proptest! {
         prop_assert!(a.words.iter().all(|w| w.speaker == Some(0)));
     }
 
-    /// Turns starting at the same instant are left out: their order still matters (issue #62).
     #[test]
     fn the_order_of_the_turns_does_not_matter(words in words(), turns in turns(), seed in any::<u64>()) {
-        let mut turns = turns;
-        turns.sort_by(|a, b| a.start.total_cmp(&b.start));
-        turns.dedup_by(|a, b| a.start == b.start);
-
         prop_assert_eq!(attribute(words.clone(), shuffled(&turns, seed)), attribute(words, turns));
     }
 
@@ -123,4 +118,23 @@ proptest! {
     fn removing_noises_twice_changes_nothing(words in words()) {
         prop_assert_eq!(without_noises(words.clone()), words);
     }
+}
+
+/// The case proptest shrank for issue #62: two turns start at 4.5 s, S0's short one and S1's long
+/// one. Whichever the diarizer returns first, the words go to the same speakers.
+#[test]
+fn turns_starting_together_are_attributed_the_same_whatever_their_order() {
+    let word = |start: f64, end: f64| Word { start, end, text: "bonjour".into(), confidence: 1.0, speaker: None };
+    let turn = |start: f64, end: f64, speaker: &str| SpeakerTurn { start, end, speaker: speaker.into() };
+    let words = vec![word(0.0, 1.85), word(3.63, 5.96), word(8.09, 8.09)];
+    let s0_first = vec![turn(11.0, 11.1, "S0"), turn(4.5, 4.6, "S0"), turn(4.5, 10.13, "S1")];
+    let s1_first = vec![turn(11.0, 11.1, "S0"), turn(4.5, 10.13, "S1"), turn(4.5, 4.6, "S0")];
+
+    let a = attribute(words.clone(), s0_first);
+
+    assert_eq!(a, attribute(words, s1_first));
+    // The shorter turn comes first: S0 is the diarizer's first speaker, so the first word, with no
+    // turn within a second, falls back to it; S1 speaks the most during the other two.
+    let speakers: Vec<Option<usize>> = a.words.iter().map(|w| w.speaker).collect();
+    assert_eq!(speakers, [Some(0), Some(1), Some(1)]);
 }

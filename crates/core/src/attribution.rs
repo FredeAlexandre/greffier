@@ -16,6 +16,9 @@
 //!    these labels.
 //! 5. **Utterances**: a new one at each speaker change (punctuation alone stays with the
 //!    previous one), after a 2 s pause, or at a sentence end past 220 characters.
+//!
+//! The speaker turns are read by start, then end, then the diarizer's label, whatever order the
+//! diarizer returns them in: "first turn" and "first met" above follow that order.
 
 use crate::meeting::{Speaker, Word, Utterance, HUES, SpeakerTurn};
 
@@ -104,7 +107,9 @@ pub struct Attribution {
 /// everything goes to a single speaker, SPEAKER_00.
 pub fn attribute(words: Vec<Word>, turns: Vec<SpeakerTurn>) -> Attribution {
     let mut turns = turns;
-    turns.sort_by(|a, b| a.start.total_cmp(&b.start));
+    // A total order, so that the diarizer's order of turns starting together changes nothing
+    // (issue #62): it decides the diarizer numbers, hence the fallback speaker, and who wins a tie.
+    turns.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.end.total_cmp(&b.end)).then_with(|| a.speaker.cmp(&b.speaker)));
     // The diarizer's speakers, in the order of their first turn.
     let mut from_diarizer: Vec<String> = Vec::new();
     for t in &turns {
