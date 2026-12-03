@@ -332,7 +332,7 @@ fn quit_running_app() -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(15);
     while !running_pids()?.is_empty() {
         if Instant::now() > deadline {
-            return Err(Failure("Greffier did not quit (a recording in progress?). Quit it, then run cargo xtask install-app again.".into()));
+            return Err(Failure("Greffier did not quit: it refuses during a recording. Stop the recording (or quit Greffier), then run cargo xtask install-app again.".into()));
         }
         std::thread::sleep(Duration::from_millis(200));
     }

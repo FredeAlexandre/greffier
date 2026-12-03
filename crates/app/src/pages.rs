@@ -6,6 +6,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, Kit, Progress, Short
 
 use greffier_core::adapters::{Permission, PermissionState, ResourceState, Resource};
 use greffier_core::{Command, Status, summary};
+use greffier_menubar::login;
 
 use crate::ui::{self, card, check_row, eyebrow, glyph, heading, muted, red, title_style, tnum};
 use crate::{App, Page, record_shortcut, settings};
@@ -400,6 +401,18 @@ pub fn settings(s: &App, k: &Kit) -> El {
                 .child(Keybind::new(&["⌘", "M"]).build(k)),
         )
         .child(Switch::new(s.core.settings().process_on_stop).label("Transcrire et faire le bilan à l'arrêt").on_toggle(|s: &mut App| s.toggle_auto_process()).build(k).key("process-on-stop"));
+    // Shows the login item as macOS reports it, not a remembered choice.
+    let login = login::switch(s.login_status());
+    let mut rec = rec.child(
+        row().w_full().justify_between().center_y()
+            .child(col().gap(2.0).child(text("Ouvrir Greffier au démarrage du Mac").font(k.ty.ui).color(k.c.text_base))
+                .child(muted(k, login.note.unwrap_or("Discret dans la barre des menus, prêt pour le raccourci global."))))
+            .child(Switch::new(login.on).label("Ouvrir Greffier au démarrage du Mac").hide_label().disabled(!login.available)
+                .on_toggle(|s: &mut App| s.toggle_login_item()).build(k).key("open-at-login")),
+    );
+    if let Some(e) = &s.login_error {
+        rec = rec.child(text(e.clone()).font(k.ty.small).color(k.c.danger.fg).wrap());
+    }
     let folder = match (&s.folder, s.needs_folder) {
         (Some(d), _) => settings::display(d),
         (None, true) => "Pas encore choisi".to_string(),

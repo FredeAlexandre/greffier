@@ -319,7 +319,7 @@ impl AppMenu {
         Some(app_menu)
     }
 
-    /// Follows the app's state: Quit is greyed out during a recording.
+    /// Follows the app's state ([`app_menu`]: which of Greffier's items are active).
     pub fn show(&self, state: State) {
         let mut active = [false; 2];
         for l in app_menu(state) {

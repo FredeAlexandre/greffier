@@ -5,6 +5,13 @@
 //! What they show is computed here, without AppKit ([`menu`], [`app_menu`]); the macOS adapters
 //! ([`MenubarIcon`], [`AppMenu`]) only display it and return the user's [`Choice`]s and
 //! [`AppChoice`]s. Neither the core nor the Rune UI sees `objc2`.
+//!
+//! Greffier lives in the menu bar: [`presence`] decides when it also has a window and a Dock
+//! icon and whether it may quit, and [`login`] is its « Ouvrir Greffier au démarrage du Mac »
+//! setting, in the same way.
+
+pub mod login;
+pub mod presence;
 
 /// What the app tells the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,8 +108,13 @@ pub enum AppLine {
 }
 
 /// The application menu for a state of the app: the items of every Mac app's, in French, with
-/// « Réglages… ». Quit is greyed out during a recording, as in the menu bar icon's menu.
-pub fn app_menu(state: State) -> Vec<AppLine> {
+/// « Réglages… ».
+///
+/// Quit stays active during a recording, unlike in the menu bar icon's menu: ⌘Q is its key
+/// equivalent, and AppKit swallows the key of a greyed out item without a word. Chosen, Greffier
+/// refuses it and says why in the window (`presence::quit_allowed`). The icon's menu shows the
+/// recording itself, with « Arrêter l'enregistrement » right above its greyed out Quit.
+pub fn app_menu(_state: State) -> Vec<AppLine> {
     let cmd = |key| Some(Key { key, option: false });
     let choice = |text: &str, choice, key, active| AppLine::Choice { text: text.into(), choice, key, active };
     let standard = |text: &str, action, key| AppLine::Standard { text: text.into(), action, key };
@@ -117,7 +129,7 @@ pub fn app_menu(state: State) -> Vec<AppLine> {
         standard("Masquer les autres", Standard::HideOthers, Some(Key { key: 'h', option: true })),
         standard("Tout afficher", Standard::ShowAll, None),
         AppLine::Separator,
-        choice("Quitter Greffier", AppChoice::Quit, cmd('q'), can_quit(state)),
+        choice("Quitter Greffier", AppChoice::Quit, cmd('q'), true),
     ]
 }
 

@@ -7,6 +7,7 @@ mod support;
 use greffier::{App, Page};
 use greffier_core::fake::{FakeCapture, FakeTrash};
 use greffier_core::{Greffier, MeetingId, Stage, Status, demo};
+use greffier_menubar::{AppChoice, AppLine, app_menu};
 use rune::Runtime;
 use support::*;
 
@@ -277,4 +278,51 @@ fn the_preview_never_covers_the_recording_card_from_the_smallest_window_up() {
 fn last_bar_end(rt: &Runtime<App>, key: &str) -> f32 {
     let inside = format!("/{key}/");
     rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside)).map(|e| e.rect[0] + e.rect[2]).fold(f32::MIN, f32::max)
+}
+
+/// #48: ⌘Q, the Dock's Quit or a quit Apple event during a recording would cut it off. macOS asks
+/// the app first, and the answer reads what the app tells it of the recording, at once.
+#[test]
+fn quitting_is_refused_during_a_recording_and_the_app_says_why() {
+    let mut rt = app_on(demo_core());
+    let recording = state(&mut rt, |s| s.recording_now.clone());
+    assert!(!recording.load(std::sync::atomic::Ordering::Acquire));
+    let toast = |rt: &mut Runtime<App>| state(rt, |s| s.toast.as_ref().map(|t| t.text.clone()));
+
+    tap(&mut rt, "record");
+    assert!(recording.load(std::sync::atomic::Ordering::Acquire), "macOS's question finds the recording running");
+    // ⌘Q: the application menu's Quit stays active, or AppKit would swallow the key unanswered.
+    let quit_active = state(&mut rt, |s| {
+        app_menu(s.menu_bar_state()).into_iter().any(|l| matches!(l, AppLine::Choice { choice: AppChoice::Quit, active: true, .. }))
+    });
+    assert!(quit_active, "⌘Q reaches Greffier during a recording");
+    rt.update(|s, _| s.choose_in_app_menu(AppChoice::Quit));
+    settle(&mut rt);
+    assert_eq!(toast(&mut rt).as_deref(), Some("Arrête l'enregistrement avant de quitter Greffier."), "a toast says to stop the recording first");
+    assert!(state(&mut rt, |s| s.recorded()), "the recording goes on");
+
+    wait_for_motion(&mut rt);
+    tap(&mut rt, "stop");
+    assert!(!recording.load(std::sync::atomic::Ordering::Acquire), "stopped, Greffier quits again");
+    rt.update(|s, _| s.toast = None);
+    rt.update(|s, _| s.choose_in_app_menu(AppChoice::Quit));
+    settle(&mut rt);
+    assert_eq!(toast(&mut rt), None, "nothing to refuse");
+}
+
+/// #48: a logout, restart or shutdown isn't held up by a recording: the app stops it as it quits,
+/// so the meeting is kept whole instead of left « en cours ».
+#[test]
+fn quitting_with_the_session_stops_the_recording_and_keeps_the_meeting() {
+    let mut rt = app_on(demo_core());
+    let before = state(&mut rt, |s| s.core.meetings().len());
+    tap(&mut rt, "record");
+    wait(&mut rt, 0.5);
+
+    rt.update(|s, _| s.quitting());
+
+    state(&mut rt, |s| {
+        assert!(s.core.recording().is_none(), "the recording stopped");
+        assert_eq!(s.core.meetings().len(), before + 1, "its meeting is kept");
+    });
 }

@@ -3,7 +3,7 @@ name = "greffier-menubar"
 version = "0.0.1"
 edition = "2024"
 publish = false
-description = "Greffier's menu bar icon and application menu: what their menus show (pure, tested logic) and, on macOS, the NSStatusItem and NSMenu written in objc2 from the main thread."
+description = "Greffier as a menu bar app: its menu bar icon and application menu, when it has a Dock icon and a window, whether it may quit, and its launch at login (pure, tested logic); on macOS, the AppKit and ServiceManagement calls written in objc2 from the main thread."
 
 [dependencies]
 
@@ -11,3 +11,4 @@ description = "Greffier's menu bar icon and application menu: what their menus s
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
+objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }

@@ -38,6 +38,8 @@ mod ui;
 mod check;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use rune::{AppHandle, AppSpec, Chrome, Cx, El, FileDialogOptions, Key, KeyEvent, MediaSource, Player, PlayerState, PointerPress, Shortcut, ShortcutError, ShortcutId, Spring, TextEdit, Tx, Waker};
@@ -45,6 +47,8 @@ use rune_kit::shell::{self, PaneMotion, PaneState, SidebarToggle, SplitView};
 use rune_kit::{ControlSize, Kit, ShortcutRecorderState};
 
 use greffier_cli::server::{IDLE_QUIT, IdlePolicy, Listener};
+use greffier_menubar::login::{self, LoginItem};
+use greffier_menubar::presence::{self, Step};
 use greffier_menubar::{AppMenu, Choice, MenubarIcon};
 use greffier_capture::sleep::KeepAwake;
 use greffier_core::adapters::{PermissionState, Permissions, ResourceState};
@@ -205,6 +209,18 @@ pub struct App {
     pub idle: IdlePolicy,
     /// The socket the command line talks to (live only).
     listener: Option<Listener>,
+    /// Greffier as a login item of macOS (« Ouvrir Greffier au démarrage du Mac »): macOS's in
+    /// the live installed app, none otherwise (a sandboxed build, the tests bring their own).
+    pub login_item: Option<Box<dyn LoginItem>>,
+    /// The login item's status as last drawn in the settings (read again while they show).
+    pub login_shown: Option<login::Status>,
+    /// When the login item's status was last read (`clock`): an XPC call, once a second at most.
+    login_read_at: f64,
+    /// Why the login item could not be changed.
+    pub login_error: Option<String>,
+    /// Whether a recording runs, for macOS's « may Greffier quit? », which can't wait for the UI
+    /// thread (`presence::guard_quit`). Follows the core ([`App::follow_core`]).
+    pub recording_now: Arc<AtomicBool>,
 }
 
 /// The macOS notification permission, which « Bilan prêt » needs.
@@ -500,6 +516,75 @@ impl App {
             && self.core.recording().is_some_and(|r| r.sources.screen)
             && (!self.live || self.handle.as_ref().is_none_or(rune::AppHandle::is_visible) && greffier_menubar::window_seen())
     }
+    /// Greffier lives in the menu bar and has a window and a Dock icon only when asked for
+    /// ([`presence::step`]): carries out what follows `event`. The Dock icon follows the window
+    /// ([`presence::window_wanted`], before Rune shows the window later in this turn), and the app
+    /// comes in front with it, or gives the activation back without it. On the UI thread.
+    fn present(&mut self, event: presence::Event) -> Step {
+        let step = presence::step(event);
+        match step {
+            Step::ShowWindow => {
+                self.window_shown();
+                if self.live {
+                    presence::window_wanted(true);
+                }
+                if let Some(h) = &self.handle {
+                    h.open();
+                }
+            }
+            Step::MenuBarOnly if self.live => presence::window_wanted(false),
+            Step::MenuBarOnly | Step::Nothing => {}
+        }
+        step
+    }
+    /// Whether Greffier may quit now, as the user asks ([`presence::quit_allowed`]); if not, says
+    /// why. The menu bar icon's « Quitter Greffier » is greyed out during a recording; the
+    /// application menu's stays active so that ⌘Q gets here and is answered.
+    fn may_quit(&mut self) -> bool {
+        let allowed = presence::quit_allowed(presence::QuitAsked::ByUser, self.recorded());
+        if !allowed {
+            self.quit_refused();
+        }
+        allowed
+    }
+    /// A quit refused during a recording ([`presence::quit_allowed`]): says why, in the window if
+    /// it shows (⌘Q).
+    pub fn quit_refused(&mut self) {
+        self.toast = Some(Toast { text: "Arrête l'enregistrement avant de quitter Greffier.".into(), meeting: None, until: self.clock + 5.0, error: true });
+    }
+    /// Greffier quits ([`presence::quit_allowed`] let it: no recording, or the session ends): the
+    /// socket goes, and a recording still running stops, so that its meeting is kept whole.
+    pub fn quitting(&mut self) {
+        self.listener = None;
+        if self.recorded() {
+            self.stop_recording();
+        }
+    }
+    /// « Ouvrir Greffier au démarrage du Mac »: registers or unregisters the login item, or opens
+    /// System Settings where it was turned off ([`login::toggle`], on its current status).
+    pub fn toggle_login_item(&mut self) {
+        let Some(item) = &self.login_item else { return };
+        let done = match login::toggle(item.status()) {
+            login::Action::Register => item.register(),
+            login::Action::Unregister => item.unregister(),
+            login::Action::OpenSystemSettings => {
+                item.open_system_settings();
+                Ok(())
+            }
+            login::Action::Nothing => Ok(()),
+        };
+        if let Err(e) = &done {
+            eprintln!("greffier: login item: {e}");
+        }
+        self.login_error = done.err();
+        self.login_shown = Some(item.status());
+        self.login_read_at = self.clock;
+    }
+    /// The login item's status, for the settings switch: unavailable outside the live installed
+    /// app.
+    pub fn login_status(&self) -> login::Status {
+        self.login_shown.unwrap_or(login::Status::Unavailable)
+    }
     /// Installs the menu bar icon. Its choices do the same as the global shortcut, on the UI
     /// thread (`AppHandle::update`), like it.
     fn install_menu_bar(&mut self) {
@@ -520,8 +605,8 @@ impl App {
     }
     /// A choice in the application menu. « Réglages… » opens the settings page, as the sidebar's
     /// « Réglages », and shows the window if it was closed (`show_window`, as the click on « Bilan
-    /// prêt »). « Quitter Greffier » quits as the menu bar icon's does; like it, it is greyed out
-    /// during a recording.
+    /// prêt »). « Quitter Greffier » (⌘Q) quits as the menu bar icon's does, except during a
+    /// recording: it then stays and says why ([`App::may_quit`]).
     pub fn choose_in_app_menu(&mut self, choice: AppChoice) {
         match choice {
             AppChoice::Settings => {
@@ -529,7 +614,9 @@ impl App {
                 self.show_window();
             }
             AppChoice::Quit => {
-                if let Some(h) = &self.handle {
+                if self.may_quit()
+                    && let Some(h) = &self.handle
+                {
                     h.quit();
                 }
             }
@@ -538,6 +625,7 @@ impl App {
     /// What follows the core's state, after each command and each step of its time: the menu
     /// bar icon, the keep-awake assertion and the open meeting's player.
     fn follow_core(&mut self) {
+        self.recording_now.store(self.recorded(), Ordering::Release);
         self.show_menu_bar();
         self.keep_awake();
         self.follow_recording();
@@ -590,7 +678,7 @@ impl App {
             m.show(state);
         }
     }
-    fn menu_bar_state(&self) -> greffier_menubar::State {
+    pub fn menu_bar_state(&self) -> greffier_menubar::State {
         match self.core.recording() {
             Some(r) => greffier_menubar::State::Recording { duration: r.duration },
             None => greffier_menubar::State::Ready { possible: !self.needs_folder },
@@ -1000,6 +1088,11 @@ impl App {
             background: false,
             idle: IdlePolicy::new(false, IDLE_QUIT, 0.0),
             listener: None,
+            login_item: (live && settings::installed_app()).then(|| Box::new(login::MacLoginItem) as Box<dyn LoginItem>),
+            login_shown: None,
+            login_read_at: f64::NEG_INFINITY,
+            login_error: None,
+            recording_now: Arc::default(),
         }
     }
 }
@@ -1119,6 +1212,26 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         }
     } else {
         s.permissions_shown = None;
+    }
+    // The login switch follows macOS too: turned on again in System Settings, it shows within a
+    // second. Read once a second at most (an XPC call), not on each frame of an animation.
+    if s.page == Page::Settings
+        && let Some(item) = &s.login_item
+    {
+        if s.login_shown.is_none() || s.clock - s.login_read_at >= 1.0 {
+            let now = item.status();
+            s.login_read_at = s.clock;
+            if s.login_shown != Some(now) {
+                s.login_shown = Some(now);
+                changed = true;
+            }
+        }
+        if s.login_shown == Some(login::Status::NeedsApproval) && !active {
+            tx.wake_after(Duration::from_secs(1));
+        }
+    } else {
+        // Read again as soon as the settings show again.
+        s.login_shown = None;
     }
     // A file changed in the meetings folder: the core rereads what changed outside the app.
     if s.watch.as_ref().is_some_and(watch::FolderWatch::has_changed) {
@@ -1577,20 +1690,26 @@ pub fn app(launch: Launch) -> rune::App<App> {
     .menu("Présentation")
     .key_equivalent("cmd+0".parse().expect("shortcut"))
     .keys_first();
-    // Closing the window keeps the app (and the menu bar icon) running: ⌘Q quits it.
+    // Greffier keeps running in the menu bar (icon, global shortcut) without its window: ⌘Q or
+    // « Quitter Greffier » quits it. The window opens at launch unless macOS launched Greffier
+    // at login or the command line in the background (decided in the first update), and closing
+    // it takes the Dock icon away (`App::present`).
     let mut app = rune::App::new(spec)
         .init(move || if launch.background { init().in_background(idle_quit) } else { init() })
         .args(rune_args)
         .chrome(chrome)
         .menu_item(import)
         .menu_item(whole)
-        .keep_running()
+        .windowless()
+        .on_close(|s: &mut App, _| {
+            s.present(presence::Event::WindowClosed);
+        })
         .on_reopen(command_line::on_reopen)
-        .on_quit(|s: &mut App, _| s.listener = None);
+        .on_quit(|s: &mut App, _| s.quitting());
     if launch.background {
         // No Dock icon nor activation until the window shows (`App::window_shown`); the Edit
         // and Window menus, which a regular app gets by itself, then come with the app menu.
-        app = app.windowless().accessory().standard_menus();
+        app = app.accessory().standard_menus();
     }
     let handle = app.handle();
     let shared = handle.clone();
@@ -1598,9 +1717,22 @@ pub fn app(launch: Launch) -> rune::App<App> {
     handle.update(move |s, tx| {
         s.shortcuts = Some(Box::new(shared.clone()));
         s.handle = Some(shared);
+        // The first update runs while AppKit finishes launching, with the launch's Apple event.
+        let how = if launch.background { presence::Launch::InBackground } else { presence::launch() };
+        s.present(presence::Event::Launched(how));
         s.register_record_shortcut();
         if s.live {
             s.install_menu_bar();
+            // ⌘Q, the Dock's Quit and quit Apple events: never during a recording, unless the
+            // session ends (`presence::quit_allowed`).
+            let (recording, h) = (s.recording_now.clone(), shared_for_clicks.clone());
+            presence::guard_quit(move |asked| {
+                let refused = !presence::quit_allowed(asked, recording.load(Ordering::Acquire));
+                if refused {
+                    h.update(|s: &mut App, _| s.quit_refused());
+                }
+                refused
+            });
             // Once winit's and Rune's menus are in place (the first update runs after the
             // window started).
             s.install_app_menu();

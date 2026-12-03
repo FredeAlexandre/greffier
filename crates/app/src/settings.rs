@@ -29,6 +29,12 @@ pub fn meetings_folder() -> Option<PathBuf> {
     settings::meetings_folder_for(replaced, &app_folder())
 }
 
+/// This process is the installed app, not a build that lives in its worktree's sandbox: only it
+/// may be the login item macOS opens (a sandboxed bundle has the same bundle identifier).
+pub fn installed_app() -> bool {
+    settings::sandbox().is_none()
+}
+
 /// In the sandbox, `folder` lies outside it: the user's meetings, or another worktree's.
 fn outside_sandbox(folder: &Path) -> bool {
     settings::sandbox().is_some_and(|s| !folder.starts_with(&s) && !folder.canonicalize().is_ok_and(|f| s.canonicalize().is_ok_and(|s| f.starts_with(s))))
