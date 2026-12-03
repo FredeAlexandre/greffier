@@ -4,7 +4,7 @@
 mod bench;
 
 use bench::Bench;
-use greffier_core::adapters::{Permission, Permissions, PermissionState, Sources};
+use greffier_core::adapters::{Permission, Permissions, PermissionState, Sources, PREVIEW_BOUNDS, PREVIEW_INTERVAL};
 use greffier_core::fake::FakeCapture;
 use greffier_core::{Command, Stage, Event, Rejection, Settings, Role, Status};
 
@@ -371,4 +371,38 @@ fn neither_a_running_recording_nor_its_stop_count_as_outside_changes() {
     let id = bench.finish_recording();
     assert_eq!(bench.greffier.rescan_folder(), []);
     assert_eq!(bench.greffier.meetings().iter().filter(|r| r.id == id).count(), 1);
+}
+
+#[test]
+fn while_the_screen_is_recorded_the_preview_shows_a_new_picture_a_few_times_a_second() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.greffier.preview(0), None, "no recording, no preview");
+    bench.execute(Command::StartRecording);
+    let first = bench.greffier.preview(0).expect("a picture from the start");
+    assert!(first.width > 0 && first.width <= PREVIEW_BOUNDS.0 && first.height > 0 && first.height <= PREVIEW_BOUNDS.1, "{}×{}", first.width, first.height);
+    assert_eq!(first.rgba.len(), (first.width * first.height * 4) as usize);
+    assert!(first.rgba.chunks(4).all(|p| p[3] == 255), "opaque");
+    assert_eq!(bench.greffier.preview(first.sequence), None, "nothing newer yet");
+    assert_eq!(bench.greffier.preview(0).map(|p| p.sequence), Some(first.sequence), "the latest picture, asked again");
+
+    bench.advance(PREVIEW_INTERVAL);
+    let next = bench.greffier.preview(first.sequence).expect("a newer picture");
+    assert!(next.sequence > first.sequence);
+    assert_eq!((next.width, next.height), (first.width, first.height), "the frame size is fixed for the recording");
+    assert_ne!(next.rgba, first.rgba, "the picture moves");
+
+    bench.execute(Command::StopRecording);
+    assert_eq!(bench.greffier.preview(0), None, "stopped, no preview");
+}
+
+#[test]
+fn without_the_screen_source_there_is_no_preview() {
+    let mut bench = Bench::new();
+    let mut settings = Settings::default();
+    settings.sources.screen = false;
+    bench.execute(Command::ChangeSettings(settings));
+    bench.execute(Command::StartRecording);
+    bench.advance(1.0);
+    assert!(bench.greffier.recording().is_some());
+    assert_eq!(bench.greffier.preview(0), None);
 }

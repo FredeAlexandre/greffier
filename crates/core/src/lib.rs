@@ -344,6 +344,15 @@ impl Greffier {
         self.recording.as_ref()
     }
 
+    /// The recording page's preview: the latest picture of the screen being recorded, if newer
+    /// than the picture `after` ([`Capture::preview`]); only while recording the screen.
+    pub fn preview(&mut self, after: u64) -> Option<PreviewFrame> {
+        if !self.recording.as_ref()?.sources.screen {
+            return None;
+        }
+        self.adapters.capture.preview(after)
+    }
+
     pub fn settings(&self) -> &Settings {
         &self.settings
     }

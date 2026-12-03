@@ -130,4 +130,10 @@ pub fn duration_text(duration: f64) -> String {
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{AppMenu, MenubarIcon};
+pub use mac::{AppMenu, MenubarIcon, window_seen};
+
+/// Elsewhere than on macOS, the window is taken as seen.
+#[cfg(not(target_os = "macos"))]
+pub fn window_seen() -> bool {
+    true
+}

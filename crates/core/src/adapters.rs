@@ -73,6 +73,26 @@ pub struct CaptureState {
     pub error: Option<String>,
 }
 
+/// The bounds of the recording page's preview, in pixels: the frame is scaled down to fit in them,
+/// keeping its aspect ratio.
+pub const PREVIEW_BOUNDS: (u32, u32) = (480, 360);
+
+/// How often the recording page asks for a new preview picture, in seconds (5 times a second).
+pub const PREVIEW_INTERVAL: f64 = 0.2;
+
+/// A small picture of the screen being recorded: what the recording is writing, scaled down, for
+/// the recording page's preview.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewFrame {
+    /// In pixels, within [`PREVIEW_BOUNDS`].
+    pub width: u32,
+    pub height: u32,
+    /// `width × height` opaque sRGB pixels, 4 bytes each (red, green, blue, alpha), rows top first.
+    pub rgba: Vec<u8>,
+    /// Grows with each new picture of the recording, from 1.
+    pub sequence: u64,
+}
+
 /// Where a macOS permission stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PermissionState {
@@ -162,6 +182,13 @@ pub trait Capture {
     fn poll(&mut self, elapsed: f64) -> CaptureState;
     /// Stops and finishes writing the file; returns the recorded duration.
     fn stop(&mut self) -> Result<f64, String>;
+    /// The latest picture of the recorded screen, if its sequence is greater than `after` (0: any
+    /// picture). `None` without a recording, without the screen source, before the first
+    /// picture, or when nothing newer came. Called by the UI thread, a few times a second, only
+    /// while the preview shows: the scaling down happens here, never on the capture's own path.
+    fn preview(&mut self, _after: u64) -> Option<PreviewFrame> {
+        None
+    }
 }
 
 // --- Transcriber and diarizer --------------------------------------------------------------

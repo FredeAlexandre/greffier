@@ -1,6 +1,7 @@
 //! Smoke tests of the real capture on this Mac, run on purpose with `cargo xtask smoke`
-//! (`#[ignore]`d by `cargo test`): ScreenCaptureKit and AVAssetWriter record a few seconds, then
-//! ffprobe reads the file back; the keep-awake assertion is looked for in `pmset -g assertions`.
+//! (`#[ignore]`d by `cargo test`, which runs only the unit tests of their helpers, `letterbox`):
+//! ScreenCaptureKit and AVAssetWriter record a few seconds, then ffprobe reads the file back; the
+//! keep-awake assertion is looked for in `pmset -g assertions`.
 //!
 //! They need the "Screen & System Audio Recording" and "Microphone" permissions for the app that
 //! runs them (Terminal, the IDE: macOS asks the app at the top of the process tree), and ffprobe /
@@ -11,6 +12,8 @@
 //! (`docs/agents/isolation.md`): they take the screen, the sound and the focus.
 #![cfg(target_os = "macos")]
 
+mod letterbox;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -19,9 +22,11 @@ use std::time::{Duration, Instant};
 use greffier_capture::following::FOCUS_DEBOUNCE;
 use greffier_capture::sleep::KeepAwake;
 use greffier_capture::writer::FRAGMENT_INTERVAL;
+use greffier_capture::preview::preview_size;
 use greffier_capture::{MacCapture, frame_size};
-use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, Sources};
+use greffier_core::adapters::{Capture, CaptureRequest, PermissionState, PreviewFrame, Sources, PREVIEW_BOUNDS};
 use greffier_core::{Command as CoreCommand, Greffier};
+use letterbox::brightest_in_bars;
 use objc2_core_graphics::{CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGGetActiveDisplayList, CGMainDisplayID};
 use serde_json::Value;
 
@@ -54,6 +59,8 @@ fn a_recording_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
     assert_eq!(video.len(), 1, "one video track: {streams:#?}");
     let v = video[0];
     assert_eq!(v["codec_name"], "h264", "{v:#?}");
+    // BT.709, video range: what the stream is set to, and what the preview converts from.
+    assert_eq!((&v["color_space"], &v["color_range"]), (&Value::from("bt709"), &Value::from("tv")), "{v:#?}");
 
     // The largest connected screen, fitted in 1920 × 1080 (aspect ratio kept, even dimensions:
     // the unit tests of `frame_size` and `image_size`), whatever screen it starts on.
@@ -158,6 +165,10 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
     let start = Instant::now();
     let mut other_window = None;
     let mut moved_at = 0.0;
+    // The preview, read as the app reads it: the screen changes (a window opens, the recording
+    // switches screen), so new pictures come. The last one before the focus moves shows the main
+    // screen, the last one of all the other screen (checked by their bars below).
+    let (mut before_move, mut last, mut pictures) = (None::<PreviewFrame>, None::<PreviewFrame>, 0);
     while start.elapsed().as_secs_f64() < on_main + on_other {
         if other_window.is_none() && start.elapsed().as_secs_f64() >= on_main {
             moved_at = start.elapsed().as_secs_f64();
@@ -167,7 +178,17 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
         if let Some(e) = capture.poll(0.1).error {
             panic!("{e}");
         }
+        if let Some(p) = capture.preview(last.as_ref().map_or(0, |p| p.sequence)) {
+            pictures += 1;
+            if other_window.is_none() {
+                before_move = Some(p.clone());
+            }
+            last = Some(p);
+        }
     }
+    let (preview_before, preview_after) = (before_move.expect("no preview of the main screen before the focus moved"), last.expect("no preview"));
+    assert!(pictures >= 2, "the preview did not follow the screen's changes ({pictures} picture)");
+    assert_ne!(preview_before.rgba, preview_after.rgba, "the preview's last picture is the one before the focus moved: it did not follow the switch");
     let returned = capture.stop().unwrap_or_else(|e| panic!("the capture does not stop: {e}"));
 
     // The frame size: the largest screen's, set at the start.
@@ -200,17 +221,20 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
     let before = gray_frame(&ffmpeg, &file, (moved_at - 0.5).max(0.2), expected);
     let after = gray_frame(&ffmpeg, &file, end, expected);
     for (name, frame, own, theirs) in [("before the move (main screen)", &before, main_bars, other_bars), ("at the end (other screen)", &after, other_bars, main_bars)] {
-        let (own_band, their_band) = (brightest_in_bars(frame, expected, own), brightest_in_bars(frame, expected, theirs));
-        eprintln!("{name}: brightest pixel in its own bars {own_band:?}, in the other screen's {their_band:?}");
-        if let Some(b) = own_band {
-            assert!(b <= 20, "{name}: the bars of the screen that should be shown are not black (brightest pixel {b}): wrong screen, or stretched");
+        shows_its_screen(name, frame, 1, expected, own, theirs);
+    }
+    // The preview shows the same screens: the frame scaled down, bars included. A picture taken
+    // before the focus moved has the main screen's bars, the last one the other screen's: the
+    // preview followed the switch (a mere change of the main screen keeps its bars).
+    let preview_bars = |screen, p: &PreviewFrame| bars(screen, (p.width as usize, p.height as usize));
+    for (name, p, screen, other_screen) in [("the preview before the move (main screen)", &preview_before, main, other), ("the preview at the end (other screen)", &preview_after, other, main)] {
+        let size = (p.width as usize, p.height as usize);
+        let (own, theirs) = (preview_bars(screen, p), preview_bars(other_screen, p));
+        if own.0.max(own.1).max(theirs.0).max(theirs.1) < letterbox::MIN_BAR {
+            eprintln!("{name}: {}×{}, bars too thin to tell the screens apart ({own:?}, {theirs:?}): not checked", p.width, p.height);
+            continue;
         }
-        // Where only the other screen has bars, this one has picture: proof of which one it is.
-        if own_band.is_none()
-            && let Some(b) = their_band
-        {
-            assert!(b > 20, "{name}: black where the screen should fill the frame (brightest pixel {b}): the other screen is still shown");
-        }
+        shows_its_screen(name, &p.rgba, 4, size, own, theirs);
     }
     // Between the bars, the picture: even a dark screen has some text on it.
     let lit = after.iter().filter(|p| **p > 20).count();
@@ -291,6 +315,10 @@ fn one_capture() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Records [`SECONDS`] with the real capture; `started` runs once the capture has started.
+/// Meanwhile, the recording page's preview is read as the app reads it: a picture of the frame
+/// scaled down, not all black, when the screen is recorded; none otherwise. (A still screen sends
+/// only idle frames, without pixels: it may give a single picture. The focus test checks that the
+/// pictures change.)
 /// Returns the duration announced by `stop()`.
 fn record(file: &Path, sources: Sources, started: impl FnOnce()) -> f64 {
     require_permissions(sources);
@@ -298,11 +326,24 @@ fn record(file: &Path, sources: Sources, started: impl FnOnce()) -> f64 {
     capture.start(CaptureRequest { file: file.to_path_buf(), sources }).unwrap_or_else(|e| panic!("the capture does not start: {e}"));
     started();
     let start = Instant::now();
+    let mut preview = None::<PreviewFrame>;
     while start.elapsed().as_secs_f64() < SECONDS {
         std::thread::sleep(Duration::from_millis(250));
         if let Some(e) = capture.poll(0.25).error {
             panic!("{e}");
         }
+        if let Some(p) = capture.preview(preview.as_ref().map_or(0, |p| p.sequence)) {
+            preview = Some(p);
+        }
+    }
+    if sources.screen {
+        let p = preview.expect("no preview of the recorded screen");
+        let (w, h) = expected_frame();
+        assert_eq!((p.width, p.height), preview_size(w, h, PREVIEW_BOUNDS), "the preview is not the frame scaled down");
+        assert_eq!(p.rgba.len(), (p.width * p.height * 4) as usize);
+        assert!(p.rgba.chunks(4).any(|px| px[..3] != [0, 0, 0]), "the preview is all black");
+    } else {
+        assert!(preview.is_none() && capture.preview(0).is_none(), "a preview without the screen");
     }
     capture.stop().unwrap_or_else(|e| panic!("the capture does not stop: {e}"))
 }
@@ -381,18 +422,21 @@ fn max_volume(ffmpeg: &Path, file: &Path, index: usize) -> f64 {
         .unwrap_or_else(|| panic!("no level for audio track {index}:\n{log}"))
 }
 
-/// The brightest pixel inside `bars` (left and right, top and bottom), 2 px from their inner edge
-/// for the scaler's blur; `None` if the screen has no bars (under 8 px).
-fn brightest_in_bars(frame: &[u8], (w, h): (usize, usize), (bar_x, bar_y): (usize, usize)) -> Option<u8> {
-    if bar_x.max(bar_y) < 8 {
-        return None;
+/// Checks that a picture (`channels` bytes a pixel) shows the screen whose bars are `own`, not the
+/// one whose bars are `theirs`: its own bars are black; where only the other screen has bars, it
+/// has picture.
+fn shows_its_screen(name: &str, pixels: &[u8], channels: usize, size: (usize, usize), own: (usize, usize), theirs: (usize, usize)) {
+    let (own_band, their_band) = (brightest_in_bars(pixels, channels, size, own), brightest_in_bars(pixels, channels, size, theirs));
+    eprintln!("{name}: {}×{}, brightest pixel in its own bars {own:?} {own_band:?}, in the other screen's {theirs:?} {their_band:?}", size.0, size.1);
+    if let Some(b) = own_band {
+        assert!(b <= 20, "{name}: the bars of the screen that should be shown are not black (brightest pixel {b}): wrong screen, or stretched");
     }
-    let band: Vec<u8> = if bar_y >= bar_x {
-        frame[..(bar_y - 2) * w].iter().chain(&frame[(h - bar_y + 2) * w..]).copied().collect()
-    } else {
-        frame.chunks(w).flat_map(|row| row[..bar_x - 2].iter().chain(&row[w - bar_x + 2..])).copied().collect()
-    };
-    band.into_iter().max()
+    // Where only the other screen has bars, this one has picture: proof of which one it is.
+    if own_band.is_none()
+        && let Some(b) = their_band
+    {
+        assert!(b > 20, "{name}: black where the screen should fill the frame (brightest pixel {b}): the other screen is still shown");
+    }
 }
 
 /// The frame at `seconds`, in 8-bit gray, row by row.
@@ -430,10 +474,9 @@ fn expected_frame() -> (usize, usize) {
 }
 
 /// The black bars of `screen` fitted in a frame: (left and right, top and bottom), in pixels.
-fn bars(screen: CGDirectDisplayID, (w, h): (usize, usize)) -> (usize, usize) {
+fn bars(screen: CGDirectDisplayID, frame: (usize, usize)) -> (usize, usize) {
     let b = CGDisplayBounds(screen);
-    let scale = (w as f64 / b.size.width).min(h as f64 / b.size.height);
-    (((w as f64 - b.size.width * scale) / 2.0) as usize, ((h as f64 - b.size.height * scale) / 2.0) as usize)
+    letterbox::bars((b.size.width, b.size.height), frame)
 }
 
 /// A white window in the middle of a screen, in front and with the focus, from a helper process
