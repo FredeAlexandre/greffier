@@ -466,6 +466,56 @@ pub trait Mp4Muxer {
     }
 }
 
+// --- Trim -----------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelsRequest {
+    /// The meeting's recording.
+    pub recording: PathBuf,
+    /// The meeting's duration, to estimate progress.
+    pub duration: f64,
+}
+
+/// The levels of a recording's Mac-audio and microphone tracks, window by window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MeetingLevels {
+    /// The length of a window, in seconds ([`crate::trim::LEVEL_WINDOW`]).
+    pub window: f64,
+    /// One RMS level per window of the Mac-audio track, in dBFS.
+    pub mac_audio: Vec<f32>,
+    /// One RMS level per window of the microphone track, in dBFS; empty without one.
+    pub microphone: Vec<f32>,
+}
+
+/// Reads the levels of a recording's "Mac audio only" and "microphone only" tracks, where the
+/// meeting's end is looked for ([`crate::trim::meeting_end`]).
+pub trait AudioLevels {
+    /// The levels of the recording's Mac-audio track (its third audio track: a Greffier
+    /// recording carries the mix, the microphone only, then the Mac audio only) and of its
+    /// microphone track (the second). `None` if the medium has no Mac-audio track (an imported
+    /// medium with a single audio track).
+    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<MeetingLevels>>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrimRequest {
+    /// The recording, only read.
+    pub from: PathBuf,
+    /// The trimmed recording to write (an `.mp4` that does not exist yet).
+    pub to: PathBuf,
+    /// The part kept, in seconds from the start of `from`.
+    pub start: f64,
+    pub end: f64,
+}
+
+/// Cuts a recording without re-encoding it.
+pub trait Trimmer {
+    /// Writes `request.to` with the part of `request.from` between `start` and `end`: every track
+    /// (video and the three audio tracks), copied without re-encoding, with the medium's metadata
+    /// and the file's creation date. `from` is not touched.
+    fn trim(&mut self, request: TrimRequest) -> BoxedTask<()>;
+}
+
 /// All the adapters plugged into the core.
 pub struct Adapters {
     pub capture: Box<dyn Capture>,
@@ -476,4 +526,6 @@ pub struct Adapters {
     pub clock: Box<dyn Clock>,
     pub trash: Box<dyn Trash>,
     pub mp4_muxing: Box<dyn Mp4Muxer>,
+    pub audio_levels: Box<dyn AudioLevels>,
+    pub trimmer: Box<dyn Trimmer>,
 }

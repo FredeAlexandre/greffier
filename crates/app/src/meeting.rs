@@ -11,7 +11,7 @@ use greffier_core::{Command, Stage, Meeting, Role, Status, PassageStatus, summar
 
 use crate::ui::{self, card, dot, glyph, heading, muted, spk_color, title_style, tnum, ts_chip};
 use crate::check::{self, Target};
-use crate::{App, TABS, Tab, speakers, redo, settings, timeline};
+use crate::{App, TABS, Tab, speakers, redo, settings, timeline, trim};
 
 /// There is something to review: a recording, a transcription, or a finished meeting.
 pub fn playable(m: &Meeting) -> bool {
@@ -25,9 +25,16 @@ pub fn page(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<El>
         inner = inner.child(pending(s, m, k));
     }
     if playable(m) {
+        // A proposed trim is set on the timeline: it comes up above the video, next to its card.
+        let trim_shown = s.trim_end(m.id).is_some();
+        if trim_shown {
+            inner = inner.child(timeline::view(s, m, k, cx));
+        }
+        inner = inner.child(player(s, m, k, cx, view_h));
+        if !trim_shown {
+            inner = inner.child(timeline::view(s, m, k, cx));
+        }
         inner = inner
-            .child(player(s, m, k, cx, view_h))
-            .child(timeline::view(s, m, k, cx))
             .child(tabs_row(s, m, k, layer))
             .child(match s.tab {
                 Tab::Summary => summary(m, k),
@@ -443,6 +450,10 @@ fn info(s: &App, m: &Meeting, k: &Kit) -> El {
 
 fn pending(s: &App, m: &Meeting, k: &Kit) -> El {
     let id = m.id;
+    // The trim comes first: processing waits for it.
+    if let Some(state) = s.core.trim(id) {
+        return trim::card_for(s, m, state, k);
+    }
     // An imported transcription: processing resumes at the review (#5).
     if m.status == Status::ToProcess && m.completed_stage == Some(Stage::Transcription) {
         return card(k)
@@ -476,7 +487,8 @@ fn pending(s: &App, m: &Meeting, k: &Kit) -> El {
             .child(muted(k, "Indiquer le bon nombre de locuteurs améliore beaucoup leur séparation. Laisse « Détecté » si tu ne sais pas."))
             .child(row().gap(8.0)
                 .child(Button::new("Transcrire et faire le bilan").icon(&ui::SPARK).variant(ButtonVariant::Submit)
-                    .on_press(move |s: &mut App| s.process(id)).build(k).key("process")));
+                    .on_press(move |s: &mut App| s.process(id)).build(k).key("process"))
+                .child(if trim::can_trim(s, m) { trim::find_button(m, k) } else { el() }));
     }
     let steps = Stage::ALL;
     let details = [

@@ -7,7 +7,7 @@ use rune_kit::{Kit, MenuItem, context_menu};
 use greffier_core::{DateTime, Stage, Meeting, Status};
 
 use crate::ui::{self, glyph, red, tnum};
-use crate::{App, Page, Tab, redo};
+use crate::{App, Page, Tab, redo, trim};
 
 /// The sidebar's sections, from the most recent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +115,17 @@ fn meeting_row(s: &App, m: &Meeting, k: &Kit, rows: &Kit, layer: &mut Vec<El>) -
     let subtitle = match &m.status {
         Status::Done if m.pending_passages() > 0 => format!("{start} · {} · {} à vérifier", ui::dur(m.duration), m.pending_passages()),
         Status::Done => format!("{start} · {}", ui::dur(m.duration)),
-        Status::ToProcess => format!("{start} · {} · à traiter", ui::dur(m.duration)),
+        Status::ToProcess => {
+            // A trim waiting for the user, after an import that did not open the meeting, say.
+            let waiting = match s.core.trim(m.id) {
+                None => "à traiter",
+                Some(greffier_core::trim::TrimState::Analyzing) => "recherche de la fin",
+                Some(greffier_core::trim::TrimState::Proposed { .. }) => "fin à confirmer",
+                Some(greffier_core::trim::TrimState::NotFound) => "fin à placer",
+                Some(greffier_core::trim::TrimState::Trimming { .. }) => "recadrage",
+            };
+            format!("{start} · {} · {waiting}", ui::dur(m.duration))
+        }
         _ => format!("{start} · {}", ui::status_line(s, m)),
     };
     let title = crate::meeting::display_title(m, false);
@@ -151,10 +161,19 @@ fn meeting_row(s: &App, m: &Meeting, k: &Kit, rows: &Kit, layer: &mut Vec<El>) -
             s.tab = Tab::Transcript;
         }));
     }
-    if m.status == Status::ToProcess {
+    // A trim pending holds the processing: it is settled on the meeting's page.
+    let trim_pending = s.core.trim(id).is_some();
+    if m.status == Status::ToProcess && !trim_pending {
         menu = menu.item(MenuItem::new("Transcrire et faire le bilan").icon(&ui::SPARK).on_select(move |s: &mut App| {
             s.menu = None;
             s.process(id);
+        }));
+    }
+    if trim::can_trim(s, m) {
+        menu = menu.item(MenuItem::new("Recadrer…").icon(&ui::SCISSORS).on_select(move |s: &mut App| {
+            s.menu = None;
+            s.open(id);
+            s.find_trim_end(id);
         }));
     }
     if redo::can_redo(m, Stage::Summary) {
@@ -163,7 +182,7 @@ fn meeting_row(s: &App, m: &Meeting, k: &Kit, rows: &Kit, layer: &mut Vec<El>) -
     if redo::can_redo(m, Stage::Review) {
         menu = menu.item(plain("Refaire la relecture").on_select(move |s: &mut App| s.redo(id, Stage::Review)));
     }
-    if redo::can_redo(m, Stage::Transcription) {
+    if redo::can_redo(m, Stage::Transcription) && !trim_pending {
         menu = menu.item(plain("Refaire la transcription…").on_select(move |s: &mut App| s.start_redo_transcription(id)));
     }
     let busy = matches!(m.status, Status::Running { .. });

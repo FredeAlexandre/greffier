@@ -34,6 +34,10 @@ _Avoid_: video (when talking about the complete file)
 An instant marked by the user during the recording, to find it again later on the timeline.
 _Avoid_: bookmark
 
+**Trim** (UI: *Recadrer*, *Recadrage*):
+Cutting off the part of a recording that is not the meeting, before the meeting is processed. Greffier's window cuts the end (a recording left running after the meeting ended); the core takes any range of the recording to keep.
+_Avoid_: crop, cut, truncate
+
 **Import** (UI: *Importer*):
 Adding a meeting from existing files (video or audio only, with or without a transcription, with or without a summary); processing resumes at the first missing stage.
 _Avoid_: migration

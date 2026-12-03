@@ -71,7 +71,7 @@ pub struct MenubarIcon {
     target: Retained<MenubarTarget>,
     timer: Option<Retained<NSTimer>>,
     /// The shape of the menu shown (the state without the duration): it is rebuilt only when this changes.
-    shape: Option<Option<bool>>,
+    shape: Option<(Option<bool>, usize)>,
 }
 
 impl MenubarIcon {
@@ -92,8 +92,8 @@ impl MenubarIcon {
     /// Shows the app's state: the icon's look, the menu lines, the duration.
     pub fn show(&mut self, state: State) {
         let shape = match state {
-            State::Ready { possible } => Some(possible),
-            State::Recording { .. } => None,
+            State::Ready { possible, .. } => (Some(possible), state.waiting()),
+            State::Recording { .. } => (None, state.waiting()),
         };
         let m = menu(state);
         if self.shape != Some(shape) {
@@ -102,7 +102,7 @@ impl MenubarIcon {
             self.fill(&m.lines);
             self.schedule_timer(m.icon == Icon::Recording);
         }
-        if let State::Recording { duration } = state
+        if let State::Recording { duration, .. } = state
             && let Some((line, start)) = &mut *self.target.ivars().duration.borrow_mut()
         {
             *start = Instant::now() - Duration::from_secs_f64(duration.max(0.0));
@@ -139,6 +139,11 @@ impl MenubarIcon {
                     let item = self.line(text, None);
                     item.setEnabled(false);
                     duration = Some(item.clone());
+                    item
+                }
+                Line::Note(text) => {
+                    let item = self.line(text, None);
+                    item.setEnabled(false);
                     item
                 }
                 Line::Choice { text, choice, active } => {

@@ -6,10 +6,10 @@
 //! (`meetings`, `recording`…) and calls these two functions.
 //!
 //! Everything that leaves the process goes through the [`adapters`]: capture, transcriber,
-//! diarizer, agent, resources, trash, MP4 muxing (and the clock). The core only knows these
+//! diarizer, agent, resources, trash, MP4 muxing, audio levels and trim (and the clock). The core only knows these
 //! interfaces; the real adapters live in other crates (`greffier-tools`: the `claude` CLI,
 //! curl, uv; `greffier-engines`: whisper.cpp, pyannote; `greffier-capture`: ScreenCaptureKit,
-//! trash, MP4 muxing). The app's resources (models, private Python, `claude` check) are
+//! trash, MP4 muxing, trim). The app's resources (models, private Python, `claude` check) are
 //! described in [`resources`].
 
 #![forbid(unsafe_code)]
@@ -25,6 +25,7 @@ pub mod lexicon;
 pub mod search;
 pub mod settings;
 pub mod resources;
+pub mod trim;
 mod meeting;
 mod rejection;
 mod deletion;
@@ -128,6 +129,21 @@ pub enum Command {
     /// Adds a meeting from existing files, copied into a new meeting folder (see
     /// [`Greffier::propose_import`]).
     Import(folder::Import),
+    /// Trims the recording of a meeting not processed yet to the part between `start` and `end`
+    /// (in seconds): the proposed end ([`Event::TrimProposed`]), moved or not, or a range chosen
+    /// by hand. The trimmed recording takes the original's place, which goes to the Trash; the
+    /// meeting then goes on as it would have ([`Event::Trimmed`]). Keeping the whole recording
+    /// is a [`Command::DeclineTrim`]. Rejected once a stage is done.
+    Trim { meeting: MeetingId, start: f64, end: f64 },
+    /// Declines the proposed end, or stops looking for it, or cancels a trim asked by hand: the
+    /// recording stays whole, and the meeting goes on as it would have (queued if it stopped with
+    /// [`Settings::process_on_stop`]).
+    DeclineTrim(MeetingId),
+    /// The user asks to trim a meeting not processed yet (« Recadrer… »): its end is looked for
+    /// on its Mac-audio track, whatever the recording's length, and proposed
+    /// ([`Event::TrimProposed`]); if none is found, the user places it by hand
+    /// ([`trim::TrimState::NotFound`]). Processing stays the user's afterwards.
+    FindEnd(MeetingId),
 }
 
 /// What happened in the core that the UI may want to announce.
@@ -156,6 +172,21 @@ pub enum Event {
     MeetingAppeared(MeetingId),
     /// The meeting's folder disappeared outside the app: it is no longer in the list.
     MeetingDisappeared(MeetingId),
+    /// The end of a meeting not processed yet was found on its Mac-audio track, long before the
+    /// end of its recording ([`trim::meeting_end`]). The meeting is not queued in the meantime:
+    /// it waits for [`Command::Trim`] or [`Command::DeclineTrim`], and stays to process if no
+    /// answer comes (the app quits).
+    TrimProposed { meeting: MeetingId, end: f64 },
+    /// The search for a meeting's end is over without one: no long silence after the meeting,
+    /// or no Mac-audio track. The meeting goes on, or (asked by hand) waits for the user to place
+    /// the end.
+    NoEndFound(MeetingId),
+    /// The Mac-audio track could not be read: as [`Event::NoEndFound`], with why.
+    EndSearchFailed { meeting: MeetingId, message: String },
+    /// The recording was trimmed: the meeting's duration, markers and files follow it.
+    Trimmed(MeetingId),
+    /// The trim failed: the original recording is intact, the proposal stays open.
+    TrimFailed { meeting: MeetingId, message: String },
 }
 
 /// Below this duration (in seconds), a recording is offered for deletion.
@@ -285,14 +316,28 @@ pub struct Greffier {
     fingerprints: HashMap<String, folder::watch::Fingerprints>,
     /// The search index (see [`Greffier::search`], ⌘K, and [`Greffier::find`], the agents').
     index: search::Index,
+    /// The meetings held while their trim is pending (see [`Greffier::trim`]).
+    trims: Vec<trim::PendingTrim>,
 }
 
 impl Greffier {
-    /// The core on a meetings folder, with the meetings it already contains.
+    /// The core on a meetings folder, with the meetings it already contains. Opening writes
+    /// nothing: the command line opens the folder this way to read it, while the app may be
+    /// working in it (a trim under way, say).
     pub fn open(folder: impl Into<PathBuf>, adapters: Adapters) -> Greffier {
         let folder = MeetingsFolder::new(folder);
         let meetings = folder.read_all(1);
         Greffier::with_meetings(folder.root(), adapters, meetings)
+    }
+
+    /// The core of the process that works in the meetings folder (the app, at launch): what an
+    /// interrupted trim left behind is cleaned up first (ADR 0007), then the folder is opened.
+    pub fn launch(folder: impl Into<PathBuf>, adapters: Adapters) -> Greffier {
+        let folder = MeetingsFolder::new(folder);
+        let recovered: Vec<String> = folder.names().into_iter().filter(|name| folder.recover_trim(name)).collect();
+        let mut greffier = Greffier::open(folder.root(), adapters);
+        greffier.match_durations_to_recordings(&recovered);
+        greffier
     }
 
     /// The core with already known meetings (the prototype's fake data).
@@ -325,6 +370,7 @@ impl Greffier {
             resources,
             fingerprints,
             index: search::Index::default(),
+            trims: Vec::new(),
         };
         greffier.indexer();
         greffier
@@ -444,10 +490,10 @@ impl Greffier {
         folder::import::propose(files, |t| self.adapters.clock.to_local_time(t)).map_err(|e| Reason::Import(e).into())
     }
 
-    /// True while time matters: recording, processing, queue, installation or resource
-    /// check.
+    /// True while time matters: recording, processing, queue, installation, resource check, or
+    /// a trim running (the search for a meeting's end, or the trimmed copy being written).
     pub fn busy(&self) -> bool {
-        self.recording.is_some() || self.processing.is_some() || !self.file.is_empty() || self.installation.is_some() || self.verification.is_some()
+        self.recording.is_some() || self.processing.is_some() || !self.file.is_empty() || self.installation.is_some() || self.verification.is_some() || self.trims_running()
     }
 
     /// Why the Mac must not go to sleep automatically, while it must not: during a recording
@@ -475,8 +521,9 @@ impl Greffier {
             | Command::SplitSpeaker { meeting, .. }
             | Command::Resolve { meeting, .. }
             | Command::CorrectUtterance { meeting, .. }
-            | Command::CheckAction { meeting, .. } => Some(*meeting),
-            Command::Process(id) | Command::KeepShortRecording(id) | Command::StopProcessing(id) | Command::MarkRead(id) => Some(*id),
+            | Command::CheckAction { meeting, .. }
+            | Command::Trim { meeting, .. } => Some(*meeting),
+            Command::Process(id) | Command::KeepShortRecording(id) | Command::StopProcessing(id) | Command::MarkRead(id) | Command::DeclineTrim(id) | Command::FindEnd(id) => Some(*id),
             _ => None,
         };
         match command {
@@ -494,6 +541,7 @@ impl Greffier {
             }
             Command::SpeakerCount { meeting, number } => self.meeting_mut(meeting)?.speaker_count = number,
             Command::Process(id) => {
+                self.check_no_pending_trim(id)?;
                 let r = self.meeting_mut(id)?;
                 let stage = match &r.status {
                     Status::Failed { stage, .. } => *stage,
@@ -515,6 +563,7 @@ impl Greffier {
                 }
             }
             Command::Redo { meeting, stage } => {
+                self.check_no_pending_trim(meeting)?;
                 let r = self.meeting_mut(meeting)?;
                 if !r.can_redo(stage) {
                     return impossible(if r.status.in_queue() { Reason::AlreadyInQueue } else { Reason::EarlierStagesNotDone });
@@ -597,6 +646,10 @@ impl Greffier {
                 if matches!(r.status, Status::Running { .. }) {
                     return impossible(Reason::TitleWhileRunning);
                 }
+                if matches!(self.trim(meeting), Some(trim::TrimState::Trimming { .. })) {
+                    return impossible(Reason::TitleWhileTrimming);
+                }
+                let r = self.meeting_mut(meeting)?;
                 r.title = title.to_string();
                 self.rename_from_title(meeting, &mut ev);
             }
@@ -635,7 +688,14 @@ impl Greffier {
                 self.meetings.insert(storage, r);
                 ev.push(Event::MeetingImported(id));
                 self.persist(id, &mut ev);
+                // An import is processed when the user says so: only the proposal is waited for.
+                if import.find_end {
+                    self.look_for_end(id, trim::TrimOrigin::Imported, false);
+                }
             }
+            Command::Trim { meeting, start, end } => self.start_trim(meeting, start, end)?,
+            Command::DeclineTrim(id) => self.decline_trim(id)?,
+            Command::FindEnd(id) => self.find_end(id)?,
         }
         if let Some(id) = affected {
             self.persist(id, &mut ev);
@@ -721,6 +781,9 @@ impl Greffier {
             // Not queued while the user decides: a false start is neither transcribed nor sent to
             // the agent before being kept (`Command::KeepShortRecording`).
             ev.push(Event::DeletionProposed(id));
+        } else if e.sources.mac_audio && self.look_for_end(id, trim::TrimOrigin::Stopped, self.settings.process_on_stop) {
+            // Not queued while the end of the meeting is looked for, then proposed: a recording
+            // left running for hours is not transcribed whole (`Command::Trim`).
         } else if self.settings.process_on_stop {
             self.enqueue(id, Stage::Transcription);
         }
@@ -797,6 +860,7 @@ impl Greffier {
             self.verification = None;
         }
         self.resources = self.adapters.resources.state();
+        self.advance_trims(elapsed, &mut ev);
         if self.processing.is_none()
             && self.recording.is_none()
             && let Some(id) = self.file.pop_front()

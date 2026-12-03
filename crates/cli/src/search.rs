@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use greffier_core::adapters::{
-    Adapters, Agent, BoxedTask, Capture, CaptureRequest, CaptureState, Clock, DiarizationRequest, Diarizer, Mp4Muxer, Resource, Resources, ReviewRequest, ReviewResult, SummaryRequest, SummaryResult,
-    Task, TaskProgress, Transcriber, TranscriptionRequest, Trash,
+    Adapters, Agent, AudioLevels, BoxedTask, Capture, CaptureRequest, CaptureState, Clock, DiarizationRequest, Diarizer, Mp4Muxer, Resource, Resources, ReviewRequest, ReviewResult, SummaryRequest, SummaryResult,
+    Task, TaskProgress, Transcriber, TranscriptionRequest, Trash, LevelsRequest, MeetingLevels, TrimRequest, Trimmer,
 };
 use greffier_core::search::{Found, Location, NearbyUtterance, SearchQuery};
 use greffier_core::{DateTime, Greffier, MeetingId, SpeakerTurn, Word, playback_timestamp};
@@ -335,6 +335,8 @@ fn read_only() -> Adapters {
         clock: Box::new(ReadOnly),
         trash: Box::new(ReadOnly),
         mp4_muxing: Box::new(ReadOnly),
+        audio_levels: Box::new(ReadOnly),
+        trimmer: Box::new(ReadOnly),
     }
 }
 
@@ -398,6 +400,18 @@ impl Trash for ReadOnly {
 impl Mp4Muxer for ReadOnly {
     fn to_mp4(&self, _: &Path, _: &Path) -> Result<(), String> {
         Err(READ_ONLY.into())
+    }
+}
+
+impl AudioLevels for ReadOnly {
+    fn mac_audio_levels(&mut self, _: LevelsRequest) -> BoxedTask<Option<MeetingLevels>> {
+        Box::new(Refused)
+    }
+}
+
+impl Trimmer for ReadOnly {
+    fn trim(&mut self, _: TrimRequest) -> BoxedTask<()> {
+        Box::new(Refused)
     }
 }
 

@@ -103,12 +103,8 @@ impl App {
     pub fn answer(&mut self, request: Request, now: f64) -> Response {
         self.idle.request(now.max(self.clock));
         let response = server::answer(self, request);
-        // The question after an import, about a meeting the command line since queued.
-        if let Some(id) = self.process_imported
-            && self.core.meeting(id).is_none_or(|m| m.status != Status::ToProcess)
-        {
-            self.process_imported = None;
-        }
+        // The questions after an import, about meetings the command line since queued.
+        self.process_imported.retain(|&id| self.core.meeting(id).is_some_and(|m| m.status == Status::ToProcess));
         response
     }
 

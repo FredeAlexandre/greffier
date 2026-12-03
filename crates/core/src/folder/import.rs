@@ -29,6 +29,17 @@ pub struct Import {
     pub summary: Option<PathBuf>,
     pub start: DateTime,
     pub title: String,
+    /// Look for the meeting's end, for a trim proposal (ADR 0007): an import in the window, where
+    /// the user sees it. The command line's does not: a process without a window may quit before
+    /// anyone answers.
+    pub find_end: bool,
+}
+
+impl Import {
+    /// The media alone, with its start and title; its end looked for.
+    pub fn new(recording: impl Into<PathBuf>, start: DateTime, title: &str) -> Import {
+        Import { recording: recording.into(), transcription: None, summary: None, start, title: title.into(), find_end: true }
+    }
 }
 
 /// Why files cannot be imported. `Display` gives the UI's French, [`ImportError::english`] the
@@ -426,7 +437,7 @@ pub(crate) fn propose(paths: &[PathBuf], to_local_time: impl Fn(SystemTime) -> D
     let start = instant.map(to_local_time).ok_or_else(|| ImportError::NotFound(recording.clone()))?;
     let title = summary.as_ref().and_then(|b| std::fs::read_to_string(b).ok()).and_then(|md| summary_title(&md));
     let title = title.unwrap_or_else(|| title_from_file_name(&recording.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()));
-    Ok(Import { recording, transcription, summary, start, title })
+    Ok(Import { recording, transcription, summary, start, title, find_end: true })
 }
 
 /// A title from a media file's name, without what a meetings folder adds to it: the leading

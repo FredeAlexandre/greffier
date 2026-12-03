@@ -294,30 +294,51 @@ impl greffier_core::adapters::Capture for CaptureWithPermissions {
     }
 }
 
-/// The notification permission as the test sets it, standing for macOS: a request shows its
-/// prompt and changes nothing; the test answers it with [`FakeNotifications::set`].
+/// macOS's notifications as the test sets them: the permission (a request shows its prompt and
+/// changes nothing; the test answers it with [`FakeNotifications::set`]), whether Greffier is the
+/// app in front, and what it posted.
 #[derive(Clone)]
-pub struct FakeNotifications(std::rc::Rc<std::cell::Cell<Option<greffier_core::adapters::PermissionState>>>, std::rc::Rc<std::cell::Cell<u32>>);
+pub struct FakeNotifications {
+    state: std::rc::Rc<std::cell::Cell<Option<greffier_core::adapters::PermissionState>>>,
+    asked: std::rc::Rc<std::cell::Cell<u32>>,
+    focused: std::rc::Rc<std::cell::Cell<bool>>,
+    posted: std::rc::Rc<std::cell::RefCell<Vec<rune_notify::Notification>>>,
+}
 
 impl FakeNotifications {
+    /// Greffier not in front: its window closed or behind another app's.
     pub fn new(state: greffier_core::adapters::PermissionState) -> FakeNotifications {
-        FakeNotifications(std::rc::Rc::new(std::cell::Cell::new(Some(state))), Default::default())
+        FakeNotifications { state: std::rc::Rc::new(std::cell::Cell::new(Some(state))), asked: Default::default(), focused: Default::default(), posted: Default::default() }
     }
     pub fn set(&self, state: greffier_core::adapters::PermissionState) {
-        self.0.set(Some(state));
+        self.state.set(Some(state));
     }
     /// How many times the app asked macOS.
     pub fn asked(&self) -> u32 {
-        self.1.get()
+        self.asked.get()
+    }
+    /// Greffier comes in front, or goes behind.
+    pub fn set_focused(&self, focused: bool) {
+        self.focused.set(focused);
+    }
+    /// The notifications posted, in order.
+    pub fn posted(&self) -> Vec<rune_notify::Notification> {
+        self.posted.borrow().clone()
     }
 }
 
 impl greffier::NotificationPermission for FakeNotifications {
     fn state(&self) -> Option<greffier_core::adapters::PermissionState> {
-        self.0.get()
+        self.state.get()
     }
     fn request(&self) {
-        self.1.set(self.1.get() + 1);
+        self.asked.set(self.asked.get() + 1);
+    }
+    fn app_focused(&self) -> bool {
+        self.focused.get()
+    }
+    fn post(&self, notification: &rune_notify::Notification) {
+        self.posted.borrow_mut().push(notification.clone());
     }
 }
 

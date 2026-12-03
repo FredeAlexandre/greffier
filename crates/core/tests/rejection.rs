@@ -128,6 +128,17 @@ fn every_reason() -> Vec<Reason> {
         Reason::Failed { what: Operation::CreateMeetingFolder, detail: detail() },
         Reason::Failed { what: Operation::StartCapture, detail: detail() },
         Reason::Failed { what: Operation::CheckAction(Path::new("/m/b.md").to_path_buf()), detail: detail() },
+        Reason::BeingProcessed,
+        Reason::TrimUnderWay,
+        Reason::AlreadyTranscribed,
+        Reason::NotTrimmable,
+        Reason::EndBeingSought,
+        Reason::EndToConfirm,
+        Reason::EndToPlace,
+        Reason::BeingTrimmed,
+        Reason::OutsideRecording,
+        Reason::TitleWhileTrimming,
+        Reason::Failed { what: Operation::PrepareTrim, detail: detail() },
     ];
     reasons.extend(import.into_iter().map(Reason::Import));
     reasons

@@ -29,7 +29,7 @@ fn with_transcriber(t: FakeTranscriber) -> Adapters {
 }
 
 fn import_media(bench: &mut Bench) -> MeetingId {
-    let import = Import { recording: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into() };
+    let import = Import { recording: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), find_end: true };
     let ev = bench.execute(Command::Import(import));
     ev.iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(*id) } else { None }).expect("imported meeting")
 }

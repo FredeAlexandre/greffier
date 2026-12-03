@@ -28,6 +28,7 @@ impl Greffier {
             self.fingerprints.remove(&name);
             if let Some(id) = self.id_for_folder(&name) {
                 self.remove_from_queue(id);
+                self.forget_trim(id);
                 self.meetings.retain(|r| r.id != id);
                 ev.push(Event::MeetingDisappeared(id));
             }

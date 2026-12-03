@@ -262,6 +262,12 @@ pub fn demo_screen(t: f64) -> Vec<u8> {
     px
 }
 
+/// Writes a recording of `duration` seconds as the fake capture does (a fragmented MP4 with one
+/// silent track): a medium to import in the tests.
+pub fn write_recording(file: &Path, duration: f64) -> std::io::Result<()> {
+    std::fs::write(file, [mp4::start(), mp4::fragment(1, 0, (duration * 1000.0).round() as u32)].concat())
+}
+
 /// The boxes of the fake capture's fragmented MP4: one track at a thousandth of a second.
 mod mp4 {
     fn boxed(name: &[u8; 4], content: &[u8]) -> Vec<u8> {
@@ -672,5 +678,75 @@ impl Mp4Muxer for FakeMp4Muxer {
         }
         let byte_rate = byte_rate.filter(|r| *r > 0)?;
         Some(data? as f64 / f64::from(byte_rate))
+    }
+}
+
+/// Returns, after `duration` seconds, the Mac-audio levels its function produces for the
+/// request.
+pub struct FakeAudioLevels {
+    duration: f64,
+    produce: Producer<LevelsRequest, Option<MeetingLevels>>,
+}
+
+impl FakeAudioLevels {
+    pub fn new(duration: f64, produce: impl FnMut(&LevelsRequest) -> Result<Option<MeetingLevels>, String> + 'static) -> FakeAudioLevels {
+        FakeAudioLevels { duration, produce: Box::new(produce) }
+    }
+    /// Media without a Mac-audio track: never a proposal.
+    pub fn none() -> FakeAudioLevels {
+        FakeAudioLevels::new(0.0, |_| Ok(None))
+    }
+}
+
+impl AudioLevels for FakeAudioLevels {
+    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<MeetingLevels>> {
+        FakeTask::boxed(self.duration, (self.produce)(&request))
+    }
+}
+
+/// A trim that takes `duration` seconds and writes, instead of the cut media, a small fragmented
+/// MP4 with no picture or sound (like [`FakeCapture`]'s) whose duration reads back as the part
+/// kept. It can fail, or write a file of the wrong length, like a broken export.
+#[derive(Clone, Debug, Default)]
+pub struct FakeTrimmer {
+    duration: f64,
+    failure: Option<String>,
+    wrong_length: bool,
+    /// The requests received, in order.
+    requests: std::sync::Arc<std::sync::Mutex<Vec<TrimRequest>>>,
+}
+
+impl FakeTrimmer {
+    pub fn new(duration: f64) -> FakeTrimmer {
+        FakeTrimmer { duration, ..FakeTrimmer::default() }
+    }
+    /// The trim fails with this message, writing nothing.
+    pub fn failing(mut self, message: &str) -> FakeTrimmer {
+        self.failure = Some(message.into());
+        self
+    }
+    /// The trimmed file is half as long as it should be.
+    pub fn wrong_length(mut self) -> FakeTrimmer {
+        self.wrong_length = true;
+        self
+    }
+    /// The trims asked for, in order (copies share them).
+    pub fn requests(&self) -> Vec<TrimRequest> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
+impl Trimmer for FakeTrimmer {
+    fn trim(&mut self, request: TrimRequest) -> BoxedTask<()> {
+        self.requests.lock().expect("requests").push(request.clone());
+        let result = match &self.failure {
+            Some(m) => Err(m.clone()),
+            None => {
+                let kept = (request.end - request.start) * if self.wrong_length { 0.5 } else { 1.0 };
+                let bytes = [mp4::start(), mp4::fragment(1, 0, (kept * 1000.0).round() as u32)].concat();
+                std::fs::write(&request.to, bytes).map_err(|e| format!("{} : {e}", request.to.display()))
+            }
+        };
+        FakeTask::boxed(self.duration, result)
     }
 }
