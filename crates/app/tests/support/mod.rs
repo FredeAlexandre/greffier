@@ -186,7 +186,7 @@ pub fn scroll_page_until(rt: &mut Runtime<App>, what: &str, y_of: impl Fn(&Runti
     panic!("could not scroll {what} into the window");
 }
 
-// --- Library, recording, processing, import and settings -----------------------------------
+// --- Library, capture, processing, import and settings -----------------------------------
 
 /// Picks the item `label` in the open menu keyed `menu` (`menu{id}` for a meeting's right-click
 /// menu, `redo-menu` for the Transcript tab's « Refaire… »). rune-kit keys a menu's items by
@@ -264,7 +264,7 @@ impl MacPermissions {
     }
     /// The prototype's fake capture, its permissions read from these.
     pub fn capture(&self) -> Box<dyn greffier_core::adapters::Capture> {
-        Box::new(CaptureWithPermissions { permissions: self.clone(), capture: greffier_core::fake::FakeCapture::new(demo::RECORDING_SPEED, 60.0) })
+        Box::new(CaptureWithPermissions { permissions: self.clone(), capture: greffier_core::fake::FakeCapture::new(demo::CAPTURE_SPEED, 60.0) })
     }
 }
 

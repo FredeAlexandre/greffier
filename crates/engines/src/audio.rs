@@ -5,7 +5,7 @@
 //! channels are averaged, then the signal goes to 16 kHz through [`crate::resampling`]
 //! (AVFoundation's sample rate converter doesn't return the same signal twice).
 //!
-//! The mix track is the first audio track: Greffier's recording carries the mix, then the
+//! The mix track is the first audio track: Greffier's media carries the mix, then the
 //! microphone only, then the Mac audio only; an imported medium often has just one.
 
 use std::ffi::c_void;

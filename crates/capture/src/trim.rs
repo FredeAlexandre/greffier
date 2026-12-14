@@ -1,4 +1,4 @@
-//! [`MacTrimmer`]: a recording cut by `AVAssetExportSession` without re-encoding ("passthrough"
+//! [`MacTrimmer`]: a media cut by `AVAssetExportSession` without re-encoding ("passthrough"
 //! preset, with a time range), like the MP4 muxing of imported media: every track (the video and
 //! the three audio tracks) is copied as is into an MP4. The original is only read. The export
 //! carries the medium's metadata over, and the file keeps the original's creation date (the

@@ -10,7 +10,7 @@ use greffier_core::{MeetingId, Stage, Status};
 use rune::Runtime;
 use support::*;
 
-/// A sample meeting's recording and transcription, copied to a fresh folder (the originals are
+/// A sample meeting's media and transcription, copied to a fresh folder (the originals are
 /// not to move).
 fn dropped_files() -> Vec<PathBuf> {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder/2026-11-18 09h15 - Réunion");

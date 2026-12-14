@@ -1,7 +1,7 @@
-//! [`KeepAwake`]: an IOKit sleep assertion, held for the length of a recording or a processing.
+//! [`KeepAwake`]: an IOKit sleep assertion, held for the length of a capture or a processing.
 //! The Mac no longer goes to sleep when left idle (`PreventUserIdleSystemSleep`); with `screen`,
 //! the display doesn't turn off either (`PreventUserIdleDisplaySleep`, which also keeps the Mac
-//! awake): that is needed during a recording, as ScreenCaptureKit captures nothing once the
+//! awake): that is needed during a capture, as ScreenCaptureKit captures nothing once the
 //! display is off. Closing the lid still puts the Mac to sleep. The assertion is released when the
 //! value is dropped (and by macOS if the app dies). It shows in `pmset -g assertions`, under the
 //! given reason.

@@ -17,7 +17,7 @@ impl Greffier {
     ///   status is kept if it is in the queue).
     /// - A new meeting folder: the meeting appears; a vanished folder: the meeting disappears
     ///   (and leaves the queue).
-    /// - The folder of the recording in progress and that of the meeting being processed are
+    /// - The folder of the capture in progress and that of the meeting being processed are
     ///   left aside: they will be read back later.
     /// - A known folder that is nobody's meeting (unreadable at the last pass) is left aside.
     pub fn rescan_folder(&mut self) -> Vec<Event> {
@@ -33,7 +33,7 @@ impl Greffier {
                 ev.push(Event::MeetingDisappeared(id));
             }
         }
-        let recorded = self.recording.as_ref().map(|e| e.folder_name.clone());
+        let recorded = self.capture.as_ref().map(|e| e.folder_name.clone());
         let processed = self.processing.as_ref().map(|t| t.meeting);
         for name in names {
             if recorded.as_ref() == Some(&name) {
@@ -74,7 +74,7 @@ impl Greffier {
     }
 
     /// Records the fingerprint of the files Greffier has just written in folder `name` (the whole
-    /// folder if it did not know it yet, like that of a recording that stops).
+    /// folder if it did not know it yet, like that of a capture that stops).
     pub(crate) fn note_end(&mut self, name: &str, roles: &[Role]) {
         let current: Fingerprints = self.folder.fingerprints(name);
         let known = self.fingerprints.entry(name.to_string()).or_insert_with(|| current.clone());

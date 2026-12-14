@@ -97,8 +97,8 @@ fn run_import(bench: &mut Bench, import: Import) -> MeetingId {
         .expect("the imported meeting")
 }
 
-fn import(recording: PathBuf) -> Import {
-    Import { recording, transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point client".into(), find_end: true }
+fn import(media: PathBuf) -> Import {
+    Import { media, transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point client".into(), find_end: true }
 }
 
 #[test]
@@ -115,8 +115,8 @@ fn a_media_alone_becomes_a_meeting_to_process_from_transcription() {
     assert_eq!(r.duration, 12.0);
     assert_eq!(r.status, Status::ToProcess);
     assert_eq!(r.completed_stage, None);
-    assert_eq!(r.files, [Role::Sheet, Role::Recording]);
-    let copy = bench.greffier.folder().file(&r.folder_name, Role::Recording);
+    assert_eq!(r.files, [Role::Sheet, Role::Media]);
+    let copy = bench.greffier.folder().file(&r.folder_name, Role::Media);
     assert_eq!(std::fs::read(copy).unwrap(), std::fs::read(video()).unwrap());
     assert!(original.is_file(), "the original stays where it was");
 
@@ -132,7 +132,7 @@ fn a_media_alone_becomes_a_meeting_to_process_from_transcription() {
 }
 
 #[test]
-fn an_mp4_family_media_becomes_the_mp4_recording_without_touching_the_original() {
+fn an_mp4_family_media_becomes_the_mp4_media_without_touching_the_original() {
     for name in ["point.mov", "point.m4v", "point.m4a", "point.MOV"] {
         let mut bench = Bench::new();
         let outside = Outside::new(&bench);
@@ -141,9 +141,9 @@ fn an_mp4_family_media_becomes_the_mp4_recording_without_touching_the_original()
 
         let r = bench.meeting(id);
         let folder = bench.greffier.folder();
-        let mp4 = folder.file(&r.folder_name, Role::Recording);
+        let mp4 = folder.file(&r.folder_name, Role::Media);
         assert!(mp4.is_file(), "{name}: « … - enregistrement.mp4 »");
-        assert_eq!(folder.recording(&r.folder_name), Some(mp4), "{name}: a single recording");
+        assert_eq!(folder.media(&r.folder_name), Some(mp4), "{name}: a single media");
         assert_eq!(r.duration, 12.0);
         assert_eq!(std::fs::read(&original).unwrap(), std::fs::read(video()).unwrap(), "{name}: the original stays as is");
     }
@@ -158,7 +158,7 @@ fn a_video_that_starts_after_a_gap_shows_its_first_frame_from_zero() {
     let id = run_import(&mut bench, import(original.clone()));
 
     let r = bench.meeting(id);
-    let copy = bench.greffier.folder().file(&r.folder_name, Role::Recording);
+    let copy = bench.greffier.folder().file(&r.folder_name, Role::Media);
     assert_eq!(mp4_leading_video_gap(&copy), None, "the copy has a picture from 0");
     // Only the gap's edit changes: the timeline after it, the media and the sound stay as they were.
     let changed = changed_bytes(&original, &copy);
@@ -172,26 +172,26 @@ fn a_video_that_starts_after_a_gap_shows_its_first_frame_from_zero() {
 #[test]
 fn a_video_imported_with_a_gap_before_the_fix_is_repaired_once_when_played() {
     let mut bench = Bench::on_fixtures();
-    // A recording without a gap is played as is.
+    // A media without a gap is played as is.
     let untouched = bench.named_meeting("2026-11-18 09h15 - Réunion").id;
-    let file = bench.greffier.recording_to_play(untouched).expect("a recording");
+    let file = bench.greffier.media_to_play(untouched).expect("a media");
     assert_eq!(std::fs::read(&file).unwrap(), std::fs::read(video()).unwrap());
 
     let name = "2026-11-19 15h30 - Réunion";
-    let file = bench.greffier.folder().file(name, Role::Recording);
+    let file = bench.greffier.folder().file(name, Role::Media);
     std::fs::copy(video_after_a_gap(), &file).unwrap();
     bench.reopen();
     let id = bench.named_meeting(name).id;
     assert!(mp4_leading_video_gap(&file).is_some());
 
-    assert_eq!(bench.greffier.recording_to_play(id), Some(file.clone()));
+    assert_eq!(bench.greffier.media_to_play(id), Some(file.clone()));
     assert_eq!(mp4_leading_video_gap(&file), None, "repaired in place");
     assert!((1..=8).contains(&changed_bytes(&video_after_a_gap(), &file)));
     assert_eq!(bench.greffier.rescan_folder(), [], "Greffier's own repair is not a change made outside the app");
 
     // Once repaired, nothing more is written.
     let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
-    assert_eq!(bench.greffier.recording_to_play(id), Some(file.clone()));
+    assert_eq!(bench.greffier.media_to_play(id), Some(file.clone()));
     assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), modified);
 }
 
@@ -207,9 +207,9 @@ fn a_video_that_starts_long_after_the_sound_is_left_as_is() {
     let id = run_import(&mut bench, import(original.clone()));
 
     let r = bench.meeting(id);
-    let copy = bench.greffier.folder().file(&r.folder_name, Role::Recording);
+    let copy = bench.greffier.folder().file(&r.folder_name, Role::Media);
     assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&long_gap).unwrap(), "the copy is not rewritten");
-    assert_eq!(bench.greffier.recording_to_play(id), Some(copy.clone()));
+    assert_eq!(bench.greffier.media_to_play(id), Some(copy.clone()));
     assert_eq!(std::fs::read(&copy).unwrap(), std::fs::read(&long_gap).unwrap(), "nor when played");
 }
 
@@ -220,17 +220,17 @@ fn a_media_that_cannot_become_mp4_keeps_its_extension() {
     // A .mov that is not one: conversion to MP4 fails, it is copied as is.
     let id = run_import(&mut bench, import(outside.write("point.mov", "pas vraiment une vidéo")));
     let name = bench.meeting(id).folder_name.clone();
-    let copy = bench.greffier.folder().recording(&name).expect("the imported media");
+    let copy = bench.greffier.folder().media(&name).expect("the imported media");
     assert_eq!(copy.file_name().and_then(|n| n.to_str()), Some("2026-10-02 09h30 - Point client - enregistrement.mov"));
     assert_eq!(std::fs::read_to_string(copy).unwrap(), "pas vraiment une vidéo");
-    assert!(!bench.greffier.folder().file(&name, Role::Recording).exists(), "no half-written MP4");
+    assert!(!bench.greffier.folder().file(&name, Role::Media).exists(), "no half-written MP4");
 
     // Outside the MP4 family (WAV, MP3…), nothing to try.
     let mut bench = Bench::new();
     let outside = Outside::new(&bench);
     let id = run_import(&mut bench, import(outside.write("point.wav", "RIFF")));
     let name = bench.meeting(id).folder_name.clone();
-    assert_eq!(bench.greffier.folder().recording(&name).and_then(|f| f.extension().map(|e| e.to_owned())), Some("wav".into()));
+    assert_eq!(bench.greffier.folder().media(&name).and_then(|f| f.extension().map(|e| e.to_owned())), Some("wav".into()));
 }
 
 /// (displayed speaker, start, end, text) of each utterance.
@@ -263,7 +263,7 @@ fn a_media_and_its_webvtt_transcription_resume_at_review() {
     assert_eq!(r.status, Status::ToProcess);
     assert_eq!(r.completed_stage, Some(Stage::Transcription));
     assert!(r.review.is_none(), "an imported transcription is not reviewed");
-    assert_eq!(r.files, [Role::Sheet, Role::ReadableTranscription, Role::StructuredTranscription, Role::Recording]);
+    assert_eq!(r.files, [Role::Sheet, Role::ReadableTranscription, Role::StructuredTranscription, Role::Media]);
     assert!(vtt.is_file());
 
     // The sheet keeps the names, the structured transcription the utterances: everything comes back at the next launch.
@@ -408,7 +408,7 @@ fn dropped_files_give_the_media_transcription_summary_date_and_title() {
     let summary = outside.write("notes.md", "---\ntype: bilan\n---\n\n# Bilan — Point client Axe\n\n## En bref\n\nRien.\n");
 
     let import = bench.greffier.propose_import(&[vtt.clone(), summary.clone(), media.clone()]).unwrap();
-    assert_eq!(import, Import { recording: media, transcription: Some(vtt), summary: Some(summary), start: DateTime::new(2026, 10, 2, 7, 30), title: "Point client Axe".into(), find_end: true });
+    assert_eq!(import, Import { media: media, transcription: Some(vtt), summary: Some(summary), start: DateTime::new(2026, 10, 2, 7, 30), title: "Point client Axe".into(), find_end: true });
     assert_eq!(bench.greffier.folder().names(), Vec::<String>::new(), "proposing writes nothing");
 }
 
@@ -438,7 +438,7 @@ fn without_date_in_media_the_date_is_the_modification_date_and_the_title_the_fil
     assert_eq!(name, "2026-11-16 09h00 - Daily");
     let copy = bench.greffier.folder().folder(&name).join("2026-11-16 09h00 - Daily - enregistrement.m4a");
     assert!(copy.is_file());
-    assert_eq!(bench.meeting(id).files, [Role::Sheet, Role::Recording]);
+    assert_eq!(bench.meeting(id).files, [Role::Sheet, Role::Media]);
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| *s == Status::Done);
     assert_eq!(requested_audio.borrow().as_ref(), Some(&copy), "processing reads the imported audio");
@@ -490,10 +490,10 @@ fn an_imported_meeting_is_not_seen_as_modified_outside_the_app_and_its_audio_is_
     // The files copied and written by Greffier do not count as modifications.
     assert_eq!(bench.greffier.rescan_folder(), []);
 
-    // The imported recording that does not convert to MP4 keeps its extension, and its
+    // The imported media that does not convert to MP4 keeps its extension, and its
     // modification is still seen.
     let name = bench.meeting(id).folder_name.clone();
-    let copy = bench.greffier.folder().recording(&name).expect("the imported audio");
+    let copy = bench.greffier.folder().media(&name).expect("the imported audio");
     assert_eq!(copy.extension().and_then(|e| e.to_str()), Some("m4a"));
     std::fs::write(&copy, "un autre audio, plus long que le premier").unwrap();
     assert_eq!(bench.greffier.rescan_folder(), [Event::MeetingReviewed(id)]);
@@ -518,7 +518,7 @@ fn an_audio_file_kept_as_is_has_its_duration_and_the_sheet_links_to_it() {
 }
 
 #[test]
-fn only_a_recording_with_a_video_track_has_a_picture() {
+fn only_a_media_with_a_video_track_has_a_picture() {
     let bench = Bench::new();
     let outside = Outside::new(&bench);
     assert!(has_picture(&video()));

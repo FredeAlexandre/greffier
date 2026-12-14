@@ -49,8 +49,8 @@ pub fn choose_meetings_folder(folder: &Path) -> Result<(), String> {
     settings::choose_meetings_folder(&app_folder(), folder)
 }
 
-/// Remembers the core's recording settings and the global shortcut (empty: none).
-pub fn remember_recording_settings(r: &greffier_core::Settings, shortcut: &str) -> Result<(), String> {
+/// Remembers the core's settings (sources, processing at stop, context folders) and the global shortcut (empty: none).
+pub fn remember_core_settings(r: &greffier_core::Settings, shortcut: &str) -> Result<(), String> {
     let mut remembered = remembered();
     remembered.from_meeting(r);
     remembered.shortcut = shortcut.to_string();
@@ -72,7 +72,7 @@ pub fn display(path: &Path) -> String {
     }
 }
 
-/// The Mac's local time, to date recordings and know what day it is.
+/// The Mac's local time, to date captures and know what day it is.
 pub struct MacClock;
 
 impl greffier_core::adapters::Clock for MacClock {

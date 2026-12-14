@@ -1,4 +1,4 @@
-//! An MP4 recording's duration, read from its boxes without decoding the media: `moov/mvhd`,
+//! An MP4 media's duration, read from its boxes without decoding the media: `moov/mvhd`,
 //! `moov/mvex/mehd` for a fragmented MP4, and the end of the last fragment (`moof/traf`: `tfdt` and
 //! `trun`) for a fragmented MP4 that the app's abrupt stop left without a duration. The longest is
 //! kept: a cut-off file may announce in its `moov` the duration of its first chunk only.
@@ -153,7 +153,7 @@ pub fn creation_date(path: &Path) -> Option<std::time::SystemTime> {
 }
 
 /// Writes `date` as the creation date of the movie (`moov/mvhd`) and of each of its tracks
-/// (`tkhd` and `mdia/mdhd`), in place: a trimmed recording keeps the date of the one it was cut
+/// (`tkhd` and `mdia/mdhd`), in place: a trimmed media keeps the date of the one it was cut
 /// from. Only the creation dates change; the modification dates and the rest of the file do not
 /// move. Does nothing to a file whose `moov` cannot be read.
 pub fn set_creation_date(path: &Path, date: std::time::SystemTime) -> std::io::Result<()> {

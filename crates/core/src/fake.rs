@@ -50,7 +50,7 @@ impl<T> Task<T> for FakeTask<T> {
 
 /// A capture whose time runs `speed` times faster than the elapsed time. It writes as it goes a
 /// small fragmented MP4 with no picture or sound (one track, one fragment per poll), whose
-/// duration reads back like that of a real recording, even cut off. Its final duration is at
+/// duration reads back like that of a real capture's media, even cut off. Its final duration is at
 /// least `min_duration`. Its preview, when it records the screen, is a drawn video call that
 /// changes [`PREVIEW_INTERVAL`] after [`PREVIEW_INTERVAL`] of elapsed time ([`demo_screen`]).
 pub struct FakeCapture {
@@ -184,7 +184,7 @@ impl Capture for FakeCapture {
 /// The size of the fake capture's pictures: a 16:10 screen.
 pub const DEMO_SCREEN: (u32, u32) = (480, 300);
 
-/// The fake capture's picture at `t` seconds into the recording: a video call on a desktop, four
+/// The fake capture's picture at `t` seconds into the capture: a video call on a desktop, four
 /// people, the one speaking framed in green (a new one every 3 s), and the pointer going round.
 pub fn demo_screen(t: f64) -> Vec<u8> {
     let (w, h) = (DEMO_SCREEN.0 as i32, DEMO_SCREEN.1 as i32);
@@ -262,9 +262,9 @@ pub fn demo_screen(t: f64) -> Vec<u8> {
     px
 }
 
-/// Writes a recording of `duration` seconds as the fake capture does (a fragmented MP4 with one
+/// Writes a media of `duration` seconds as the fake capture does (a fragmented MP4 with one
 /// silent track): a medium to import in the tests.
-pub fn write_recording(file: &Path, duration: f64) -> std::io::Result<()> {
+pub fn write_media(file: &Path, duration: f64) -> std::io::Result<()> {
     std::fs::write(file, [mp4::start(), mp4::fragment(1, 0, (duration * 1000.0).round() as u32)].concat())
 }
 

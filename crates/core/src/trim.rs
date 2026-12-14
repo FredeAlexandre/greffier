@@ -1,4 +1,4 @@
-//! Trimming a recording (glossary: Trim): finding where the meeting ended on the Mac-audio
+//! Trimming a media (glossary: Trim): finding where the meeting ended on the Mac-audio
 //! track, and cutting off what follows.
 //!
 //! [`meeting_end`] reads the level of the "Mac audio only" track (the other participants): the
@@ -162,7 +162,7 @@ fn bursts(n: usize, active: impl Fn(usize) -> bool, max_gap: usize) -> Vec<Burst
     out
 }
 
-/// Where the meeting ended, in seconds from the start of the recording, from the levels of the
+/// Where the meeting ended, in seconds from the start of the media, from the levels of the
 /// Mac-audio track and of the microphone track (one level in dBFS per `window` seconds; the
 /// microphone's may be empty, without such a track).
 ///
@@ -186,7 +186,7 @@ pub fn meeting_end(mac_audio: &[f32], microphone: &[f32], window: f64, params: &
 /// Where the meeting ended, and what says so (see [`find_end`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EndFound {
-    /// The proposed end, in seconds from the start of the recording: the last sound, plus the
+    /// The proposed end, in seconds from the start of the media: the last sound, plus the
     /// margin.
     pub end: f64,
     /// When the others' last sound ends (the Mac audio), in seconds.
@@ -350,8 +350,8 @@ use crate::adapters::{BoxedTask, LevelsRequest, TaskProgress, MeetingLevels, Tri
 use crate::folder::{MeetingsFolder, Role, mp4};
 use crate::{Event, Greffier, MeetingId, Operation, Reason, Rejection, Stage, Status};
 
-/// The meeting's end is looked for on its own (a recording that stops, an import) only in
-/// recordings long enough to hold the silence that follows it and a few minutes of meeting
+/// The meeting's end is looked for on its own (a capture that stops, an import) only in
+/// media long enough to hold the silence that follows it and a few minutes of meeting
 /// before it, in seconds. Asked by hand ([`crate::Command::FindEnd`]), it is looked for in any.
 pub const MIN_ANALYZED_DURATION: f64 = 360.0;
 
@@ -366,8 +366,8 @@ pub const STAGING_FOLDER: &str = ".greffier-recadrage";
 /// The trimmed copy being written, in the staging folder.
 const TRIMMED_COPY: &str = "recadrage.mp4";
 
-/// How far the trimmed recording's duration may stray from the part asked for, in seconds: the
-/// export starts the picture on a key frame (every 2 s in a Greffier recording).
+/// How far the trimmed media's duration may stray from the part asked for, in seconds: the
+/// export starts the picture on a key frame (every 2 s in a media captured by Greffier).
 const DURATION_TOLERANCE: f64 = 2.5;
 
 /// Where a meeting's trim stands (see [`Greffier::trim`]).
@@ -382,7 +382,7 @@ pub enum TrimState {
     /// Asked by hand, the search found no end (or could not read the Mac audio): the user places
     /// it on the timeline and trims, or cancels.
     NotFound,
-    /// The trimmed recording is being written: the part between `start` and `end` is kept.
+    /// The trimmed media is being written: the part between `start` and `end` is kept.
     Trimming { start: f64, end: f64 },
 }
 
@@ -396,7 +396,7 @@ enum Step {
 /// Where a pending trim comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrimOrigin {
-    /// A long recording stopped: its end was looked for on its own.
+    /// A long capture stopped: its end was looked for on its own.
     Stopped,
     /// A medium was imported: its end was looked for on its own; the now-or-later question
     /// follows.
@@ -415,7 +415,7 @@ pub(crate) struct PendingTrim {
     proposal: Option<EndFound>,
     /// Asked by hand ([`TrimOrigin::Asked`]): without an end found, the user places it.
     origin: TrimOrigin,
-    /// Queue the meeting once the trim is settled: a recording that stops with
+    /// Queue the meeting once the trim is settled: a capture that stops with
     /// [`crate::Settings::process_on_stop`].
     then_process: bool,
 }
@@ -476,17 +476,17 @@ impl MeetingsFolder {
     /// folder. An original set aside during the swap goes back to its place, over a trimmed copy
     /// that may already be there: the sheet still describes the original, the trim never ended.
     /// A trimmed copy being written is removed. Returns whether a trim was interrupted there:
-    /// the sheet may then not match the recording on disk (the app stopped after the swap, before
-    /// the sheet), see `Greffier::match_durations_to_recordings`.
+    /// the sheet may then not match the media on disk (the app stopped after the swap, before
+    /// the sheet), see `Greffier::match_durations_to_media`.
     pub fn recover_trim(&self, name: &str) -> bool {
         let staging = self.trim_staging(name);
         if !staging.is_dir() {
             return false;
         }
-        let recording = self.file(name, Role::Recording);
-        let set_aside = recording.file_name().map(|n| staging.join(n));
+        let media = self.file(name, Role::Media);
+        let set_aside = media.file_name().map(|n| staging.join(n));
         if let Some(original) = set_aside.filter(|o| o.is_file()) {
-            let _ = std::fs::rename(&original, &recording);
+            let _ = std::fs::rename(&original, &media);
         }
         let _ = std::fs::remove_file(staging.join(TRIMMED_COPY));
         // Anything else left there is not Greffier's to delete: the folder stays then.
@@ -497,7 +497,7 @@ impl MeetingsFolder {
 
 impl Greffier {
     /// Where the meeting's trim stands, while one is pending: its end being looked for,
-    /// proposed, to place by hand, or the trimmed recording being written. The meeting is not
+    /// proposed, to place by hand, or the trimmed media being written. The meeting is not
     /// processed meanwhile.
     pub fn trim(&self, id: MeetingId) -> Option<TrimState> {
         self.pending_trim(id).map(PendingTrim::state)
@@ -509,14 +509,14 @@ impl Greffier {
         self.pending_trim(id).filter(|t| matches!(t.step, Step::Analyzing(_) | Step::Trimming { .. })).map(|t| t.progress)
     }
 
-    /// Whether the meeting is queued once its pending trim is settled: a recording that stopped
+    /// Whether the meeting is queued once its pending trim is settled: a capture that stopped
     /// with [`crate::Settings::process_on_stop`]. Otherwise (an import, a trim asked by hand) it
     /// stays to process.
     pub fn trim_then_processes(&self, id: MeetingId) -> bool {
         self.pending_trim(id).is_some_and(|t| t.then_process)
     }
 
-    /// Where the pending trim comes from: a recording that stopped, an import, or the user.
+    /// Where the pending trim comes from: a capture that stopped, an import, or the user.
     pub fn trim_origin(&self, id: MeetingId) -> Option<TrimOrigin> {
         self.pending_trim(id).map(|t| t.origin)
     }
@@ -530,8 +530,8 @@ impl Greffier {
         self.trims.iter().any(|t| matches!(t.step, Step::Analyzing(_) | Step::Trimming { .. }))
     }
 
-    /// Starts looking for the end of a meeting not processed yet (a recording that stops, an
-    /// import), if its recording is long enough. Returns whether it did: the meeting is then held,
+    /// Starts looking for the end of a meeting not processed yet (a capture that stops, an
+    /// import), if its media is long enough. Returns whether it did: the meeting is then held,
     /// and queued once the trim is settled if `then_process`.
     pub(crate) fn look_for_end(&mut self, id: MeetingId, origin: TrimOrigin, then_process: bool) -> bool {
         if self.meeting(id).is_none_or(|r| r.duration < MIN_ANALYZED_DURATION) {
@@ -541,10 +541,10 @@ impl Greffier {
     }
 
     /// The user asks to trim a meeting not processed yet ([`crate::Command::FindEnd`]): its end is
-    /// looked for again, whatever the recording's length; if none is found, the user places it.
+    /// looked for again, whatever the media's length; if none is found, the user places it.
     pub(crate) fn find_end(&mut self, id: MeetingId) -> Result<(), Rejection> {
         let r = self.meeting(id).ok_or(Rejection::UnknownMeeting(id))?;
-        if r.status.in_queue() || r.status == Status::Recording {
+        if r.status.in_queue() || r.status == Status::Capturing {
             return Err(Reason::BeingProcessed.into());
         }
         if self.trim(id).is_some() {
@@ -561,11 +561,11 @@ impl Greffier {
         if self.trim(id).is_some() {
             return Err(Reason::TrimUnderWay.into());
         }
-        let recording = self.folder.file(&r.folder_name, Role::Recording);
-        if !recording.is_file() {
+        let media = self.folder.file(&r.folder_name, Role::Media);
+        if !media.is_file() {
             return Err(Reason::NotTrimmable.into());
         }
-        let task = self.adapters.audio_levels.mac_audio_levels(LevelsRequest { recording, duration: r.duration });
+        let task = self.adapters.audio_levels.mac_audio_levels(LevelsRequest { media, duration: r.duration });
         self.trims.push(PendingTrim { meeting: id, step: Step::Analyzing(task), progress: 0.0, proposal: None, origin, then_process });
         Ok(())
     }
@@ -590,7 +590,7 @@ impl Greffier {
     }
 
     /// The user declines the proposal (or stops the search for the end, or cancels a trim asked
-    /// by hand): the recording stays whole and the meeting goes on as it would have.
+    /// by hand): the media stays whole and the meeting goes on as it would have.
     pub(crate) fn decline_trim(&mut self, id: MeetingId) -> Result<(), Rejection> {
         self.meeting(id).ok_or(Rejection::UnknownMeeting(id))?;
         let Some(i) = self.trims.iter().position(|t| t.meeting == id) else { return Ok(()) };
@@ -603,15 +603,15 @@ impl Greffier {
         Ok(())
     }
 
-    /// Starts trimming the meeting's recording to the part between `start` and `end` (in
+    /// Starts trimming the meeting's media to the part between `start` and `end` (in
     /// seconds): the user accepted the proposal, moved or not, or placed the end by hand on a
-    /// meeting not processed yet. Keeping the whole recording is a decline.
+    /// meeting not processed yet. Keeping the whole media is a decline.
     pub(crate) fn start_trim(&mut self, id: MeetingId, start: f64, end: f64) -> Result<(), Rejection> {
         let r = self.meeting(id).ok_or(Rejection::UnknownMeeting(id))?;
         if r.completed_stage.is_some() {
             return Err(Reason::AlreadyTranscribed.into());
         }
-        if r.status.in_queue() || r.status == Status::Recording {
+        if r.status.in_queue() || r.status == Status::Capturing {
             return Err(Reason::BeingProcessed.into());
         }
         if matches!(self.trim(id), Some(TrimState::Trimming { .. })) {
@@ -621,20 +621,20 @@ impl Greffier {
         // A handle dragged to the very end lands on the duration, give or take a rounding.
         let end = if end > duration && end - duration < 0.05 { duration } else { end };
         if !(start >= 0.0 && end <= duration && end - start >= MIN_KEPT) {
-            return Err(Reason::OutsideRecording.into());
+            return Err(Reason::OutsideMedia.into());
         }
         if start <= 0.0 && end >= duration {
             return self.decline_trim(id);
         }
         let name = r.folder_name.clone();
-        let from = self.folder.file(&name, Role::Recording);
+        let from = self.folder.file(&name, Role::Media);
         if !from.is_file() {
             return Err(Reason::NotTrimmable.into());
         }
         // What an earlier trim left behind first.
         if self.folder.recover_trim(&name) {
-            self.note_end(&name, &[Role::Recording]);
-            self.match_durations_to_recordings(std::slice::from_ref(&name));
+            self.note_end(&name, &[Role::Media]);
+            self.match_durations_to_media(std::slice::from_ref(&name));
         }
         let staging = self.folder.trim_staging(&name);
         std::fs::create_dir_all(&staging).map_err(|e| Reason::Failed { what: Operation::PrepareTrim, detail: e.to_string() })?;
@@ -703,7 +703,7 @@ impl Greffier {
                                 remove_copy(&temporary);
                                 Err(e)
                             }
-                            _ => self.replace_recording(id, start, end, &temporary),
+                            _ => self.replace_media(id, start, end, &temporary),
                         };
                         match result {
                             Ok(()) => {
@@ -743,16 +743,16 @@ impl Greffier {
         false
     }
 
-    /// Puts the trimmed copy in the place of the meeting's recording, once checked: the right
+    /// Puts the trimmed copy in the place of the meeting's media, once checked: the right
     /// duration, the original's creation date. The swap goes through the staging folder so the
-    /// meeting always has a recording: the original is set aside there, the copy moves into its
+    /// meeting always has a media: the original is set aside there, the copy moves into its
     /// place, then the original goes to the Trash (under its own name). Any failure puts the
     /// original back and drops the copy; the copy is never deleted while the original is not in
-    /// its place. The meeting then follows the trimmed recording: its duration, its markers (those
+    /// its place. The meeting then follows the trimmed media: its duration, its markers (those
     /// outside the part kept go).
-    fn replace_recording(&mut self, id: MeetingId, start: f64, end: f64, temporary: &Path) -> Result<(), String> {
+    fn replace_media(&mut self, id: MeetingId, start: f64, end: f64, temporary: &Path) -> Result<(), String> {
         let name = self.meeting(id).ok_or("réunion inconnue")?.folder_name.clone();
-        let recording = self.folder.file(&name, Role::Recording);
+        let media = self.folder.file(&name, Role::Media);
         let fail = |message: String| {
             remove_copy(temporary);
             Err(message)
@@ -761,37 +761,37 @@ impl Greffier {
         if (duration - (end - start)).abs() > DURATION_TOLERANCE {
             return fail(format!("le fichier recadré dure {duration:.1} s au lieu de {:.1} s", end - start));
         }
-        if let Some(date) = mp4::creation_date(&recording)
+        if let Some(date) = mp4::creation_date(&media)
             && let Err(e) = mp4::set_creation_date(temporary, date)
         {
             return fail(format!("{} : {e}", temporary.display()));
         }
-        let Some(set_aside) = recording.file_name().and_then(|n| temporary.parent().map(|s| s.join(n))) else { return fail("chemin illisible".into()) };
-        if let Err(e) = std::fs::rename(&recording, &set_aside) {
-            return fail(format!("{} : {e}", recording.display()));
+        let Some(set_aside) = media.file_name().and_then(|n| temporary.parent().map(|s| s.join(n))) else { return fail("chemin illisible".into()) };
+        if let Err(e) = std::fs::rename(&media, &set_aside) {
+            return fail(format!("{} : {e}", media.display()));
         }
-        if let Err(e) = std::fs::rename(temporary, &recording) {
+        if let Err(e) = std::fs::rename(temporary, &media) {
             // The original goes back; should even that fail, the copy stays, and the next
             // launch puts the original back ([`MeetingsFolder::recover_trim`]).
-            if std::fs::rename(&set_aside, &recording).is_ok() {
+            if std::fs::rename(&set_aside, &media).is_ok() {
                 remove_copy(temporary);
             }
-            return Err(format!("{} : {e}", recording.display()));
+            return Err(format!("{} : {e}", media.display()));
         }
         if let Err(e) = self.adapters.trash.trash(&set_aside) {
             // Undone: the copy aside again, the original back in its place.
-            if std::fs::rename(&recording, temporary).is_ok() {
-                if std::fs::rename(&set_aside, &recording).is_ok() {
+            if std::fs::rename(&media, temporary).is_ok() {
+                if std::fs::rename(&set_aside, &media).is_ok() {
                     remove_copy(temporary);
                 } else {
-                    let _ = std::fs::rename(temporary, &recording);
+                    let _ = std::fs::rename(temporary, &media);
                 }
             }
             return Err(format!("l'original n'a pas pu aller à la corbeille : {e}"));
         }
         // The staging folder stays until the sheet is written (see `advance_trims`): found at
-        // launch, it tells that the sheet may not match the recording yet.
-        self.note_end(&name, &[Role::Recording]);
+        // launch, it tells that the sheet may not match the media yet.
+        self.note_end(&name, &[Role::Media]);
         let duration = hundredth(duration);
         let r = self.meeting_mut(id).map_err(|e| e.to_string())?;
         r.duration = duration;
@@ -803,13 +803,13 @@ impl Greffier {
     }
 
     /// After an interrupted trim was cleaned up in these meeting folders: each meeting's duration
-    /// (and its markers) follows the MP4 recording on disk, and its sheet is rewritten if it
+    /// (and its markers) follows the MP4 media on disk, and its sheet is rewritten if it
     /// changed. The app may have stopped after the trimmed copy took the original's place but
     /// before the sheet said the new duration.
-    pub(crate) fn match_durations_to_recordings(&mut self, names: &[String]) {
+    pub(crate) fn match_durations_to_media(&mut self, names: &[String]) {
         for name in names {
             let Some(id) = self.meetings.iter().find(|r| &r.folder_name == name).map(|r| r.id) else { continue };
-            let Some(duration) = mp4::duration(&self.folder.file(name, Role::Recording)).map(hundredth) else { continue };
+            let Some(duration) = mp4::duration(&self.folder.file(name, Role::Media)).map(hundredth) else { continue };
             let Ok(r) = self.meeting_mut(id) else { continue };
             if (r.duration - duration).abs() < 0.05 {
                 continue;

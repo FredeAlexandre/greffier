@@ -697,7 +697,7 @@ fn switching_meetings_while_zoomed_lands_the_new_timeline_at_once() {
 
 #[test]
 fn the_whole_view_keeps_a_marker_set_just_past_the_end() {
-    // A marker set just before the recording stopped can land a hair past its duration.
+    // A marker set just before the capture stopped can land a hair past its duration.
     let mut meeting = greffier_core::demo::meetings().into_iter().find(|m| m.status == Status::Done && !m.markers.is_empty()).expect("a meeting with a marker");
     meeting.markers[0].instant = meeting.duration + 0.4;
     let mut rt = app_on(core_with(vec![meeting]));

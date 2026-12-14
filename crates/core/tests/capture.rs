@@ -1,5 +1,5 @@
-//! Recording through the fake capture: the one-minute rule, markers in the sheet, automatic start
-//! of processing, permissions, recovery of a cut recording.
+//! The capture through the fake capture adapter: the one-minute rule, markers in the sheet, automatic start
+//! of processing, permissions, recovery of a cut capture.
 
 mod bench;
 
@@ -11,9 +11,9 @@ use greffier_core::{Command, Stage, Event, Rejection, Settings, Role, Status};
 #[test]
 fn a_recording_under_a_minute_is_offered_for_deletion() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(59.0);
-    let events = bench.execute(Command::StopRecording);
+    let events = bench.execute(Command::StopCapture);
     let id = bench.greffier.meetings()[0].id;
     assert_eq!(events[0], Event::MeetingRecorded(id));
     assert!(events.contains(&Event::DeletionProposed(id)), "{events:?}");
@@ -22,20 +22,20 @@ fn a_recording_under_a_minute_is_offered_for_deletion() {
 #[test]
 fn a_recording_of_a_minute_or_more_is_not_offered_for_deletion() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(60.0);
-    let events = bench.execute(Command::StopRecording);
+    let events = bench.execute(Command::StopCapture);
     assert!(!events.iter().any(|e| matches!(e, Event::DeletionProposed(_))), "{events:?}");
     // Nothing to decide: it is queued right away.
     let id = bench.greffier.meetings()[0].id;
     assert_eq!(bench.meeting(id).status, Status::Pending(Stage::Transcription));
 }
 
-/// Records a recording of `duration` seconds and checks it was offered for deletion.
+/// Captures `duration` seconds and checks the recording was offered for deletion.
 fn record_short(bench: &mut Bench, duration: f64) -> greffier_core::MeetingId {
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(duration);
-    let events = bench.execute(Command::StopRecording);
+    let events = bench.execute(Command::StopCapture);
     let id = bench.greffier.meetings()[0].id;
     assert!(events.contains(&Event::DeletionProposed(id)), "{events:?}");
     id
@@ -142,13 +142,13 @@ fn keeping_a_meeting_already_in_the_queue_changes_nothing() {
 #[test]
 fn placed_markers_are_kept_in_the_sheet_and_read_back_on_next_launch() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(312.0);
     bench.execute(Command::AddMarker);
     bench.advance(10.5);
     bench.execute(Command::AddMarker);
     bench.advance(5.0);
-    let id = bench.finish_recording();
+    let id = bench.finish_capture();
     let name = bench.meeting(id).folder_name.clone();
 
     let sheet = bench.read(&bench.folder.join(format!("{name}/{name} - réunion.md")));
@@ -193,37 +193,37 @@ fn rejection(bench: &mut Bench, command: Command) -> String {
 
 
 #[test]
-fn without_screen_permission_recording_is_rejected_without_creating_anything() {
+fn without_screen_permission_the_capture_is_rejected_without_creating_anything() {
     let mut bench = bench_with_permissions(Permissions { screen: PermissionState::Denied, ..Permissions::GRANTED });
     assert_eq!(bench.greffier.permissions().screen, PermissionState::Denied);
 
-    let message = rejection(&mut bench, Command::StartRecording);
+    let message = rejection(&mut bench, Command::StartCapture);
     assert!(message.contains("Enregistrement de l'écran"), "{message}");
-    assert!(bench.greffier.recording().is_none());
+    assert!(bench.greffier.capture().is_none());
     assert_eq!(std::fs::read_dir(&bench.folder).unwrap().count(), 0);
 }
 
 #[test]
 fn a_disabled_source_does_not_need_its_permission() {
     let mut bench = bench_with_permissions(Permissions { micro: PermissionState::Denied, ..Permissions::GRANTED });
-    assert!(rejection(&mut bench, Command::StartRecording).contains("Micro"));
+    assert!(rejection(&mut bench, Command::StartCapture).contains("Micro"));
 
     let mut settings = Settings::default();
     settings.sources.micro = false;
     bench.execute(Command::ChangeSettings(settings));
-    bench.execute(Command::StartRecording);
-    assert_eq!(bench.greffier.recording().expect("in progress").sources, Sources { screen: true, mac_audio: true, micro: false });
+    bench.execute(Command::StartCapture);
+    assert_eq!(bench.greffier.capture().expect("in progress").sources, Sources { screen: true, mac_audio: true, micro: false });
 }
 
 #[test]
 fn a_never_requested_permission_is_requested_at_startup() {
     let mut bench = bench_with_permissions(Permissions { micro: PermissionState::ToRequest, ..Permissions::GRANTED });
-    let message = rejection(&mut bench, Command::StartRecording);
+    let message = rejection(&mut bench, Command::StartCapture);
     assert!(message.contains("micro"), "{message}");
     // The fake capture accepts every request, like the user clicking « Autoriser ».
     assert_eq!(bench.greffier.permissions(), Permissions::GRANTED);
-    bench.execute(Command::StartRecording);
-    assert!(bench.greffier.recording().is_some());
+    bench.execute(Command::StartCapture);
+    assert!(bench.greffier.capture().is_some());
 }
 
 #[test]
@@ -234,53 +234,53 @@ fn requesting_a_permission_from_settings() {
 }
 
 #[test]
-fn without_any_source_recording_is_rejected() {
+fn without_any_source_the_capture_is_rejected() {
     let mut bench = Bench::new();
     bench.execute(Command::ChangeSettings(Settings { sources: Sources { screen: false, mac_audio: false, micro: false }, ..Settings::default() }));
-    assert!(rejection(&mut bench, Command::StartRecording).contains("source"));
+    assert!(rejection(&mut bench, Command::StartCapture).contains("source"));
 }
 
 #[test]
-fn a_cut_recording_keeps_the_duration_already_written_in_its_fragments() {
+fn a_cut_capture_keeps_the_duration_already_written_in_its_fragments() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(90.0);
     bench.execute(Command::AddMarker);
     bench.advance(4.0);
-    // The app stops dead: no `StopRecording`.
+    // The app stops dead: no `StopCapture`.
     bench.reopen();
 
     let r = bench.named_meeting("2026-11-21 14h02 - Réunion");
-    assert_eq!(r.status, Status::RecordingInterrupted);
+    assert_eq!(r.status, Status::CaptureInterrupted);
     assert!((r.duration - 94.0).abs() < 0.05, "duration {}", r.duration);
 }
 
 #[test]
 fn markers_and_speaker_count_survive_the_app_quitting() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(90.0);
     bench.execute(Command::AddMarker);
-    bench.execute(Command::RecordingSpeakerCount(Some(3)));
+    bench.execute(Command::CaptureSpeakerCount(Some(3)));
     bench.advance(4.0);
     bench.reopen();
 
     let r = bench.named_meeting("2026-11-21 14h02 - Réunion");
-    assert_eq!(r.status, Status::RecordingInterrupted);
+    assert_eq!(r.status, Status::CaptureInterrupted);
     let markers: Vec<(f64, &str)> = r.markers.iter().map(|x| (x.instant, x.label.as_str())).collect();
     assert_eq!(markers, [(90.0, "Repère 1")]);
     assert_eq!(r.speaker_count, Some(3));
 }
 
 #[test]
-fn an_interrupted_recording_is_read_and_processed_up_to_the_summary() {
+fn an_interrupted_capture_is_read_and_processed_up_to_the_summary() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(75.0);
     bench.reopen();
 
     let r = bench.named_meeting("2026-11-21 14h02 - Réunion");
-    assert!(r.files.contains(&Role::Recording), "{:?}", r.files);
+    assert!(r.files.contains(&Role::Media), "{:?}", r.files);
     assert!((r.duration - 75.0).abs() < 0.05, "duration {}", r.duration);
     let id = r.id;
     bench.execute(Command::Process(id));
@@ -302,22 +302,22 @@ fn bench_with_capture(capture: FakeCapture) -> Bench {
 #[test]
 fn a_capture_stopped_by_macos_keeps_the_meeting_interrupted_with_what_was_captured() {
     let mut bench = bench_with_capture(FakeCapture::new(1.0, 0.0).broken_at(80.0, "L'écran a été débranché."));
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(30.0);
     bench.execute(Command::AddMarker);
     let events = bench.advance(60.0);
 
-    assert!(bench.greffier.recording().is_none());
+    assert!(bench.greffier.capture().is_none());
     let r = &bench.greffier.meetings()[0];
     let id = r.id;
-    assert_eq!(events, [Event::RecordingInterrupted { meeting: id, message: "L'écran a été débranché.".into() }]);
-    assert_eq!(r.status, Status::RecordingInterrupted);
+    assert_eq!(events, [Event::CaptureInterrupted { meeting: id, message: "L'écran a été débranché.".into() }]);
+    assert_eq!(r.status, Status::CaptureInterrupted);
     assert!((r.duration - 80.0).abs() < 0.15, "duration {}", r.duration);
     assert_eq!(r.markers.len(), 1);
-    assert!(r.files.contains(&Role::Recording));
+    assert!(r.files.contains(&Role::Media));
     // No automatic processing: it is started whenever we want.
     bench.advance(2.0);
-    assert_eq!(bench.meeting(id).status, Status::RecordingInterrupted);
+    assert_eq!(bench.meeting(id).status, Status::CaptureInterrupted);
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| *s == Status::Done);
 
@@ -329,17 +329,17 @@ fn a_capture_stopped_by_macos_keeps_the_meeting_interrupted_with_what_was_captur
 #[test]
 fn a_failed_stop_keeps_the_meeting_interrupted_with_its_fragments_duration() {
     let mut bench = bench_with_capture(FakeCapture::new(1.0, 0.0).failing_on_stop("Le fichier n'a pas pu être fini."));
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(70.0);
-    let events = bench.execute(Command::StopRecording);
+    let events = bench.execute(Command::StopCapture);
 
-    assert!(bench.greffier.recording().is_none());
+    assert!(bench.greffier.capture().is_none());
     let r = &bench.greffier.meetings()[0];
-    assert_eq!(events, [Event::RecordingInterrupted { meeting: r.id, message: "Le fichier n'a pas pu être fini.".into() }]);
-    assert_eq!(r.status, Status::RecordingInterrupted);
+    assert_eq!(events, [Event::CaptureInterrupted { meeting: r.id, message: "Le fichier n'a pas pu être fini.".into() }]);
+    assert_eq!(r.status, Status::CaptureInterrupted);
     assert!((r.duration - 70.0).abs() < 0.15, "duration {}", r.duration);
     bench.reopen();
-    assert_eq!(bench.named_meeting("2026-11-21 14h02 - Réunion").status, Status::RecordingInterrupted);
+    assert_eq!(bench.named_meeting("2026-11-21 14h02 - Réunion").status, Status::CaptureInterrupted);
 }
 
 #[test]
@@ -347,13 +347,13 @@ fn fake_capture_writes_an_mp4_whose_duration_is_read() {
     let mut bench = Bench::new();
     let id = bench.record(75.0);
     let name = bench.meeting(id).folder_name.clone();
-    let file = bench.greffier.folder().file(&name, Role::Recording);
+    let file = bench.greffier.folder().file(&name, Role::Media);
     let duration = greffier_core::folder::mp4_duration(&file).expect("mp4 duration");
     assert!((duration - 75.0).abs() < 0.05, "{duration}");
 }
 
 #[test]
-fn an_avassetwriter_mp4_cut_mid_recording_keeps_its_duration() {
+fn an_avassetwriter_mp4_cut_mid_capture_keeps_its_duration() {
     // Written by the real capture, quitting before finishing the file:
     // 2 s in the moov, then fragments without tfdt; ffprobe reads 6.04 s.
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mp4/avassetwriter-cut.mp4");
@@ -362,13 +362,13 @@ fn an_avassetwriter_mp4_cut_mid_recording_keeps_its_duration() {
 }
 
 #[test]
-fn neither_a_running_recording_nor_its_stop_count_as_outside_changes() {
+fn neither_a_running_capture_nor_its_stop_count_as_outside_changes() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(30.0);
     assert_eq!(bench.greffier.rescan_folder(), []);
     bench.advance(45.0);
-    let id = bench.finish_recording();
+    let id = bench.finish_capture();
     assert_eq!(bench.greffier.rescan_folder(), []);
     assert_eq!(bench.greffier.meetings().iter().filter(|r| r.id == id).count(), 1);
 }
@@ -376,8 +376,8 @@ fn neither_a_running_recording_nor_its_stop_count_as_outside_changes() {
 #[test]
 fn while_the_screen_is_recorded_the_preview_shows_a_new_picture_a_few_times_a_second() {
     let mut bench = Bench::new();
-    assert_eq!(bench.greffier.preview(0), None, "no recording, no preview");
-    bench.execute(Command::StartRecording);
+    assert_eq!(bench.greffier.preview(0), None, "no capture, no preview");
+    bench.execute(Command::StartCapture);
     let first = bench.greffier.preview(0).expect("a picture from the start");
     assert!(first.width > 0 && first.width <= PREVIEW_BOUNDS.0 && first.height > 0 && first.height <= PREVIEW_BOUNDS.1, "{}×{}", first.width, first.height);
     assert_eq!(first.rgba.len(), (first.width * first.height * 4) as usize);
@@ -388,10 +388,10 @@ fn while_the_screen_is_recorded_the_preview_shows_a_new_picture_a_few_times_a_se
     bench.advance(PREVIEW_INTERVAL);
     let next = bench.greffier.preview(first.sequence).expect("a newer picture");
     assert!(next.sequence > first.sequence);
-    assert_eq!((next.width, next.height), (first.width, first.height), "the frame size is fixed for the recording");
+    assert_eq!((next.width, next.height), (first.width, first.height), "the frame size is fixed for the capture");
     assert_ne!(next.rgba, first.rgba, "the picture moves");
 
-    bench.execute(Command::StopRecording);
+    bench.execute(Command::StopCapture);
     assert_eq!(bench.greffier.preview(0), None, "stopped, no preview");
 }
 
@@ -401,8 +401,8 @@ fn without_the_screen_source_there_is_no_preview() {
     let mut settings = Settings::default();
     settings.sources.screen = false;
     bench.execute(Command::ChangeSettings(settings));
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(1.0);
-    assert!(bench.greffier.recording().is_some());
+    assert!(bench.greffier.capture().is_some());
     assert_eq!(bench.greffier.preview(0), None);
 }

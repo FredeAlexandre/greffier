@@ -60,7 +60,7 @@ pub enum Place {
 
 /// The meeting waits for the user whatever its date: to process, failed, capture interrupted.
 fn waiting(m: &Meeting) -> bool {
-    matches!(m.status, Status::ToProcess | Status::Failed { .. } | Status::RecordingInterrupted)
+    matches!(m.status, Status::ToProcess | Status::Failed { .. } | Status::CaptureInterrupted)
 }
 
 /// Where the meeting is listed, seen from `today`. Meetings in the queue stay where their date
@@ -154,7 +154,7 @@ const ICON_GAP: f32 = 6.0;
 
 fn record_button(s: &App, k: &Kit) -> El {
     let r = red();
-    let (label, icon) = match s.core.recording() {
+    let (label, icon) = match s.core.capture() {
         Some(rec) => (format!("Arrêter · {}", ui::ts(rec.duration)), &ui::STOP),
         None => ("Enregistrer une réunion".to_string(), &ui::RECORD),
     };
@@ -180,9 +180,9 @@ fn record_button(s: &App, k: &Kit) -> El {
         .child(text(crate::pages::shortcut_caps(s).concat()).font(k.ty.small).color(k.c.text_faint))
         .on_press(|s: &mut App| {
             if s.recorded() {
-                if s.page == Page::Recording { s.stop_recording() } else { s.page = Page::Recording }
+                if s.page == Page::Capture { s.stop_capture() } else { s.page = Page::Capture }
             } else {
-                s.start_recording()
+                s.start_capture()
             }
         })
 }
@@ -233,7 +233,7 @@ fn waiting_for(s: &App, m: &Meeting) -> Option<String> {
             .into(),
         ),
         Status::Failed { .. } => Some("échec".into()),
-        Status::RecordingInterrupted => Some("interrompue".into()),
+        Status::CaptureInterrupted => Some("interrompue".into()),
         Status::Done if m.pending_passages() > 0 => Some(format!("{} à vérifier", m.pending_passages())),
         _ => None,
     }

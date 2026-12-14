@@ -1,10 +1,10 @@
-//! The global shortcut that starts and stops recording. It is registered system-wide, except
+//! The global shortcut that starts and stops the capture. It is registered system-wide, except
 //! while the settings field captures a new one: the chord the user types must reach the field,
-//! even when it is the active shortcut, instead of starting a recording.
+//! even when it is the active shortcut, instead of starting a capture.
 
 use rune::{Shortcut, ShortcutError};
 
-/// Registers and releases the recording shortcut (the app handle; a fake in the tests).
+/// Registers and releases the capture shortcut (the app handle; a fake in the tests).
 pub trait Registrar {
     type Id;
     fn register(&self, shortcut: &Shortcut) -> Result<Self::Id, ShortcutError>;
@@ -15,7 +15,7 @@ pub trait Registrar {
 /// tests. The app holds its registrar as a `dyn Registrar<Id = Registration>`.
 pub type Registration = Box<dyn std::any::Any>;
 
-/// What is registered of the recording shortcut. Holds at most one registration.
+/// What is registered of the capture shortcut. Holds at most one registration.
 #[derive(Debug)]
 pub struct RecordShortcut<Id> {
     registered: Option<Id>,

@@ -1,4 +1,4 @@
-//! The recording page's preview: the latest frame of the recording, scaled down and turned into
+//! The capture page's preview: the latest frame of the capture, scaled down and turned into
 //! RGBA on the app thread, a few times a second, while the page shows it. The capture queue only
 //! keeps the latest frame (one retain): it never converts anything.
 //!

@@ -1,5 +1,5 @@
 //! Smoke test of the trim on this Mac, run on purpose with `cargo xtask smoke` (`#[ignore]`d by
-//! `cargo test`): ffmpeg writes a recording shaped like Greffier's (H.264 video, three AAC
+//! `cargo test`): ffmpeg writes a media shaped like Greffier's (H.264 video, three AAC
 //! tracks: mix, microphone, Mac audio) whose call ends after 2 minutes, followed by 8 minutes of
 //! digital silence on the Mac audio with a 1 s notification in it. The core imports it with the
 //! real adapters (Mac-audio levels by AVFoundation, passthrough export), proposes the end, trims,
@@ -21,7 +21,7 @@ use greffier_core::{Command as CoreCommand, DateTime, Event, Greffier, MeetingId
 use greffier_engines::MacAudioLevels;
 use serde_json::Value;
 
-/// When the call ends in the synthetic recording, and how long the recording lasts, in seconds.
+/// When the call ends in the synthetic media, and how long the media lasts, in seconds.
 const CALL_END: f64 = 120.0;
 const LENGTH: f64 = 600.0;
 /// The notification in the silence after the call.
@@ -30,11 +30,11 @@ const CREATION_TIME: &str = "2026-11-24T12:48:00.000000Z";
 
 #[test]
 #[ignore = "real Mac: AVFoundation reads and cuts a 10-minute medium written by ffmpeg (cargo xtask smoke)"]
-fn a_recording_left_running_is_trimmed_at_the_end_of_the_call_without_re_encoding() {
+fn a_capture_left_running_is_trimmed_at_the_end_of_the_call_without_re_encoding() {
     let (Some(ffmpeg), Some(ffprobe)) = (program("ffmpeg"), program("ffprobe")) else { return skip("ffmpeg / ffprobe not found (brew install ffmpeg)") };
     let temp = TempDir::new("trim");
     let media = temp.0.join("réunion oubliée.mp4");
-    write_recording(&ffmpeg, &media, 0.0);
+    write_media(&ffmpeg, &media, 0.0);
     let before = probe(&ffprobe, &media);
 
     let folder = temp.0.join("Réunions");
@@ -48,14 +48,14 @@ fn a_recording_left_running_is_trimmed_at_the_end_of_the_call_without_re_encodin
         ..demo::adapters()
     };
     let mut core = Greffier::open(&folder, adapters);
-    let import = Import { recording: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion oubliée".into(), find_end: true };
+    let import = Import { media: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion oubliée".into(), find_end: true };
     let id = core
         .execute(CoreCommand::Import(import))
         .expect("import")
         .into_iter()
         .find_map(|e| if let Event::MeetingImported(id) = e { Some(id) } else { None })
         .expect("imported meeting");
-    let copy = core.recording_file(id).expect("the meeting's recording");
+    let copy = core.media_file(id).expect("the meeting's media");
     let copy_created = std::fs::metadata(&copy).and_then(|m| m.created()).expect("creation date");
 
     // The analysis.
@@ -84,7 +84,7 @@ fn a_recording_left_running_is_trimmed_at_the_end_of_the_call_without_re_encodin
     eprintln!("after:  {:?}, {} s", streams(&after), after["format"]["duration"]);
     assert_eq!(streams(&after), streams(&before), "every track kept, same codecs: nothing re-encoded");
     let duration = number(&after["format"]["duration"]);
-    assert!((duration - end).abs() <= 2.5, "the trimmed recording lasts {duration} s, the proposed end is {end} s");
+    assert!((duration - end).abs() <= 2.5, "the trimmed media lasts {duration} s, the proposed end is {end} s");
     let meeting_duration = core.meeting(id).expect("meeting").duration;
     assert!((meeting_duration - duration).abs() <= 0.05, "the meeting says {meeting_duration} s, the file {duration} s");
 
@@ -105,19 +105,19 @@ fn a_recording_left_running_is_trimmed_at_the_end_of_the_call_without_re_encodin
     let trashed = probe(&ffprobe, &trash.folder().join(copy.file_name().expect("name")));
     assert!((number(&trashed["format"]["duration"]) - LENGTH).abs() < 1.0);
     assert!(media.is_file());
-    // No temporary copy or staging folder left beside the recording.
+    // No temporary copy or staging folder left beside the media.
     let stray: Vec<_> = std::fs::read_dir(copy.parent().expect("folder")).expect("folder").flatten().filter(|e| e.file_name().to_string_lossy().contains("recadrage")).collect();
     assert!(stray.is_empty(), "{stray:?}");
 }
 
 #[test]
 #[ignore = "real Mac: AVFoundation reads a 10-minute medium written by ffmpeg (cargo xtask smoke)"]
-fn a_mac_audio_track_that_starts_late_keeps_the_end_on_the_recordings_clock() {
+fn a_mac_audio_track_that_starts_late_keeps_the_end_on_the_medias_clock() {
     let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
     let temp = TempDir::new("trim-late");
     let media = temp.0.join("late.mp4");
-    // The Mac-audio track starts 30 s after the others: the call ends at 150 s of the recording.
-    write_recording(&ffmpeg, &media, 30.0);
+    // The Mac-audio track starts 30 s after the others: the call ends at 150 s of the media.
+    write_media(&ffmpeg, &media, 30.0);
     let stop = std::sync::atomic::AtomicBool::new(false);
     let levels = greffier_engines::levels::track_levels(&media, greffier_engines::levels::MAC_AUDIO_TRACK, &stop, &mut |_| {}).expect("levels").expect("a Mac-audio track");
     let end = greffier_core::trim::meeting_end(&levels, &[], greffier_core::trim::LEVEL_WINDOW, &Default::default()).expect("an end");
@@ -131,15 +131,15 @@ fn a_trim_cut_short_by_a_quit_leaves_the_original_and_nothing_else() {
     let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
     let temp = TempDir::new("trim-quit");
     let media = temp.0.join("réunion.mp4");
-    write_recording(&ffmpeg, &media, 0.0);
+    write_media(&ffmpeg, &media, 0.0);
     let folder = temp.0.join("Réunions");
     std::fs::create_dir_all(&folder).expect("meetings folder");
     let adapters = || Adapters { audio_levels: Box::new(MacAudioLevels), trimmer: Box::new(MacTrimmer), mp4_muxing: Box::new(MacMp4Muxer), trash: Box::new(FakeTrash::new()), ..demo::adapters() };
     let mut core = Greffier::open(&folder, adapters());
-    let import = Import { recording: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion".into(), find_end: true };
+    let import = Import { media: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion".into(), find_end: true };
     let id = core.execute(CoreCommand::Import(import)).expect("import").into_iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(id) } else { None }).expect("imported");
-    let copy = core.recording_file(id).expect("recording");
-    let original = std::fs::read(&copy).expect("recording");
+    let copy = core.media_file(id).expect("media");
+    let original = std::fs::read(&copy).expect("media");
     let end = wait_for(&mut core, id, |e| if let Event::TrimProposed { end, .. } = e { Some(*end) } else { None });
 
     // The trim starts, and the app quits at once, the export under way.
@@ -150,18 +150,18 @@ fn a_trim_cut_short_by_a_quit_leaves_the_original_and_nothing_else() {
     let core = Greffier::launch(&folder, adapters());
     let staging = copy.parent().expect("folder").join(greffier_core::trim::STAGING_FOLDER);
     assert!(!staging.exists(), "the leftovers are cleaned up at launch");
-    assert_eq!(std::fs::read(&copy).expect("recording"), original, "the original is whole");
+    assert_eq!(std::fs::read(&copy).expect("media"), original, "the original is whole");
     let reread = core.meetings().iter().find(|m| m.folder_name == copy.parent().unwrap().file_name().unwrap().to_string_lossy()).expect("meeting");
     assert!((reread.duration - LENGTH).abs() < 1.0, "{}", reread.duration);
 }
 
-/// A long recording: the levels must stay on the recording's clock to the end.
+/// A long media: the levels must stay on the media's clock to the end.
 const LONG_CALL_END: f64 = 4500.0;
 const LONG_LENGTH: f64 = 5400.0;
 
 #[test]
 #[ignore = "real Mac: ffmpeg writes a 90-minute medium, AVFoundation reads it (cargo xtask smoke)"]
-fn the_levels_of_a_long_recording_stay_on_its_clock() {
+fn the_levels_of_a_long_media_stay_on_its_clock() {
     let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
     let temp = TempDir::new("trim-long");
     let media = temp.0.join("long.mp4");
@@ -219,12 +219,12 @@ fn wait_for<T>(core: &mut Greffier, id: MeetingId, mut pick: impl FnMut(&Event) 
     panic!("nothing after two minutes: {:?}", core.trim(id));
 }
 
-/// A Greffier-shaped recording: 160×90 H.264 video at 30 fps (a key frame every 2 s), then three
+/// A Greffier-shaped media: 160×90 H.264 video at 30 fps (a key frame every 2 s), then three
 /// AAC tracks at 48 kHz: the mix and the microphone (a tone and a faint noise, all along), and
 /// the Mac audio: speech-like bursts (1.5 s of tone, 0.5 s of silence) until the call ends, then
 /// digital silence, but for a 1 s notification. The Mac-audio track starts `mac_audio_offset`
 /// seconds after the others.
-fn write_recording(ffmpeg: &Path, file: &Path, mac_audio_offset: f64) {
+fn write_media(ffmpeg: &Path, file: &Path, mac_audio_offset: f64) {
     let mac_audio = format!("aevalsrc='if(lt(t,{CALL_END}),0.3*sin(2*PI*440*t)*lt(mod(t,2),1.5),if(between(t,{BLIP_AT},{}),0.3*sin(2*PI*880*t),0))':s=48000:d={LENGTH}", BLIP_AT + 1.0);
     let out = Command::new(ffmpeg)
         .args(["-y", "-v", "error"])

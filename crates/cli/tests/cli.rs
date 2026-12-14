@@ -50,7 +50,7 @@ fn write(folder: &Path, start: DateTime, title: &str, duration: f64, status: Sta
 fn meetings() -> Folder {
     let f = temp_folder();
     copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder"), &f.0);
-    write(&f.0, DateTime::new(2026, 11, 22, 8, 0), "Démo", 600.0, Status::RecordingInterrupted, None);
+    write(&f.0, DateTime::new(2026, 11, 22, 8, 0), "Démo", 600.0, Status::CaptureInterrupted, None);
     write(&f.0, DateTime::new(2026, 11, 21, 9, 39), "Point d'équipe", 2700.0, Status::Failed { stage: Stage::Review, message: "La CLI claude a échoué.".into() }, Some(Stage::Transcription));
     write(&f.0, DateTime::new(2026, 11, 21, 9, 39), "Rétro", 1800.0, Status::Pending(Stage::Transcription), None);
     f

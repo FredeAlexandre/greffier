@@ -99,13 +99,13 @@ fn every_reason() -> Vec<Reason> {
         ImportError::NoMedia,
     ];
     let mut reasons = vec![
-        Reason::NoRecording,
-        Reason::AlreadyRecording,
+        Reason::NoCapture,
+        Reason::AlreadyCapturing,
         Reason::NoSource,
         Reason::PermissionRequested(Permission::Screen),
         Reason::PermissionDenied(Permission::MacAudio),
         Reason::AlreadyProcessed,
-        Reason::CannotProcess(Status::Recording),
+        Reason::CannotProcess(Status::Capturing),
         Reason::AlreadyInQueue,
         Reason::EarlierStagesNotDone,
         Reason::NotProcessing,
@@ -136,7 +136,7 @@ fn every_reason() -> Vec<Reason> {
         Reason::EndToConfirm,
         Reason::EndToPlace,
         Reason::BeingTrimmed,
-        Reason::OutsideRecording,
+        Reason::OutsideMedia,
         Reason::TitleWhileTrimming,
         Reason::Failed { what: Operation::PrepareTrim, detail: detail() },
     ];

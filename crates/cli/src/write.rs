@@ -281,7 +281,7 @@ fn follow(c: &mut Connection, done: &Done, w: Wait, poll: Duration, err: &mut dy
         match &m.status {
             LiveStatus::Done => return Ok(End { identifier, title: m.title.clone() }),
             LiveStatus::Failed { stage, message } => return Err(Failure::Failed(format!("{identifier} · failed: {}: {message}", text::stage((*stage).into())))),
-            LiveStatus::ToProcess | LiveStatus::RecordingInterrupted | LiveStatus::Recording => return Err(Failure::Failed(format!("{identifier} · processing stopped"))),
+            LiveStatus::ToProcess | LiveStatus::CaptureInterrupted | LiveStatus::Capturing => return Err(Failure::Failed(format!("{identifier} · processing stopped"))),
             LiveStatus::Pending { .. } | LiveStatus::Running { .. } => {}
         }
         let now = phase(&m.status);

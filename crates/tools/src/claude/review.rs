@@ -3,7 +3,7 @@
 //! 1. the agent receives the numbered utterances (`#N [h:mm:ss → h:mm:ss] SPEAKER_xx : text`, on
 //!    standard input), the lexicon and the context; it returns the confident corrections, the
 //!    proven speaker changes, the doubtful passages (30 at most) and the lexicon additions;
-//! 2. **relisten**: each doubtful passage is cut from the recording (±1.5 s around its
+//! 2. **relisten**: each doubtful passage is cut from the media (±1.5 s around its
 //!    utterance, 28 s at most) and transcribed again with the vocabulary;
 //! 3. in the same session, the agent decides each passage: corrected, or to check.
 //!
@@ -36,10 +36,10 @@ pub const MILESTONES: [f64; 3] = [0.0, 0.6, 0.75];
 const ALLOWED_TOOLS: [&str; 3] = ["Read", "Glob", "Grep"];
 const FORBIDDEN_TOOLS: [&str; 6] = ["Write", "Edit", "Bash", "WebFetch", "WebSearch", "Task"];
 
-/// Transcribes excerpts of the recording (start, end in seconds) again with the transcription
+/// Transcribes excerpts of the media (start, end in seconds) again with the transcription
 /// settings; one text per excerpt, empty if there is nothing usable.
 pub trait Relisten {
-    fn relisten(&self, recording: &Path, excerpts: &[(f64, f64)], vocabulary: &str, stop: &AtomicBool) -> Result<Vec<String>, String>;
+    fn relisten(&self, media: &Path, excerpts: &[(f64, f64)], vocabulary: &str, stop: &AtomicBool) -> Result<Vec<String>, String>;
 }
 
 // --- The agent's answers --------------------------------------------------------------------
@@ -253,7 +253,7 @@ pub fn review(claude: &dyn Claude, relisten: &dyn Relisten, d: &ReviewRequest, s
         let r = sent(x.utterance).expect("utterance checked above");
         greffier_core::excerpt_to_relisten(r.start, r.end, &r.text, &x.excerpt)
     }).collect();
-    let (relistened, for_agent): (Vec<String>, Vec<String>) = match relisten.relisten(&d.recording, &excerpts, &d.vocabulary, stop) {
+    let (relistened, for_agent): (Vec<String>, Vec<String>) = match relisten.relisten(&d.media, &excerpts, &d.vocabulary, stop) {
         Ok(texts) => {
             let texts: Vec<String> = (0..passages.len()).map(|i| texts.get(i).map(|t| greffier_core::attribution::text_without_noises(t)).unwrap_or_default()).collect();
             let readable_texts = texts.iter().map(|t| if t.is_empty() { "(nothing usable)".to_string() } else { t.clone() }).collect();

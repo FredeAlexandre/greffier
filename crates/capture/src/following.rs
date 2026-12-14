@@ -1,8 +1,8 @@
-//! Which screen a recording follows: the active screen, the one with the focus.
+//! Which screen a capture follows: the active screen, the one with the focus.
 //!
 //! macOS shows which screen is active with its menu bar: bright on the screen of the window being
 //! used, greyed out on the others; clicking in a window on another screen makes that screen active.
-//! The recording follows the same thing: the screen of the frontmost window on screen, when it
+//! The capture follows the same thing: the screen of the frontmost window on screen, when it
 //! belongs to the frontmost app ([`focused_window`]), the screen its frame overlaps the most
 //! ([`display_of`]). When the frontmost app has no window in front (a click on the desktop makes
 //! Finder frontmost without bringing its windows forward; an app that lives in the menu bar has
@@ -13,7 +13,7 @@
 //! [`Observation`]s of the active screen and the list of connected screens, and answers with a
 //! decision ("switch to screen X") or nothing. The capture applies the decisions.
 //!
-//! The rule: the recording switches to another screen once the focus has stayed there for
+//! The rule: the capture switches to another screen once the focus has stayed there for
 //! [`FOCUS_DEBOUNCE`], counted from its first observation there.
 //! - Seeing the focus on any other screen (back on the recorded one, or on a third) restarts the
 //!   countdown: a quick visit to another screen never switches.
@@ -34,7 +34,7 @@ use std::time::Duration;
 /// A screen, by its CoreGraphics id (`CGDirectDisplayID`).
 pub type DisplayId = u32;
 
-/// How long the focus must stay on another screen before the recording follows it. One second:
+/// How long the focus must stay on another screen before the capture follows it. One second:
 /// macOS moves the focus at once, but a click on another screen and back (to drag a file, glance at
 /// a message, dismiss a notification) or ⌘-Tab passing over apps should not make the video jump;
 /// and one second later, the user has barely started doing something worth seeing there.
@@ -43,7 +43,7 @@ pub const FOCUS_DEBOUNCE: Duration = Duration::from_secs(1);
 /// The active screen at a given time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Observation {
-    /// Since any fixed origin (the start of the recording); never goes back.
+    /// Since any fixed origin (the start of the capture); never goes back.
     pub at: Duration,
     /// The active screen; `None` if it could not be read.
     pub display: Option<DisplayId>,
@@ -404,7 +404,7 @@ mod tests {
         observe(&mut f, ms(0), THIRD);
         assert_eq!(f.displays_changed(&[BUILT_IN, THIRD]), Some(THIRD));
         f.failed();
-        assert_eq!(f.current(), EXTERNAL, "still recording the unplugged screen, as far as the capture knows");
+        assert_eq!(f.current(), EXTERNAL, "still capturing the unplugged screen, as far as the capture knows");
         assert_eq!(observe(&mut f, ms(200), THIRD), Some(BUILT_IN), "the focused screen failed: the next one");
         f.failed();
         assert_eq!(feed(&mut f, Some(THIRD), ms(400), ms(10_000)), [], "every screen failed: wait for the list to change");

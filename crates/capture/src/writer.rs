@@ -1,4 +1,4 @@
-//! Writing the recording with AVAssetWriter, as it goes, as fragmented MP4 (one fragment every
+//! Writing the media with AVAssetWriter, as it goes, as fragmented MP4 (one fragment every
 //! [`FRAGMENT_INTERVAL`] seconds: a crash loses only the last one).
 //!
 //! Format taken from the vault: H.264 video at 30 fps, ~1200 kbps; three AAC audio tracks at
@@ -44,7 +44,7 @@ pub struct Writer {
     /// Mix, microphone, Mac audio.
     audio: [Retained<AVAssetWriterInput>; 3],
     audio_format: CFRetained<CMFormatDescription>,
-    /// The timestamp of the first sample: the start of the recording.
+    /// The timestamp of the first sample: the start of the capture.
     origin: Option<CMTime>,
     /// Seconds written since the origin.
     duration: f64,
@@ -120,7 +120,7 @@ impl Writer {
                         (AVVideoMaxKeyFrameIntervalKey.expect("key"), integer(i64::from(2 * FRAMES_PER_SECOND))),
                         (AVVideoProfileLevelKey.expect("key"), object(AVVideoProfileLevelH264HighAutoLevel.expect("key"))),
                         // No B-frames: with them, writing a fragment fails at random (-11800 /
-                        // -16341), about one 20 s recording in two.
+                        // -16341), about one 20 s capture in two.
                         (AVVideoAllowFrameReorderingKey.expect("key"), object(&*NSNumber::new_bool(false))),
                     ]);
                     let settings = dictionary(&[
@@ -189,7 +189,7 @@ impl Writer {
         }
     }
 
-    /// The origin of the recording: set by the first sample received.
+    /// The origin of the capture: set by the first sample received.
     pub fn origin(&mut self, t: CMTime) -> CMTime {
         let t = video_timescale(t);
         *self.origin.get_or_insert_with(|| {

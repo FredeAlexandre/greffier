@@ -66,7 +66,7 @@ fn the_sidebar_folds_survive_saving_the_other_settings() {
     let app = AppFolder::new("folds");
     let folds: std::collections::BTreeMap<String, bool> = [("pinned".to_string(), true)].into_iter().collect();
     PersistedSettings { sidebar_folds: folds.clone(), ..PersistedSettings::default() }.remember(&app.0).unwrap();
-    // The recording settings are saved from a fresh read: the folds stay.
+    // The core's settings are saved from a fresh read: the folds stay.
     let mut r = PersistedSettings::read(&app.0);
     r.process_on_stop = false;
     r.remember(&app.0).unwrap();

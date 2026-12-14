@@ -77,7 +77,7 @@ fn after_renaming_links_point_to_the_new_files() {
     let name = "2026-11-21 14h02 - Budget";
     let folder = bench.greffier.folder().clone();
     let sheet = bench.read(&folder.file(name, Role::Sheet));
-    for role in [Role::Summary, Role::ReadableTranscription, Role::StructuredTranscription, Role::Recording] {
+    for role in [Role::Summary, Role::ReadableTranscription, Role::StructuredTranscription, Role::Media] {
         let link = format!("(<{name} - {}>)", role.suffix());
         assert!(sheet.contains(&link), "{link} missing from the sheet:\n{sheet}");
         assert!(folder.file(name, role).is_file(), "{role:?}");
@@ -126,8 +126,8 @@ fn a_title_already_taken_the_same_day_gets_a_number() {
     // Setting the same title again changes nothing, even with its number.
     bench.execute(Command::ChangeTitle { meeting: b, title: "Daily".into() });
     assert_eq!(bench.meeting(b).folder_name, "2026-11-21 14h02 - Daily (2)");
-    // A meeting to process without a transcription still has its sheet and its recording.
-    assert!(bench.greffier.folder().file("2026-11-21 14h02 - Daily (2)", Role::Recording).is_file());
+    // A meeting to process without a transcription still has its sheet and its media.
+    assert!(bench.greffier.folder().file("2026-11-21 14h02 - Daily (2)", Role::Media).is_file());
 }
 
 #[test]

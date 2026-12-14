@@ -76,21 +76,21 @@ pub fn answer<H: Host + ?Sized>(host: &mut H, request: Request) -> Response {
     }
 }
 
-/// The identifiers of the core's meetings (the recording's folder included).
+/// The identifiers of the core's meetings (the capture's folder included).
 fn identifiers(core: &Greffier) -> Identifiers {
-    let recording = core.recording().map(|r| r.folder_name.as_str());
-    Identifiers::new(core.meetings().iter().map(|m| m.folder_name.as_str()).chain(recording))
+    let capturing = core.capture().map(|r| r.folder_name.as_str());
+    Identifiers::new(core.meetings().iter().map(|m| m.folder_name.as_str()).chain(capturing))
 }
 
-/// The live state: the recording, then the queue in its order, then `meeting` if asked for.
+/// The live state: the capture, then the queue in its order, then `meeting` if asked for.
 pub fn snapshot(core: &Greffier, meeting: Option<&str>) -> Result<Snapshot, String> {
     let identifiers = identifiers(core);
     let mut meetings = Vec::new();
-    if let Some(r) = core.recording() {
+    if let Some(r) = core.capture() {
         let identifier = identifiers.of(&r.folder_name).map(str::to_string);
         // Its title is the one its folder carries (the files' default until the summary names it).
         let title = greffier_core::folder::read_folder_name(&r.folder_name).map(|(_, t)| t).unwrap_or_default();
-        meetings.push(LiveMeeting { identifier, folder_name: r.folder_name.clone(), title, status: (&Status::Recording).into(), rank: None, time_remaining: None });
+        meetings.push(LiveMeeting { identifier, folder_name: r.folder_name.clone(), title, status: (&Status::Capturing).into(), rank: None, time_remaining: None });
     }
     let live = |m: &greffier_core::Meeting| LiveMeeting {
         identifier: identifiers.of(&m.folder_name).map(str::to_string),

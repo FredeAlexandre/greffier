@@ -27,8 +27,8 @@ pub(crate) fn stage_name(e: Stage) -> &'static str {
 /// A status's name in JSON.
 pub(crate) fn status_name(s: &Status) -> &'static str {
     match s {
-        Status::Recording => "recording",
-        Status::RecordingInterrupted => "recording_interrupted",
+        Status::Capturing => "recording",
+        Status::CaptureInterrupted => "recording_interrupted",
         Status::ToProcess => "to_process",
         Status::Pending(_) => "queued",
         Status::Running { .. } => "running",
@@ -63,8 +63,8 @@ pub(crate) fn ordinal(n: usize) -> String {
 pub(crate) fn status(m: &Meeting, live: Option<&Live>) -> String {
     let eta = live.and_then(|l| l.time_remaining).map(|t| format!(" · {}", duration(t.max(60.0)))).unwrap_or_default();
     match (&m.status, live) {
-        (Status::Recording, _) => "recording".into(),
-        (Status::RecordingInterrupted, _) => "recording interrupted".into(),
+        (Status::Capturing, _) => "recording".into(),
+        (Status::CaptureInterrupted, _) => "recording interrupted".into(),
         (Status::ToProcess, _) => "to process".into(),
         (Status::Pending(_), Some(Live { rank: Some(r), .. })) => format!("{} in queue{eta}", ordinal(*r)),
         (Status::Pending(_), _) => format!("queued{eta}"),

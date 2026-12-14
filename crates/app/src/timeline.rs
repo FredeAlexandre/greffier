@@ -169,7 +169,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
         tracks = tracks.child(row().key(format!("lane{si}")).w_full().h(TRACK_H).child(label(dot(c, MARK_W)).child(name)).child(lane));
     }
 
-    // Before processing, a proposed trim: the recording as one lane, the part kept in the accent.
+    // Before processing, a proposed trim: the media as one lane, the part kept in the accent.
     let trim_end = s.trim_end(m.id);
     if let Some(end) = trim_end {
         let mut lane = el().h(TRACK_H).grow(1.0).min_w(0.0).radius(4.0).fill(k.c.hover);
@@ -184,7 +184,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
 
     // Decisions and markers: zoomed in, only those whose instant is in view. One just out of it
     // would be cropped away, yet still take the clicks next to the band's edge. The whole view
-    // keeps them all, as before zooming existed: a marker set just before the recording stopped
+    // keeps them all, as before zooming existed: a marker set just before the capture stopped
     // can sit a hair past the end.
     let mut events = el().key("tl-events").h(EVENTS_H).grow(1.0).min_w(0.0);
     for (i, dcs) in m.decisions.iter().enumerate() {

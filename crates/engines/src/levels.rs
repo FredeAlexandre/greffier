@@ -1,13 +1,13 @@
-//! The levels of a recording's "Mac audio only" and "microphone only" tracks, where the core looks
+//! The levels of a media's "Mac audio only" and "microphone only" tracks, where the core looks
 //! for the meeting's end (`greffier_core::trim::meeting_end`): one RMS level in dBFS per 100 ms
 //! window.
 //!
-//! A Greffier recording carries three audio tracks: the mix, the microphone only, then the Mac
+//! A media captured by Greffier carries three audio tracks: the mix, the microphone only, then the Mac
 //! audio only (see [`crate::audio`]). AVFoundation decodes a track as floats at its own sample
 //! rate and channels, as for the transcription: its sample rate converter, asked for 8 kHz,
-//! shifts the sound later by about 0.05 % (1.8 s an hour), which a four-hour recording cannot
+//! shifts the sound later by about 0.05 % (1.8 s an hour), which a four-hour media cannot
 //! afford. Each frame goes to the window of its presentation time, so the levels stay on the
-//! recording's clock whatever the decoder hands over: a track that starts late or has a gap is
+//! media's clock whatever the decoder hands over: a track that starts late or has a gap is
 //! silence there. The two tracks are read side by side on threads of their own
 //! ([`MacAudioLevels`]), so the UI does not wait for them.
 
@@ -26,9 +26,9 @@ use objc2_av_foundation::{AVAssetReader, AVAssetReaderStatus, AVAssetReaderTrack
 use objc2_core_media::CMTimeFlags;
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 
-/// The microphone track: the second audio track of a Greffier recording.
+/// The microphone track: the second audio track of a media captured by Greffier.
 pub const MICROPHONE_TRACK: usize = 1;
-/// The Mac-audio track: the third audio track of a Greffier recording.
+/// The Mac-audio track: the third audio track of a media captured by Greffier.
 pub const MAC_AUDIO_TRACK: usize = 2;
 
 /// The level given to a window of digital silence (the log of 0 has none), or without a sample,
@@ -101,7 +101,7 @@ fn db(rms: f64) -> f32 {
 }
 
 /// The levels of `media`'s audio track number `track` (from 0), one per [`LEVEL_WINDOW`] of the
-/// recording's time. `Ok(None)` if the medium has fewer audio tracks. `progress` receives the
+/// media's time. `Ok(None)` if the medium has fewer audio tracks. `progress` receives the
 /// share read (0 to 1); `stop` interrupts the reading (returns `Err("arrêté")`).
 pub fn track_levels(media: &Path, track: usize, stop: &AtomicBool, progress: &mut dyn FnMut(f64)) -> Result<Option<Vec<f32>>, String> {
     if !media.exists() {
@@ -239,7 +239,7 @@ impl AudioLevels for MacAudioLevels {
         let (e, a) = (state.clone(), stop.clone());
         let spawned = std::thread::Builder::new().name("audio-levels".into()).spawn(move || {
             let progress = |i: usize, p: f64| e.lock().unwrap_or_else(|e| e.into_inner()).progress[i] = p.clamp(0.0, 1.0);
-            let r = meeting_levels(&request.recording, &a, &progress);
+            let r = meeting_levels(&request.media, &a, &progress);
             e.lock().unwrap_or_else(|e| e.into_inner()).result = Some(r);
         });
         if let Err(err) = spawned {

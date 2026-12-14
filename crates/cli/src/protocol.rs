@@ -22,7 +22,7 @@ pub const VERSION: u32 = 4;
 pub enum Request {
     /// Who answers: [`Response::Hello`].
     Hello,
-    /// The live state: [`Response::Status`] with the meetings in the queue or recording, plus
+    /// The live state: [`Response::Status`] with the meetings in the queue or capturing, plus
     /// `meeting` (as typed) whatever its status, if given.
     Status { meeting: Option<String> },
     /// Does something: [`Response::Ok`] or [`Response::Error`].
@@ -143,9 +143,9 @@ pub struct Hello {
 /// What the process is doing.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
-    /// Recording, processing, a queue, an installation… ([`greffier_core::Greffier::busy`]).
+    /// Capture, processing, a queue, an installation… ([`greffier_core::Greffier::busy`]).
     pub busy: bool,
-    /// The meetings recording or in the queue (and the one asked for), queue order first.
+    /// The meetings capturing or in the queue (and the one asked for), queue order first.
     pub meetings: Vec<LiveMeeting>,
 }
 
@@ -166,8 +166,12 @@ pub struct LiveMeeting {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveStatus {
-    Recording,
-    RecordingInterrupted,
+    /// The capture is running. `"recording"` on the wire, unchanged by the capture's name.
+    #[serde(rename = "recording")]
+    Capturing,
+    /// `"recording_interrupted"` on the wire, unchanged by the capture's name.
+    #[serde(rename = "recording_interrupted")]
+    CaptureInterrupted,
     ToProcess,
     Pending { stage: Stage },
     Running { stage: Stage, progress: f64 },
@@ -179,8 +183,8 @@ impl From<&greffier_core::Status> for LiveStatus {
     fn from(s: &greffier_core::Status) -> LiveStatus {
         use greffier_core::Status as S;
         match s {
-            S::Recording => LiveStatus::Recording,
-            S::RecordingInterrupted => LiveStatus::RecordingInterrupted,
+            S::Capturing => LiveStatus::Capturing,
+            S::CaptureInterrupted => LiveStatus::CaptureInterrupted,
             S::ToProcess => LiveStatus::ToProcess,
             S::Pending(stage) => LiveStatus::Pending { stage: (*stage).into() },
             S::Running { stage, progress } => LiveStatus::Running { stage: (*stage).into(), progress: *progress },
@@ -194,8 +198,8 @@ impl From<&LiveStatus> for greffier_core::Status {
     fn from(s: &LiveStatus) -> greffier_core::Status {
         use greffier_core::Status as S;
         match s {
-            LiveStatus::Recording => S::Recording,
-            LiveStatus::RecordingInterrupted => S::RecordingInterrupted,
+            LiveStatus::Capturing => S::Capturing,
+            LiveStatus::CaptureInterrupted => S::CaptureInterrupted,
             LiveStatus::ToProcess => S::ToProcess,
             LiveStatus::Pending { stage } => S::Pending((*stage).into()),
             LiveStatus::Running { stage, progress } => S::Running { stage: (*stage).into(), progress: *progress },

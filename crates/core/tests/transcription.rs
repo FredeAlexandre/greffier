@@ -29,7 +29,7 @@ fn with_transcriber(t: FakeTranscriber) -> Adapters {
 }
 
 fn import_media(bench: &mut Bench) -> MeetingId {
-    let import = Import { recording: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), find_end: true };
+    let import = Import { media: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), find_end: true };
     let ev = bench.execute(Command::Import(import));
     ev.iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(*id) } else { None }).expect("imported meeting")
 }
@@ -109,7 +109,7 @@ fn transcriber_receives_the_imported_media_and_its_duration() {
     let name = bench.meeting(id).folder_name.clone();
     process_transcription(&mut bench, id);
     let (audio, duration) = seen.borrow()[0].clone();
-    assert_eq!(audio, bench.greffier.folder().recording(&name).expect("imported recording"));
+    assert_eq!(audio, bench.greffier.folder().media(&name).expect("imported media"));
     assert!((duration - 12.0).abs() < 0.1, "{duration}");
 }
 
@@ -299,7 +299,7 @@ fn the_estimate_follows_the_meeting_duration() {
         m.status = Status::Pending(Stage::Transcription);
         m.estimated_time_remaining().expect("waiting")
     };
-    // A 32 s test recording went through all three stages in about 40 s.
+    // A 32 s test media went through all three stages in about 40 s.
     let short = waiting(32.0);
     assert!((30.0..90.0).contains(&short), "{short} s for 32 s");
     let hour = waiting(3600.0);
@@ -313,8 +313,8 @@ fn a_meeting_waiting_at_a_later_stage_has_less_to_wait() {
     bench.execute(Command::Process(done));
     bench.advance_until(done, |s| *s == Status::Done);
     let fresh = bench.meeting_to_process();
-    // During a recording, the queue waits: both stay waiting.
-    bench.execute(Command::StartRecording);
+    // During a capture, the queue waits: both stay waiting.
+    bench.execute(Command::StartCapture);
     bench.execute(Command::Redo { meeting: done, stage: Stage::Summary });
     bench.execute(Command::Process(fresh));
     assert_eq!(bench.meeting(done).status, Status::Pending(Stage::Summary));

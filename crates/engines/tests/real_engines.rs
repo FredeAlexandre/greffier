@@ -5,7 +5,7 @@
 //! The meeting is not in the repository: `GREFFIER_SMOKE_AUDIO=<media>` (default
 //! `~/Bench-Transcription/audio/A.wav`), and `GREFFIER_SMOKE_EXCERPT=<start>-<end>` in seconds
 //! (default `230-260`: 30 s where two people talk). ffmpeg cuts the excerpt into a temporary AAC
-//! file, like a recording's mix track. Without the media, ffmpeg or the models, the tests are
+//! file, like a media's mix track. Without the media, ffmpeg or the models, the tests are
 //! skipped; with them, they fail if the engine's behaviour is wrong. Only what holds for any
 //! speech is checked, never the exact words.
 
@@ -116,7 +116,7 @@ fn finish<T>(mut task: BoxedTask<T>, what: &str) -> T {
 }
 
 /// The excerpt of the meeting, cut by ffmpeg into a temporary AAC file (48 kHz stereo, like a
-/// recording's mix track).
+/// media's mix track).
 struct Excerpt {
     file: PathBuf,
     seconds: f64,

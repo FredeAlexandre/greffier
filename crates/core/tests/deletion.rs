@@ -27,7 +27,7 @@ fn deleting_sends_the_folder_to_the_trash() {
     assert!(bench.greffier.meeting(id).is_none());
     assert!(!bench.folder.join(RELEASE).exists());
     assert_eq!(trash.trashed(), [bench.folder.join(RELEASE)]);
-    // The whole folder is in the trash, recording and summary included.
+    // The whole folder is in the trash, media and summary included.
     let trashed = trash.folder().join(RELEASE);
     assert!(trashed.join(format!("{RELEASE} - bilan.md")).is_file());
     assert!(trashed.join(format!("{RELEASE} - enregistrement.mp4")).is_file());

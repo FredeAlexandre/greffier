@@ -151,7 +151,7 @@ pub fn search_cache(app_folder: &Path) -> PathBuf {
     app_folder.join("search")
 }
 
-/// The default global recording shortcut (in Rune's format).
+/// The default global capture shortcut (in Rune's format).
 pub const DEFAULT_SHORTCUT: &str = "cmd+shift+r";
 
 /// The settings kept from one launch to the next.
@@ -159,7 +159,7 @@ pub const DEFAULT_SHORTCUT: &str = "cmd+shift+r";
 pub struct PersistedSettings {
     /// The chosen meetings folder, if one was chosen.
     pub meetings_folder: Option<PathBuf>,
-    /// The global recording shortcut ("cmd+shift+r"); empty: none.
+    /// The global capture shortcut ("cmd+shift+r"); empty: none.
     pub shortcut: String,
     pub process_on_stop: bool,
     pub sources: Sources,

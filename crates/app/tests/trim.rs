@@ -1,6 +1,6 @@
-//! Trimming a recording left running (#47): when a long recording stops, the meeting's page says
+//! Trimming a capture left running (#47): when a long capture stops, the meeting's page says
 //! Greffier looks for its end, then shows the proposed end on the timeline, which the user drags
-//! to adjust; « Recadrer » trims, « Ignorer » keeps the whole recording, and only then is the
+//! to adjust; « Recadrer » trims, « Ignorer » keeps the whole media, and only then is the
 //! meeting processed. After an import, the now-or-later question waits for the same answer.
 
 mod support;
@@ -14,7 +14,7 @@ use greffier_core::{Greffier, MeetingId, Stage, demo};
 use rune::Runtime;
 use support::*;
 
-/// The capture runs 600 times faster than the clock: 4 s of test make a 40-minute recording,
+/// The capture runs 600 times faster than the clock: 4 s of test make a 40-minute capture,
 /// whose call ends at 70 % (the demo's Mac audio), at 28 min.
 const SPEED: f64 = 600.0;
 
@@ -36,12 +36,12 @@ fn app_changed(trash: &FakeTrash, change: impl FnOnce(&mut greffier_core::adapte
     ))
 }
 
-/// The Mac audio holds a call that goes on to the end of the recording: no end to find.
+/// The Mac audio holds a call that goes on to the end of the media: no end to find.
 fn call_to_the_end(a: &mut greffier_core::adapters::Adapters) {
     a.audio_levels = Box::new(FakeAudioLevels::new(1.5, |r| Ok(Some(demo::mac_audio_levels(r.duration, r.duration)))));
 }
 
-/// Turns processing on stop off, with a click in the recording page's settings.
+/// Turns processing on stop off, with a click in the capture page's settings.
 fn without_processing_on_stop(rt: &mut Runtime<App>) {
     state(rt, |s| assert!(s.core.settings().process_on_stop));
     rt.update(|s, _| {
@@ -110,7 +110,7 @@ fn recadrer_trims_at_the_proposed_end_and_processes_the_meeting() {
     let mut rt = app_with(&trash);
     let id = record_40_minutes(&mut rt);
     let end = wait_for_proposal(&mut rt, id);
-    let file = state(&mut rt, |s| s.core.recording_file(id).expect("its recording"));
+    let file = state(&mut rt, |s| s.core.media_file(id).expect("its media"));
 
     tap(&mut rt, "trim-accept");
     wait(&mut rt, 1.5);
@@ -125,7 +125,7 @@ fn recadrer_trims_at_the_proposed_end_and_processes_the_meeting() {
 }
 
 #[test]
-fn ignorer_keeps_the_whole_recording_and_processes_it() {
+fn ignorer_keeps_the_whole_media_and_processes_it() {
     let trash = FakeTrash::new();
     let mut rt = app_with(&trash);
     let id = record_40_minutes(&mut rt);
@@ -218,7 +218,7 @@ fn the_card_the_handle_and_the_ruler_say_times_as_the_player_does() {
     // The ruler of the whole meeting too: « 0:10:00 », not « 0:10 », which could be seconds.
     let ruler: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/tl-ruler/")).filter_map(|e| e.text).collect();
     assert!(!ruler.is_empty() && ruler.iter().all(|t| is_player_time(t)), "{ruler:?}");
-    // And the card while the trim runs: what the trimmed recording will play to.
+    // And the card while the trim runs: what the trimmed media will play to.
     tap(&mut rt, "trim-accept");
     let running = texts_in(&rt, "trim-running").join(" ");
     assert!(running.contains(&format!("gardera {} d'enregistrement", said(found))), "{running}");
@@ -226,7 +226,7 @@ fn the_card_the_handle_and_the_ruler_say_times_as_the_player_does() {
 
 #[test]
 fn the_card_says_the_user_concluded_after_the_others() {
-    // The others' last word at 70 % of the recording; the user speaks 20 s more.
+    // The others' last word at 70 % of the media; the user speaks 20 s more.
     let mut rt = app_changed(&FakeTrash::new(), |a| {
         a.audio_levels = Box::new(FakeAudioLevels::new(1.5, |r| {
             let mut levels = demo::mac_audio_levels(r.duration, 0.7 * r.duration);
@@ -315,9 +315,9 @@ fn with_the_end_at_the_very_end_nothing_is_offered_to_cut() {
 }
 
 #[test]
-fn after_the_trim_the_player_starts_again_from_a_place_still_in_the_recording() {
+fn after_the_trim_the_player_starts_again_from_a_place_still_in_the_media() {
     // The handle dropped at the end puts the playhead there: once trimmed, that is the very end
-    // of the recording, so playback goes back to its start.
+    // of the media, so playback goes back to its start.
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     let found = wait_for_proposal(&mut rt, id);
@@ -329,7 +329,7 @@ fn after_the_trim_the_player_starts_again_from_a_place_still_in_the_recording() 
     assert_eq!(state(&mut rt, |s| s.core.trim(id)), None, "trimmed");
     assert_eq!(state(&mut rt, |s| s.pos), 0.0);
 
-    // From earlier in the recording, playback stays where it was.
+    // From earlier in the media, playback stays where it was.
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     wait_for_proposal(&mut rt, id);
@@ -447,11 +447,11 @@ fn the_handle_leaves_the_band_with_its_end_and_the_shade_covers_what_follows_it(
 #[test]
 fn after_an_import_the_now_or_later_question_waits_for_the_trim_answer() {
     let mut rt = app_with(&FakeTrash::new());
-    // A 40-minute recording from elsewhere, dropped on the window.
+    // A 40-minute media from elsewhere, dropped on the window.
     let recorded = record_40_minutes(&mut rt);
     tap(&mut rt, "trim-decline");
     let media: PathBuf = temp_folder().join("réunion oubliée.mp4");
-    std::fs::copy(state(&mut rt, |s| s.core.recording_file(recorded).expect("recording")), &media).expect("copy");
+    std::fs::copy(state(&mut rt, |s| s.core.media_file(recorded).expect("media")), &media).expect("copy");
     rt.drop_files(vec![media], Some((SIZE.0 / 2.0, SIZE.1 / 2.0)));
     settle(&mut rt);
     wait_for_motion(&mut rt);
@@ -520,7 +520,7 @@ fn after_an_import_with_no_end_found_the_question_comes_on_its_own() {
     let recorded = record_40_minutes(&mut rt);
     wait(&mut rt, 2.0);
     let media: PathBuf = temp_folder().join("réunion entière.mp4");
-    std::fs::copy(state(&mut rt, |s| s.core.recording_file(recorded).expect("recording")), &media).expect("copy");
+    std::fs::copy(state(&mut rt, |s| s.core.media_file(recorded).expect("media")), &media).expect("copy");
     rt.drop_files(vec![media], Some((SIZE.0 / 2.0, SIZE.1 / 2.0)));
     settle(&mut rt);
     wait_for_motion(&mut rt);
@@ -582,7 +582,7 @@ fn when_no_end_is_found_on_request_the_end_is_placed_by_hand() {
     wait(&mut rt, 2.0);
 
     assert!(shown(&rt, "trim-by-hand"));
-    assert!(shown(&rt, "trim-handle"), "a handle at the end of the recording");
+    assert!(shown(&rt, "trim-handle"), "a handle at the end of the media");
     assert!(!shown(&rt, "trim-accept"), "nothing to trim before the end is placed");
     drag_handle(&mut rt, -200.0);
     let placed = state(&mut rt, |s| s.trim_end(id).expect("an end"));
@@ -633,7 +633,7 @@ fn two_imports_whose_trims_are_pending_each_get_their_question() {
     let recorded = record_40_minutes(&mut rt);
     wait_for_proposal(&mut rt, recorded);
     tap(&mut rt, "trim-decline");
-    let file = state(&mut rt, |s| s.core.recording_file(recorded).expect("recording"));
+    let file = state(&mut rt, |s| s.core.media_file(recorded).expect("media"));
     let folder = temp_folder();
     let medias: Vec<PathBuf> = ["lundi.mp4", "mardi.mp4"].iter().map(|n| folder.join(n)).collect();
     for m in &medias {

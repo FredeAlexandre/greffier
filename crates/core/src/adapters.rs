@@ -50,7 +50,7 @@ impl Default for Sources {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptureRequest {
-    /// The recording file, to be written as it goes.
+    /// The media file, to be written as it goes.
     pub file: PathBuf,
     pub sources: Sources,
 }
@@ -69,19 +69,19 @@ pub struct CaptureState {
     pub levels: Levels,
     /// The capture stopped on its own (macOS cut the stream, the display disappeared…). The core
     /// then calls [`Capture::stop`] to finish the file and keeps the meeting as
-    /// "recording interrupted".
+    /// "capture interrupted".
     pub error: Option<String>,
 }
 
-/// The bounds of the recording page's preview, in pixels: the frame is scaled down to fit in them,
+/// The bounds of the capture page's preview, in pixels: the frame is scaled down to fit in them,
 /// keeping its aspect ratio.
 pub const PREVIEW_BOUNDS: (u32, u32) = (480, 360);
 
-/// How often the recording page asks for a new preview picture, in seconds (5 times a second).
+/// How often the capture page asks for a new preview picture, in seconds (5 times a second).
 pub const PREVIEW_INTERVAL: f64 = 0.2;
 
-/// A small picture of the screen being recorded: what the recording is writing, scaled down, for
-/// the recording page's preview.
+/// A small picture of the screen being recorded: what the capture is writing, scaled down, for
+/// the capture page's preview.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewFrame {
     /// In pixels, within [`PREVIEW_BOUNDS`].
@@ -89,7 +89,7 @@ pub struct PreviewFrame {
     pub height: u32,
     /// `width × height` opaque sRGB pixels, 4 bytes each (red, green, blue, alpha), rows top first.
     pub rgba: Vec<u8>,
-    /// Grows with each new picture of the recording, from 1.
+    /// Grows with each new picture of the capture, from 1.
     pub sequence: u64,
 }
 
@@ -183,7 +183,7 @@ pub trait Capture {
     /// Stops and finishes writing the file; returns the recorded duration.
     fn stop(&mut self) -> Result<f64, String>;
     /// The latest picture of the recorded screen, if its sequence is greater than `after` (0: any
-    /// picture). `None` without a recording, without the screen source, before the first
+    /// picture). `None` without a capture, without the screen source, before the first
     /// picture, or when nothing newer came. Called by the UI thread, a few times a second, only
     /// while the preview shows: the scaling down happens here, never on the capture's own path.
     fn preview(&mut self, _after: u64) -> Option<PreviewFrame> {
@@ -195,7 +195,7 @@ pub trait Capture {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TranscriptionRequest {
-    /// The meeting's recording (converting its mix track is the adapter's business).
+    /// The meeting's media (converting its mix track is the adapter's business).
     pub audio: PathBuf,
     /// The meeting's duration, to estimate progress.
     pub duration: f64,
@@ -255,7 +255,7 @@ pub struct AgentUtterance {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReviewRequest {
     /// For relistening to doubtful passages.
-    pub recording: PathBuf,
+    pub media: PathBuf,
     /// The agent's working directory: it can reread previous meetings there.
     pub meetings_folder: PathBuf,
     /// The meeting's folder in the meetings folder.
@@ -428,7 +428,7 @@ pub trait Resources {
 
 // --- Clock ---------------------------------------------------------------------------------
 
-/// Local time: the start of recordings and today's date.
+/// Local time: the start of captures and today's date.
 pub trait Clock {
     fn now(&self) -> DateTime;
     /// An instant (a media file's creation date, a file's modification date) in local time.
@@ -454,7 +454,7 @@ pub trait Trash {
 // --- MP4 muxing -----------------------------------------------------------------------------
 
 /// Moves an imported media file of the MP4 family (QuickTime `.mov`, `.m4a`, `.m4v`) into an
-/// `.mp4` file, without re-encoding it: a meeting's recording is named `… - enregistrement.mp4`.
+/// `.mp4` file, without re-encoding it: a meeting's media is named `… - enregistrement.mp4`.
 pub trait Mp4Muxer {
     /// Writes `to` (an `.mp4`) with the tracks of `from`, without touching `from`. The error is
     /// a message; the core then copies the media as is, with its extension.
@@ -470,13 +470,13 @@ pub trait Mp4Muxer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LevelsRequest {
-    /// The meeting's recording.
-    pub recording: PathBuf,
+    /// The meeting's media.
+    pub media: PathBuf,
     /// The meeting's duration, to estimate progress.
     pub duration: f64,
 }
 
-/// The levels of a recording's Mac-audio and microphone tracks, window by window.
+/// The levels of a media file's Mac-audio and microphone tracks, window by window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MeetingLevels {
     /// The length of a window, in seconds ([`crate::trim::LEVEL_WINDOW`]).
@@ -487,11 +487,11 @@ pub struct MeetingLevels {
     pub microphone: Vec<f32>,
 }
 
-/// Reads the levels of a recording's "Mac audio only" and "microphone only" tracks, where the
+/// Reads the levels of a media file's "Mac audio only" and "microphone only" tracks, where the
 /// meeting's end is looked for ([`crate::trim::meeting_end`]).
 pub trait AudioLevels {
-    /// The levels of the recording's Mac-audio track (its third audio track: a Greffier
-    /// recording carries the mix, the microphone only, then the Mac audio only) and of its
+    /// The levels of the media's Mac-audio track (its third audio track: a Greffier
+    /// capture carries the mix, the microphone only, then the Mac audio only) and of its
     /// microphone track (the second). `None` if the medium has no Mac-audio track (an imported
     /// medium with a single audio track).
     fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<MeetingLevels>>;
@@ -499,16 +499,16 @@ pub trait AudioLevels {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrimRequest {
-    /// The recording, only read.
+    /// The media, only read.
     pub from: PathBuf,
-    /// The trimmed recording to write (an `.mp4` that does not exist yet).
+    /// The trimmed media to write (an `.mp4` that does not exist yet).
     pub to: PathBuf,
     /// The part kept, in seconds from the start of `from`.
     pub start: f64,
     pub end: f64,
 }
 
-/// Cuts a recording without re-encoding it.
+/// Cuts a media file without re-encoding it.
 pub trait Trimmer {
     /// Writes `request.to` with the part of `request.from` between `start` and `end`: every track
     /// (video and the three audio tracks), copied without re-encoding, with the medium's metadata

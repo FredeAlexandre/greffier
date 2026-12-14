@@ -118,8 +118,8 @@ pub fn status_line(s: &App, m: &greffier_core::Meeting) -> String {
 /// A meeting's status in the UI.
 pub fn status(s: &Status) -> String {
     match s {
-        Status::Recording => "Enregistrement en cours".into(),
-        Status::RecordingInterrupted => "Enregistrement interrompu".into(),
+        Status::Capturing => "Enregistrement en cours".into(),
+        Status::CaptureInterrupted => "Enregistrement interrompu".into(),
         Status::ToProcess => "À traiter".into(),
         Status::Pending(_) => "En attente".into(),
         Status::Running { stage, .. } => step(*stage).into(),
