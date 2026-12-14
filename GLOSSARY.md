@@ -55,7 +55,7 @@ Cutting off the part of a media that does not belong to the recording, before th
 _Avoid_: crop, cut, truncate
 
 **Pin** (UI: *Épingler*, *Épinglées*; command line: `pin`, `pinned`):
-A mark the user puts on a meeting to keep it first in the sidebar whatever its date; the sheet's `epinglee: true`.
+A mark the user puts on a recording to keep it first in the sidebar whatever its date.
 _Avoid_: favourite, star, bookmark
 
 **Import** (UI: *Importer*):
