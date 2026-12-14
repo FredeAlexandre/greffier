@@ -116,6 +116,8 @@ pub enum Command {
     CheckAction { meeting: MeetingId, action: usize, done: bool },
     /// The meeting was opened: it is no longer new.
     MarkRead(MeetingId),
+    /// Pins the meeting (listed first in the sidebar) or unpins it. Allowed whatever its status.
+    Pin { meeting: MeetingId, pinned: bool },
     /// Changes the title: the folder and its files are renamed, links included. Rejected during
     /// a stage (the adapter writes into the folder).
     ChangeTitle { meeting: MeetingId, title: String },
@@ -522,6 +524,7 @@ impl Greffier {
             | Command::Resolve { meeting, .. }
             | Command::CorrectUtterance { meeting, .. }
             | Command::CheckAction { meeting, .. }
+            | Command::Pin { meeting, .. }
             | Command::Trim { meeting, .. } => Some(*meeting),
             Command::Process(id) | Command::KeepShortRecording(id) | Command::StopProcessing(id) | Command::MarkRead(id) | Command::DeclineTrim(id) | Command::FindEnd(id) => Some(*id),
             _ => None,
@@ -637,6 +640,7 @@ impl Greffier {
                 self.note_end(&name, &[Role::Summary]);
             }
             Command::MarkRead(id) => self.meeting_mut(id)?.is_new = false,
+            Command::Pin { meeting, pinned } => self.meeting_mut(meeting)?.pinned = pinned,
             Command::ChangeTitle { meeting, title } => {
                 let title = title.trim();
                 if title.is_empty() {

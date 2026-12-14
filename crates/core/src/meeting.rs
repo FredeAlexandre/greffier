@@ -282,6 +282,9 @@ pub struct Meeting {
     pub sessions: Sessions,
     /// The summary is ready and the meeting has not been opened yet.
     pub is_new: bool,
+    /// Pinned by the user: listed first in the sidebar (« Épinglées »). The sheet's
+    /// `epinglee: true`; absent, not pinned.
+    pub pinned: bool,
     /// The files present in its folder, at the core's last pass.
     pub files: Vec<Role>,
 }
@@ -315,6 +318,7 @@ impl Meeting {
             key_actions: vec![],
             sessions: Sessions::default(),
             is_new: false,
+            pinned: false,
             files: vec![],
         }
     }

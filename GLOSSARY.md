@@ -54,6 +54,10 @@ _Avoid_: bookmark
 Cutting off the part of a media that does not belong to the recording, before the recording is processed. Greffier's window cuts the end (a capture left running after the meeting or the session ended); the core takes any range of the media to keep.
 _Avoid_: crop, cut, truncate
 
+**Pin** (UI: *Épingler*, *Épinglées*; command line: `pin`, `pinned`):
+A mark the user puts on a recording to keep it first in the sidebar whatever its date.
+_Avoid_: favourite, star, bookmark
+
 **Import** (UI: *Importer*):
 Adding a recording from existing files (video or audio only, with or without a transcription, with or without a meeting's summary); processing resumes at the first missing stage.
 _Avoid_: migration

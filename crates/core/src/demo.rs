@@ -379,6 +379,55 @@ pub fn meetings() -> Vec<Meeting> {
     v
 }
 
+/// Two years of older meetings for the bounded sidebar's scenes (issue #84), most recent first,
+/// from id 1000: a daily on every weekday and a review on Mondays, from 2024-11-22 to 2026-11-08
+/// (the day before [`meetings`] start), with a brief only. One failed (to review whatever its
+/// date), one with a passage to check (it stays in « Plus tôt »), one pinned.
+pub fn history() -> Vec<Meeting> {
+    const TITLES: [&str; 8] = [
+        "Daily : tickets de la semaine",
+        "Daily : Explore et colonnes",
+        "Daily : logos et Crustdata",
+        "Daily : permissions",
+        "Daily : bandeau KPI",
+        "Daily : bookmarks",
+        "Daily : staging",
+        "Daily : sponsorships",
+    ];
+    let epoch = DateTime::new(1970, 1, 1, 0, 0);
+    let (first, last) = (epoch.days_until(DateTime::new(2024, 11, 22, 0, 0)), epoch.days_until(DateTime::new(2026, 11, 8, 0, 0)));
+    let mut v = Vec::new();
+    for day in (first..=last).rev() {
+        let d = DateTime::from_unix(day * 86_400);
+        if d.weekday() >= 5 {
+            continue;
+        }
+        let mut add = |start: DateTime, title: &str, duration: f64| {
+            let id = 1000 + v.len() as u32;
+            let mut m = Meeting::new(id, format!("{} - {title}", start.timestamp()), start, duration);
+            m.title = title.into();
+            m.status = Status::Done;
+            m.completed_stage = Some(Stage::Summary);
+            m.brief = format!("{title}.");
+            v.push(m);
+        };
+        if d.weekday() == 0 {
+            add(DateTime { hour: 14, minute: 0, ..d }, "Revue de la semaine", hms(1, 2, 0));
+        }
+        add(DateTime { hour: 9, minute: 30, ..d }, TITLES[day.rem_euclid(TITLES.len() as i64) as usize], hms(0, 20 + (day.rem_euclid(25)) as u32, 0));
+    }
+    let on = |v: &mut Vec<Meeting>, y: i32, m: u8, d: u8| -> usize { v.iter().position(|x| (x.start.year, x.start.month, x.start.day) == (y, m, d)).expect("a weekday") };
+    let i = on(&mut v, 2026, 3, 4);
+    v[i].status = Status::Failed { stage: Stage::Review, message: "La CLI claude a échoué.".into() };
+    v[i].completed_stage = Some(Stage::Transcription);
+    let i = on(&mut v, 2026, 10, 27);
+    v[i].passages = vec![PassageToCheck { utterance: 0, excerpt: "la recette".into(), hypothesis: None, relisten: String::new(), status: PassageStatus::Pending }];
+    let i = on(&mut v, 2025, 9, 15);
+    v[i].title = "Atelier : feuille de route 2026".into();
+    v[i].pinned = true;
+    v
+}
+
 /// The words and speaker turns of a new invented meeting: each utterance of [`NEW_MEETING`]
 /// becomes contiguous words and a speaker turn.
 fn new_transcription(duration: f64, seed: u64) -> (Vec<Word>, Vec<SpeakerTurn>) {

@@ -3,7 +3,7 @@
 
 mod support;
 
-use greffier::{App, Page, Period, Tab, period};
+use greffier::{App, Page, Period, Place, Tab, period, place};
 use greffier_core::fake::FakeTrash;
 use greffier_core::search::{Location, SearchResult};
 use greffier_core::{DateTime, Greffier, MeetingId, Stage, Status, demo};
@@ -11,7 +11,7 @@ use rune::color::{srgb_decode, srgb_encode};
 use rune::{Color, ElementInfo, Key, Runtime};
 use support::*;
 
-// --- G1: the sidebar's periods ------------------------------------------------------------------
+// --- G1: the sidebar's sections ------------------------------------------------------------------
 
 #[test]
 fn meetings_are_grouped_by_day_then_by_week_starting_on_monday() {
@@ -37,19 +37,29 @@ fn on_a_monday_yesterday_is_yesterday_not_last_week() {
 }
 
 #[test]
-fn each_meeting_of_the_sidebar_sits_in_the_section_of_its_period() {
+fn each_meeting_of_the_sidebar_sits_in_the_section_of_its_place() {
     let mut rt = app_on(demo_core());
-    let expected: Vec<(MeetingId, usize)> = state(&mut rt, |s| {
+    let expected: Vec<(MeetingId, &str)> = state(&mut rt, |s| {
         let today = s.core.today();
-        s.core.meetings().iter().map(|m| (m.id, Period::ALL.iter().position(|p| *p == period(m.start, today)).expect("a period"))).collect()
+        let section = |m: &greffier_core::Meeting| match place(m, today) {
+            Place::Pinned => "sec-pinned",
+            Place::ToReview => "sec-to-review",
+            Place::Period(Period::Today) => "sec-today",
+            Place::Period(Period::Yesterday) => "sec-yesterday",
+            Place::Period(Period::ThisWeek) => "sec-this-week",
+            Place::Period(Period::LastWeek) => "sec-last-week",
+            Place::Period(Period::Earlier) => "sec-earlier",
+        };
+        s.core.meetings().iter().map(|m| (m.id, section(m))).collect()
     });
-    let sections: Vec<usize> = expected.iter().map(|(_, p)| *p).collect();
-    assert!(sections.iter().any(|p| *p != sections[0]), "the demo spans several periods");
+    let sections: Vec<&str> = expected.iter().map(|(_, p)| *p).collect();
+    assert!(sections.iter().any(|p| *p != sections[0]), "the demo spans several sections");
+    assert!(sections.contains(&"sec-to-review"), "a meeting to process waits in « À revoir »");
 
     let elements = rt.elements();
     for (id, section) in expected {
         let row = elements.iter().find(|e| e.key.as_deref() == Some(&format!("m{id}"))).unwrap_or_else(|| panic!("meeting {id} in the sidebar"));
-        assert!(row.path.contains(&format!("/sec{section}/")), "meeting {id} belongs to section {section}: {}", row.path);
+        assert!(row.path.contains(&format!("/{section}/")), "meeting {id} belongs to {section}: {}", row.path);
     }
 }
 

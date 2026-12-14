@@ -2,8 +2,8 @@
 
 Greffier's command line for agents (ADR 0006). `greffier search`, `list`, `show`, `status` read
 the meetings folder (and the app's search cache) through the core and never write. `import`,
-`process`, `redo`, `stop`, `rename`, `speaker`, `correct`, `resolve`, `check-action`, `delete`
-are sent to the Greffier process over its socket, which is started without a window if it does
+`process`, `redo`, `stop`, `rename`, `speaker`, `correct`, `resolve`, `check-action`, `pin`,
+`unpin`, `delete` are sent to the Greffier process over its socket, which is started without a window if it does
 not run. `greffier help` gives the usage. A meeting is named by its identifier
 (`2026-11-20-0939`), its folder name, a path to its folder (only inside the meetings folder:
 the same name elsewhere is refused), a date or the start of an identifier. Any first
@@ -107,14 +107,14 @@ against its live state, numbering as `show`): `process {meeting, speakers}`, `re
 stage: transcription|review|summary}`, `stop`, `rename {meeting, title}`, `name_speaker
 {meeting, speaker, name}`, `merge_speaker {meeting, speaker, into}`, `split_speaker`, `correct
 {meeting, utterance, text}`, `resolve {meeting, passage, resolution: "accept"|"keep"|"reopen"|
-{"correct": text}}`, `check_action {meeting, action, done}`, `delete {meeting}`, `import {files,
+{"correct": text}}`, `check_action {meeting, action, done}`, `pin {meeting, pinned}`, `delete {meeting}`, `import {files,
 title, speakers, process}`. The process reads the meetings folder again before each status and
 action, so that a meeting is named against the folder as `list` reads it. Responses:
 `{"hello":{version, pid, meetings_folder, background}}`,
 `{"status":{busy, meetings: [{identifier, folder_name, title, status, rank, time_remaining}]}}`,
 `{"ok":{message, meeting, folder_name}}`, `{"error":{message}}`; messages are in English. The
-protocol is at version 3 (English since then): the command line refuses a process that speaks
-another one. Types in `src/protocol.rs`.
+protocol is at version 4 (English since version 3, `pin` since 4): the command line refuses a
+process that speaks another one. Types in `src/protocol.rs`.
 
 The command line refuses a process on another meetings folder. If nobody answers, it launches
 `GREFFIER_SERVER_PROGRAM` (the tests' `greffier-test-server`), else the running binary outside
@@ -132,6 +132,11 @@ Writing prints one line: `2026-11-20-1000 · renamed: Review` (`import`: the new
 With `--json`: `{"identifier", "folder", "message"}`. `--wait` follows the processing on
 stderr, one line per stage, then prints `<identifier> · done · <title>` (`{"identifier",
 "status", "title"}`).
+
+`pin` and `unpin` pin a meeting first in the app's sidebar (« Épinglées ») or unpin it:
+`2026-11-20-1000 · pinned`, `· unpinned`. The pin is the sheet's `epinglee: true` (absent: not
+pinned), so a pin set by hand in the sheet is read as well; `list` and `show` give it as
+`pinned`.
 
 `import` never looks for the end of a long recording (the trim, ADR 0007): the Greffier process
 may have no window and quit before anyone answers a proposal. Without `--no-process`, the whole
@@ -160,6 +165,7 @@ Times are in seconds, with an `h:mm:ss` string next to them where it helps.
 | `completed_stage` | last stage completed (same values) |
 | `error` | failure message, as the sheet keeps it |
 | `to_check` | number of passages to check still pending |
+| `pinned` | pinned in the app's sidebar (`true`, `false`) |
 
 **`search`**: `results`, `total` (the lines found, without the limits) and `meetings` (the
 meetings they come from). A result: `identifier`, `title` (its meeting's), `location` (`title`,

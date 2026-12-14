@@ -188,7 +188,7 @@ fn list_in_json_uses_the_glossary_s_english_terms() {
     assert_eq!(all.len(), 6);
     let failed = &all[2];
     let keys: Vec<&str> = failed.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut expected = ["identifier", "folder", "title", "date", "start", "duration", "duration_text", "status", "stage", "completed_stage", "error", "to_check"];
+    let mut expected = ["identifier", "folder", "title", "date", "start", "duration", "duration_text", "status", "stage", "completed_stage", "error", "to_check", "pinned"];
     expected.sort_unstable();
     assert_eq!(keys, expected);
     assert_eq!(failed["identifier"], "2026-11-21-0939");
@@ -202,6 +202,7 @@ fn list_in_json_uses_the_glossary_s_english_terms() {
     assert_eq!(failed["completed_stage"], "transcription");
     assert_eq!(failed["error"], "La CLI claude a échoué.", "the failure's message, as the sheet keeps it");
     assert_eq!(failed["to_check"], 0);
+    assert_eq!(failed["pinned"], false, "absent from the sheet: not pinned");
     assert_eq!(failed["folder"], f.0.join("2026-11-21 09h39 - Point d'équipe").to_string_lossy().as_ref());
     let statuses: Vec<&str> = all.iter().map(|m| m["status"].as_str().unwrap()).collect();
     assert_eq!(statuses, ["recording_interrupted", "queued", "failed", "done", "to_process", "to_process"]);

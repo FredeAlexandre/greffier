@@ -359,6 +359,26 @@ fn actions_are_checked_and_unchecked() {
     assert_eq!(h.refused(Action::CheckAction { meeting: s("2026-11-20"), action: s("3"), done: true }), "action not found: \"3\" (number from 1 to 2)");
 }
 
+// --- Pin ---
+
+#[test]
+fn pin_and_unpin_change_the_live_meeting() {
+    let mut h = host();
+    let done = h.ok(Action::Pin { meeting: s("2026-11-20"), pinned: true });
+    assert_eq!(done.message, "2026-11-20-1000 · pinned");
+    assert!(h.release().pinned);
+    let done = h.ok(Action::Pin { meeting: s("2026-11-20"), pinned: false });
+    assert_eq!(done.message, "2026-11-20-1000 · unpinned");
+    assert!(!h.release().pinned);
+    assert_eq!(h.refused(Action::Pin { meeting: s("2025"), pinned: true }), "meeting not found: \"2025\"");
+}
+
+#[test]
+fn the_wire_format_of_pin() {
+    let pin = greffier_cli::protocol::Request::Execute(Action::Pin { meeting: s("2026-11-20"), pinned: true });
+    assert_eq!(greffier_cli::protocol::encode(&pin), "{\"execute\":{\"pin\":{\"meeting\":\"2026-11-20\",\"pinned\":true}}}\n");
+}
+
 // --- Delete ---
 
 #[test]

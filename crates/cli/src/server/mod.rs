@@ -221,6 +221,11 @@ fn execute<H: Host + ?Sized>(host: &mut H, action: Action, events: &mut Vec<Even
             run(host, Command::CheckAction { meeting: id, action: i, done: checked }, events)?;
             Ok(done(host.core(), id, |m| format!("{m} · action #{} {}", i + 1, if checked { "checked" } else { "unchecked" })))
         }
+        Action::Pin { meeting, pinned } => {
+            let id = meeting_named(host.core(), &meeting)?;
+            run(host, Command::Pin { meeting: id, pinned }, events)?;
+            Ok(done(host.core(), id, |m| format!("{m} · {}", if pinned { "pinned" } else { "unpinned" })))
+        }
         Action::Delete { meeting } => {
             let id = meeting_named(host.core(), &meeting)?;
             // Said before: the meeting is gone after.

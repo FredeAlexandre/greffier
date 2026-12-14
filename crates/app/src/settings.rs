@@ -57,6 +57,13 @@ pub fn remember_recording_settings(r: &greffier_core::Settings, shortcut: &str) 
     remembered.remember(&app_folder())
 }
 
+/// Remembers which of the sidebar's sections and months are collapsed.
+pub fn remember_sidebar_folds(folds: &std::collections::BTreeMap<String, bool>) -> Result<(), String> {
+    let mut remembered = remembered();
+    remembered.sidebar_folds = folds.clone();
+    remembered.remember(&app_folder())
+}
+
 /// A path for display: `~` for the home folder.
 pub fn display(path: &Path) -> String {
     match path.strip_prefix(settings::home()) {

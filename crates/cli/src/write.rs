@@ -1,5 +1,5 @@
 //! The commands that write (`import`, `process`, `redo`, `stop`, `rename`, `speaker`,
-//! `correct`, `resolve`, `check-action`, `delete`): each becomes one [`Action`] sent to the
+//! `correct`, `resolve`, `check-action`, `pin`, `unpin`, `delete`): each becomes one [`Action`] sent to the
 //! Greffier process, which is launched without a window if it does not run (ADR 0006). The
 //! command line resolves nothing itself: the process reads what the user typed against its live
 //! state. `--wait` then follows the processing until the meeting leaves the queue.
@@ -16,7 +16,7 @@ use crate::protocol::{Action, Done, LiveMeeting, LiveStatus, Request, Resolution
 use crate::{Context, Failure, HELP, text};
 
 /// The commands of this module.
-pub(crate) const COMMANDS: [&str; 10] = ["import", "process", "redo", "stop", "rename", "speaker", "correct", "resolve", "check-action", "delete"];
+pub(crate) const COMMANDS: [&str; 12] = ["import", "process", "redo", "stop", "rename", "speaker", "correct", "resolve", "check-action", "pin", "unpin", "delete"];
 
 /// What a command asks: the action, whether to follow the processing it starts, and in JSON.
 struct Asked {
@@ -145,6 +145,10 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
         "check-action" => {
             a.at_most(2)?;
             Action::CheckAction { meeting: meeting()?, action: nth(&a, 1, "the action's number")?, done: !a.flag("--undo") }
+        }
+        "pin" | "unpin" => {
+            a.at_most(1)?;
+            Action::Pin { meeting: meeting()?, pinned: command == "pin" }
         }
         "delete" => {
             a.at_most(1)?;

@@ -51,12 +51,27 @@ fn saved_settings_persist_across_launches() {
         process_on_stop: false,
         sources: Sources { screen: false, mac_audio: true, micro: true },
         context_folders: vec![PathBuf::from("/Users/odile/Notes")],
+        sidebar_folds: [("earlier".to_string(), false), ("2026-11".to_string(), false), ("today".to_string(), true)].into_iter().collect(),
     };
     r.remember(&app.0).expect("written");
     assert_eq!(PersistedSettings::read(&app.0), r);
     let json = app.settings_json();
     assert_eq!(json["meetings_folder"], "/Users/odile/Réunions");
     assert_eq!(json["sources"]["screen"], false);
+    assert_eq!(json["sidebar"]["collapsed"]["earlier"], false);
+}
+
+#[test]
+fn the_sidebar_folds_survive_saving_the_other_settings() {
+    let app = AppFolder::new("folds");
+    let folds: std::collections::BTreeMap<String, bool> = [("pinned".to_string(), true)].into_iter().collect();
+    PersistedSettings { sidebar_folds: folds.clone(), ..PersistedSettings::default() }.remember(&app.0).unwrap();
+    // The recording settings are saved from a fresh read: the folds stay.
+    let mut r = PersistedSettings::read(&app.0);
+    r.process_on_stop = false;
+    r.remember(&app.0).unwrap();
+    assert_eq!(PersistedSettings::read(&app.0).sidebar_folds, folds);
+    assert!(PersistedSettings::default().sidebar_folds.is_empty(), "nothing remembered: the defaults");
 }
 
 #[test]
