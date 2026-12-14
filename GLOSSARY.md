@@ -38,6 +38,10 @@ _Avoid_: bookmark
 Cutting off the part of a recording that is not the meeting, before the meeting is processed. Greffier's window cuts the end (a recording left running after the meeting ended); the core takes any range of the recording to keep.
 _Avoid_: crop, cut, truncate
 
+**Pin** (UI: *Épingler*, *Épinglées*; command line: `pin`, `pinned`):
+A mark the user puts on a meeting to keep it first in the sidebar whatever its date; the sheet's `epinglee: true`.
+_Avoid_: favourite, star, bookmark
+
 **Import** (UI: *Importer*):
 Adding a meeting from existing files (video or audio only, with or without a transcription, with or without a summary); processing resumes at the first missing stage.
 _Avoid_: migration

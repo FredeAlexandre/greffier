@@ -32,6 +32,7 @@
 //!   relecture: "…"
 //!   bilan: "…"
 //! nouvelle: true                # the summary has not been opened yet
+//! epinglee: true                # pinned by the user (absent: not pinned)
 //! ---
 //!
 //! # Revue de release
@@ -90,6 +91,8 @@ pub struct Sheet {
     pub markers: Vec<Marker>,
     pub sessions: Sessions,
     pub is_new: bool,
+    /// `epinglee: true`; absent, not pinned.
+    pub pinned: bool,
     pub brief: String,
     pub key_actions: Vec<String>,
 }
@@ -122,6 +125,7 @@ impl Sheet {
             markers: r.markers.clone(),
             sessions: r.sessions.clone(),
             is_new: r.is_new,
+            pinned: r.pinned,
             brief: r.brief.clone(),
             key_actions: r.key_actions.clone(),
         }
@@ -167,6 +171,7 @@ impl Sheet {
         r.markers = self.markers.clone();
         r.sessions = self.sessions.clone();
         r.is_new = self.is_new;
+        r.pinned = self.pinned;
         r.brief = self.brief.clone();
         r.key_actions = self.key_actions.clone();
     }
@@ -248,6 +253,9 @@ impl Sheet {
         }
         if self.is_new {
             y.push_str("nouvelle: true\n");
+        }
+        if self.pinned {
+            y.push_str("epinglee: true\n");
         }
         y.push_str("---\n\n");
         y.push_str(&format!("# {}\n\n", self.title));
@@ -344,6 +352,7 @@ impl Sheet {
             markers,
             sessions: Sessions { review: session("relecture"), summary: session("bilan") },
             is_new: text("nouvelle") == Some("true"),
+            pinned: text("epinglee") == Some("true"),
             brief,
             key_actions,
         })

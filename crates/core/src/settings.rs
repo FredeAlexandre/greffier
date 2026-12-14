@@ -1,6 +1,7 @@
 //! The app's settings that survive a restart, in its folder
 //! (`~/Library/Application Support/Greffier/settings.json`): the meetings folder, the global
-//! shortcut, the sources, automatic start of processing and the agent's context folders.
+//! shortcut, the sources, automatic start of processing, the agent's context folders and which of
+//! the sidebar's sections are collapsed.
 //! Nothing is written into the meetings folder itself. Unknown keys in the file are kept (a
 //! setting from a newer version survives a round trip through this one).
 //!
@@ -15,6 +16,7 @@
 //! bundle) lives in its worktree's sandbox, `<worktree>/.sandbox/home`: agents and tests run in
 //! parallel on the user's Mac (docs/agents/isolation.md). `GREFFIER_REAL_HOME=1` opts out.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -162,12 +164,16 @@ pub struct PersistedSettings {
     pub process_on_stop: bool,
     pub sources: Sources,
     pub context_folders: Vec<PathBuf>,
+    /// The sidebar's sections and months the user collapsed (`true`) or expanded (`false`), by
+    /// the app's name for them (`earlier`, `2026-11`…); those absent keep their default.
+    /// `"sidebar": {"collapsed": {…}}` in the file.
+    pub sidebar_folds: BTreeMap<String, bool>,
 }
 
 impl Default for PersistedSettings {
     fn default() -> PersistedSettings {
         let r = Settings::default();
-        PersistedSettings { meetings_folder: None, shortcut: DEFAULT_SHORTCUT.into(), process_on_stop: r.process_on_stop, sources: r.sources, context_folders: r.context_folders }
+        PersistedSettings { meetings_folder: None, shortcut: DEFAULT_SHORTCUT.into(), process_on_stop: r.process_on_stop, sources: r.sources, context_folders: r.context_folders, sidebar_folds: BTreeMap::new() }
     }
 }
 
@@ -193,6 +199,12 @@ impl PersistedSettings {
             process_on_stop: v.get("process_on_stop").and_then(Value::as_bool).unwrap_or(d.process_on_stop),
             sources: Sources { screen: source("screen", d.sources.screen), mac_audio: source("mac_audio", d.sources.mac_audio), micro: source("micro", d.sources.micro) },
             context_folders: v.get("context_folders").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).collect()).unwrap_or(d.context_folders),
+            sidebar_folds: v
+                .get("sidebar")
+                .and_then(|s| s.get("collapsed"))
+                .and_then(Value::as_object)
+                .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_bool()?))).collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -206,6 +218,10 @@ impl PersistedSettings {
         v["process_on_stop"] = self.process_on_stop.into();
         v["sources"] = json!({ "screen": self.sources.screen, "mac_audio": self.sources.mac_audio, "micro": self.sources.micro });
         v["context_folders"] = self.context_folders.iter().map(|d| path(d)).collect();
+        if !v["sidebar"].is_object() {
+            v["sidebar"] = json!({});
+        }
+        v["sidebar"]["collapsed"] = self.sidebar_folds.iter().map(|(k, c)| (k.clone(), Value::Bool(*c))).collect::<serde_json::Map<_, _>>().into();
         if self.meetings_folder.is_none()
             && let Some(o) = v.as_object_mut()
         {
