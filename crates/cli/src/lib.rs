@@ -7,7 +7,7 @@
 //! live data (queue rank, progress, time remaining) from a Greffier process already running,
 //! through a [`LiveSource`].
 //! Writing (`import`, `process`, `redo`, `stop`, `rename`, `speaker`, `correct`, `resolve`,
-//! `check-action`, `delete`) is sent to the Greffier process over its socket ([`client`],
+//! `check-action`, `pin`, `unpin`, `delete`) is sent to the Greffier process over its socket ([`client`],
 //! [`protocol`]), which is launched without a window if nobody answers; [`server`] is that
 //! process's side, shared by the app and the tests' host (`greffier-test-server`). The crate
 //! depends on the core alone (no Rune, no whisper.cpp), so its logic is tested without linking
@@ -165,6 +165,8 @@ greffier speaker name <meeting> <speaker> <name…> | merge <meeting> <speaker> 
 greffier correct <meeting> <utterance> <text…>
 greffier resolve <meeting> <passage> accept|keep|reopen|correct <text…>
 greffier check-action <meeting> <n> [--undo]
+greffier pin <meeting> | unpin <meeting>
+  Pins the meeting first in Greffier's sidebar (« Épinglées »), or unpins it.
 greffier delete <meeting> --yes
   --wait waits for the meeting to leave the queue (done or failed), --timeout S for S seconds at most.
   After --, everything is text: greffier correct 2026-11-20-0939 3 -- -5 degrees.

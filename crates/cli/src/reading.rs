@@ -121,6 +121,8 @@ pub(crate) struct MeetingJson {
     pub error: Option<String>,
     /// The passages to check still pending.
     pub to_check: usize,
+    /// Pinned in the app's sidebar (the sheet's `epinglee`).
+    pub pinned: bool,
 }
 
 impl MeetingJson {
@@ -146,6 +148,7 @@ impl MeetingJson {
             completed_stage: m.completed_stage.map(stage_name),
             error,
             to_check: m.pending_passages(),
+            pinned: m.pinned,
         }
     }
 }

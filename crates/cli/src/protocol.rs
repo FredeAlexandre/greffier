@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 /// The protocol's version, given by [`Request::Hello`]: the command line refuses a process
 /// that speaks another one.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// A request, one JSON line: `"hello"`, `{"status":{"meeting":null}}`,
 /// `{"execute":{"rename":{"meeting":"2026-11-20","title":"Revue"}}}`, `"open_window"`.
@@ -53,6 +53,8 @@ pub enum Action {
     Resolve { meeting: String, passage: String, resolution: Resolution },
     /// Checks (or unchecks) the summary's `action`-th checkbox.
     CheckAction { meeting: String, action: String, done: bool },
+    /// Pins the meeting (listed first in the app's sidebar), or unpins it. Since version 4.
+    Pin { meeting: String, pinned: bool },
     /// Moves the meeting's folder to the trash.
     Delete { meeting: String },
     /// Adds a meeting from these files (absolute paths): a media, a transcription, a summary.

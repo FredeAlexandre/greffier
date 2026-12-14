@@ -167,7 +167,7 @@ fn usage_errors_exit_with_2_and_send_nothing() {
 fn help_lists_the_commands_that_write() {
     let s = serve(fixtures(), adapters, 0.0);
     let out = ok(&cx(&s), &["delete", "--help"]);
-    for command in ["greffier import", "greffier process", "greffier redo", "greffier stop", "greffier rename", "greffier speaker", "greffier correct", "greffier resolve", "greffier check-action", "greffier delete", "3 Greffier out of reach"] {
+    for command in ["greffier import", "greffier process", "greffier redo", "greffier stop", "greffier rename", "greffier speaker", "greffier correct", "greffier resolve", "greffier check-action", "greffier pin", "greffier delete", "3 Greffier out of reach"] {
         assert!(out.contains(command), "{command}");
     }
 }
@@ -403,4 +403,50 @@ fn a_second_launch_asks_the_first_one_to_show_its_window() {
     assert!(matches!(greffier_cli::client::ask_once(&socket, &Request::OpenWindow), Some(Response::Ok(_))));
     let nobody = Temp::new();
     assert_eq!(greffier_cli::client::ask_once(&greffier_cli::server::socket_path(&nobody.0), &Request::OpenWindow), None);
+}
+
+#[test]
+fn pin_and_unpin_go_through_the_process_and_round_trip_through_the_sheet() {
+    let s = serve(fixtures(), adapters, 0.0);
+    let cx = cx(&s);
+    let sheet = || std::fs::read_to_string(s.folder.0.join(RELEASE).join(format!("{RELEASE} - réunion.md"))).unwrap();
+    let pinned = |cx: &Context| -> Vec<(String, bool)> {
+        let out = ok(cx, &["list", "--json"]);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        v.as_array().unwrap().iter().map(|m| (m["identifier"].as_str().unwrap().to_string(), m["pinned"].as_bool().unwrap())).collect()
+    };
+    assert!(pinned(&cx).iter().all(|(_, p)| !p), "nothing pinned at first");
+
+    assert_eq!(ok(&cx, &["pin", "2026-11-20"]), "2026-11-20-1000 · pinned\n");
+    assert!(sheet().contains("\nepinglee: true\n"), "{}", sheet());
+    assert_eq!(pinned(&cx).into_iter().filter(|(_, p)| *p).map(|(i, _)| i).collect::<Vec<_>>(), ["2026-11-20-1000"]);
+    let shown: serde_json::Value = serde_json::from_str(&ok(&cx, &["show", "2026-11-20", "--json"])).unwrap();
+    assert_eq!(shown["pinned"], true);
+    assert_eq!(ok(&cx, &["pin", "2026-11-20"]), "2026-11-20-1000 · pinned\n", "pinning twice changes nothing");
+
+    let out = ok(&cx, &["unpin", "2026-11-20", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["message"], "2026-11-20-1000 · unpinned");
+    assert!(!sheet().contains("epinglee"), "{}", sheet());
+    assert!(pinned(&cx).iter().all(|(_, p)| !p));
+}
+
+#[test]
+fn a_pin_made_outside_greffier_is_seen_by_the_process() {
+    let s = serve(fixtures(), adapters, 0.0);
+    let cx = cx(&s);
+    let path = s.folder.0.join(RELEASE).join(format!("{RELEASE} - réunion.md"));
+    let sheet = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, sheet.replacen("statut:", "epinglee: true\nstatut:", 1)).unwrap();
+    // The process rereads the folder before each action: unpinning finds the pin and removes it.
+    assert_eq!(ok(&cx, &["unpin", "2026-11-20"]), "2026-11-20-1000 · unpinned\n");
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("epinglee"));
+}
+
+#[test]
+fn pin_and_unpin_take_one_meeting() {
+    let f = fixtures();
+    let cx = on(&f.0, &Temp::new().0);
+    assert_eq!(failed(&cx, &["pin"], 2).err, "greffier: missing the meeting (see greffier help)\n");
+    assert_eq!(failed(&cx, &["unpin", "2026-11-20", "2026-11-19"], 2).err, "greffier: extra argument: \"2026-11-19\" (see greffier help)\n");
 }
