@@ -58,7 +58,7 @@ use greffier_core::{Command, Stage, Event, Greffier, MeetingId, Rejection, Meeti
 
 use record_shortcut::RecordShortcut;
 pub use record_shortcut::{Registrar, Registration};
-pub use sidebar::{Period, period};
+pub use sidebar::{Folds, Period, Place, period, place};
 pub use check::Target;
 pub use command_line::{IDLE_QUIT_VARIABLE, Launch, idle_quit_delay, run};
 pub use viewport::Viewport;
@@ -129,7 +129,11 @@ pub struct App {
     pub toast: Option<Toast>,
     pub clock: f64,
     pub last: Option<f64>,
-    pub collapsed: [bool; 5],
+    /// Which of the sidebar's sections and months are collapsed (remembered across launches).
+    pub folds: sidebar::Folds,
+    /// How many meetings each expanded month of « Plus tôt » lists, beyond the first
+    /// [`sidebar::MONTH_PAGE`] (« Afficher plus »), by (year, month).
+    pub shown: std::collections::HashMap<(i32, u8), usize>,
     /// ⌘K search: open when `Some`.
     pub search: Option<TextEdit>,
     /// Right-click menu on a meeting in the sidebar.
@@ -1045,7 +1049,9 @@ fn init() -> App {
     let settings = remembered.apply(core.settings().clone());
     let _ = core.execute(Command::ChangeSettings(settings));
     let people = settings::people(&core);
-    App::new(core, page, folder, &remembered.shortcut, people, live)
+    let mut app = App::new(core, page, folder, &remembered.shortcut, people, live);
+    app.folds = sidebar::Folds::from_remembered(remembered.sidebar_folds.clone());
+    app
 }
 
 impl App {
@@ -1080,7 +1086,8 @@ impl App {
             toast: None,
             clock: 0.0,
             last: None,
-            collapsed: [false; 5],
+            folds: sidebar::Folds::default(),
+            shown: Default::default(),
             search: None,
             menu: None,
             confirm_delete: None,
@@ -1600,6 +1607,30 @@ fn scene_installation(s: &mut App) {
     s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
     s.page = Page::Installation;
 }
+/// The bounded sidebar on two years of meetings: pinned, to review, the window, « Plus tôt »
+/// collapsed (issue #84).
+fn scene_sidebar(s: &mut App) {
+    let mut meetings = demo::meetings();
+    // The workshop of this week is pinned too.
+    if let Some(m) = meetings.iter_mut().find(|m| m.title.starts_with("Atelier")) {
+        m.pinned = true;
+    }
+    meetings.extend(demo::history());
+    s.core = Greffier::with_meetings(prototype_folder(), demo::adapters(), meetings);
+}
+/// [`scene_sidebar`] with « À revoir » and the window collapsed: their most urgent status in
+/// place of their count, the open meeting still under « Semaine dernière »; « Plus tôt » expanded
+/// on its months, then « Mois précédents… ».
+fn scene_sidebar_collapsed(s: &mut App) {
+    scene_sidebar(s);
+    let open = s.core.meetings().iter().find(|m| m.title.starts_with("Daily : bandeau KPI") && m.start.month == 11 && m.start.year == 2026).map(|m| m.id);
+    if let Some(id) = open {
+        s.open(id);
+    }
+    for fold in ["to-review", "this-week", "last-week", "earlier", "2026-10"] {
+        s.toggle_fold(fold);
+    }
+}
 fn scene_search(s: &mut App) {
     s.open_search();
     if let Some(e) = &mut s.search {
@@ -1711,6 +1742,8 @@ pub fn spec() -> AppSpec<App> {
             ("context", scene_context),
             ("rename", scene_rename),
             ("installation", scene_installation),
+            ("sidebar", scene_sidebar),
+            ("sidebar-collapsed", scene_sidebar_collapsed),
             ("search", scene_search),
             ("menu", scene_menu),
             ("delete", scene_delete),
