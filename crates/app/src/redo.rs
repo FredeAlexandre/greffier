@@ -2,7 +2,7 @@
 //! la relecture » and « Refaire la transcription… » in the Transcript tab and in the sidebar menu.
 //! Redoing the transcription opens a window to change the speaker count first.
 
-use greffier_core::{Command, Stage, MeetingId, Meeting, Status};
+use greffier_core::{Command, Stage, RecordingId, Recording, Status};
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, Menu, MenuItem};
 
@@ -11,44 +11,44 @@ use crate::ui::{self, muted};
 
 /// The « Refaire la transcription » window, open.
 pub struct RedoTranscription {
-    pub meeting: MeetingId,
+    pub recording: RecordingId,
     /// The chosen speaker count (`None`: detected).
     pub number: Option<u8>,
 }
 
 /// The stage is done and can be redone now (not in the queue).
-pub fn can_redo(m: &Meeting, stage: Stage) -> bool {
+pub fn can_redo(m: &Recording, stage: Stage) -> bool {
     m.can_redo(stage) && m.completed_stage >= Some(stage)
 }
 
 impl App {
-    /// Puts the meeting back in the queue from this stage.
-    pub fn redo(&mut self, id: MeetingId, stage: Stage) {
+    /// Puts the recording back in the queue from this stage.
+    pub fn redo(&mut self, id: RecordingId, stage: Stage) {
         self.menu = None;
         self.redo_menu = false;
-        self.command(Command::Redo { meeting: id, stage });
+        self.command(Command::Redo { recording: id, stage });
     }
 
-    pub fn start_redo_transcription(&mut self, id: MeetingId) {
+    pub fn start_redo_transcription(&mut self, id: RecordingId) {
         self.menu = None;
         self.redo_menu = false;
-        let Some(m) = self.core.meeting(id) else { return };
-        self.redo_transcription = Some(RedoTranscription { meeting: id, number: m.speaker_count });
+        let Some(m) = self.core.recording(id) else { return };
+        self.redo_transcription = Some(RedoTranscription { recording: id, number: m.speaker_count });
     }
 
     /// The speaker count is only changed if the transcription can be redone.
     pub fn confirm_redo_transcription(&mut self) {
         let Some(r) = self.redo_transcription.take() else { return };
-        let redo = Command::Redo { meeting: r.meeting, stage: Stage::Transcription };
+        let redo = Command::Redo { recording: r.recording, stage: Stage::Transcription };
         match self.try_command(redo) {
-            Ok(()) => self.command(Command::SpeakerCount { meeting: r.meeting, number: r.number }),
+            Ok(()) => self.command(Command::SpeakerCount { recording: r.recording, number: r.number }),
             Err(e) => eprintln!("greffier: {e}"),
         }
     }
 }
 
 /// The Transcript tab's « Refaire… » button and its menu (review, transcription).
-pub fn transcript_menu(s: &App, m: &Meeting, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+pub fn transcript_menu(s: &App, m: &Recording, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let (review, transcription) = (can_redo(m, Stage::Review), can_redo(m, Stage::Transcription));
     if !review && !transcription {
         return None;
@@ -81,7 +81,7 @@ pub fn transcript_menu(s: &App, m: &Meeting, k: &Kit, layer: &mut Vec<El>) -> Op
 
 pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(r) = &s.redo_transcription else { return };
-    let Some(m) = s.core.meeting(r.meeting) else { return };
+    let Some(m) = s.core.recording(r.recording) else { return };
     let people = r.number;
     let set = |number: Option<u8>| {
         move |s: &mut App| {

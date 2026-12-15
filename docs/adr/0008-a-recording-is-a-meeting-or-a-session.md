@@ -14,5 +14,5 @@ Greffier is used outside meetings too: the user records themself working and com
 - The agent's review and summary sessions become **agent sessions** (`AgentSessions`), so that *session* names the kind alone.
 - This amends ADR 0001: the meetings folder becomes the **recordings folder**, still one subfolder per recording named `YYYY-MM-DD HHhMM - Title`. In it, the sheet's suffix becomes `fiche.md` (its role, like `bilan.md` and `transcription.md`, whatever the kind) and the media's `média.mp4`. The sheet gains `nature: reunion | session` and its `sessions:` key becomes `sessions_claude:`. A sheet without `nature` is a meeting; Greffier reads the old file names and keys and renames them when it loads a recording.
 - A session's title is not proposed by a summary.
-- The command line names a recording (`greffier show <recording>`), its JSON says `recordings` and `recording` with a `kind` key, `list` and `search` take `--kind meeting|session`, and the socket protocol moves to version 4.
+- The command line names a recording (`greffier show <recording>`), its JSON says `recordings` and `recording` with a `kind` key, `list` and `search` take `--kind meeting|session`, and the socket protocol moves to version 5 (version 4 added `pin`).
 - Where sessions are shown in the window, and whether each kind gets its own subfolder, are left to a later decision.

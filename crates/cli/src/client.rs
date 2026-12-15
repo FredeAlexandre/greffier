@@ -1,5 +1,5 @@
 //! The command line's side of the socket (ADR 0006): reaching the Greffier process that works
-//! on the expected meetings folder, launching it without a window if nobody answers.
+//! on the expected recordings folder, launching it without a window if nobody answers.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -179,10 +179,10 @@ impl Process {
         Process::new(&greffier_core::settings::app_folder(), Launch::from_env())
     }
 
-    /// A connection to the process working on `meetings_folder`; it is launched if nobody
+    /// A connection to the process working on `recordings_folder`; it is launched if nobody
     /// answers. Fails ([`Failure::Unreachable`]) if it does not answer in time, or works on
     /// another folder.
-    pub(crate) fn reach(&self, meetings_folder: &Path) -> Result<Connection, Failure> {
+    pub(crate) fn reach(&self, recordings_folder: &Path) -> Result<Connection, Failure> {
         // No process can listen there: launching one would only wait for nothing.
         let length = self.socket.as_os_str().len();
         if length > MAX_SOCKET_PATH {
@@ -192,7 +192,7 @@ impl Process {
             )));
         }
         if let Ok(c) = Connection::open(&self.socket, self.timeouts) {
-            return c.greet(meetings_folder);
+            return c.greet(recordings_folder);
         }
         let deadline = Instant::now() + self.patience;
         let mut child = self.launch.launch().map_err(Failure::Unreachable)?;
@@ -200,7 +200,7 @@ impl Process {
         loop {
             std::thread::sleep(Duration::from_millis(50));
             if let Ok(c) = Connection::open(&self.socket, self.timeouts) {
-                return c.greet(meetings_folder);
+                return c.greet(recordings_folder);
             }
             let now = Instant::now();
             if now >= deadline {
@@ -227,11 +227,11 @@ impl Process {
         }
     }
 
-    /// What the process already running on `meetings_folder` is doing; `None` if none answers
+    /// What the process already running on `recordings_folder` is doing; `None` if none answers
     /// (it is never launched for this).
-    pub(crate) fn snapshot(&self, meetings_folder: &Path) -> Option<Snapshot> {
-        let mut c = Connection::open(&self.socket, self.timeouts).ok()?.greet(meetings_folder).ok()?;
-        match c.ask(&Request::Status { meeting: None }) {
+    pub(crate) fn snapshot(&self, recordings_folder: &Path) -> Option<Snapshot> {
+        let mut c = Connection::open(&self.socket, self.timeouts).ok()?.greet(recordings_folder).ok()?;
+        match c.ask(&Request::Status { recording: None }) {
             Ok(Response::Status(s)) => Some(s),
             _ => None,
         }
@@ -272,8 +272,8 @@ impl Connection {
         Ok(Connection { reader: BufReader::new(s.try_clone()?), writer: s, timeouts })
     }
 
-    /// [`Request::Hello`]: the process must speak this protocol and work on `meetings_folder`.
-    fn greet(mut self, meetings_folder: &Path) -> Result<Connection, Failure> {
+    /// [`Request::Hello`]: the process must speak this protocol and work on `recordings_folder`.
+    fn greet(mut self, recordings_folder: &Path) -> Result<Connection, Failure> {
         let hello = match self.ask(&Request::Hello)? {
             Response::Hello(h) => h,
             other => return Err(Failure::Unreachable(format!("unexpected answer from Greffier: {other:?}"))),
@@ -284,11 +284,11 @@ impl Connection {
                 hello.pid, hello.version
             )));
         }
-        let ours = meetings_folder.canonicalize().unwrap_or_else(|_| meetings_folder.to_path_buf());
-        match hello.meetings_folder {
+        let ours = recordings_folder.canonicalize().unwrap_or_else(|_| recordings_folder.to_path_buf());
+        match hello.recordings_folder {
             Some(theirs) if theirs == ours => Ok(self),
-            Some(theirs) => Err(Failure::Unreachable(format!("Greffier runs on another meetings folder: {} (the command expects {})", theirs.display(), ours.display()))),
-            None => Err(Failure::Unreachable("Greffier has no meetings folder yet: open it to choose one.".into())),
+            Some(theirs) => Err(Failure::Unreachable(format!("Greffier runs on another recordings folder: {} (the command expects {})", theirs.display(), ours.display()))),
+            None => Err(Failure::Unreachable("Greffier has no recordings folder yet: open it to choose one.".into())),
         }
     }
 

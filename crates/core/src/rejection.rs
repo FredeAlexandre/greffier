@@ -7,12 +7,12 @@ use std::path::PathBuf;
 
 use crate::adapters::Permission;
 use crate::folder::ImportError;
-use crate::meeting::{MeetingId, Status};
+use crate::recording::{RecordingId, Status};
 
 /// Why a command was not executed. The state has not changed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Rejection {
-    UnknownMeeting(MeetingId),
+    UnknownRecording(RecordingId),
     Impossible(Reason),
 }
 
@@ -20,7 +20,7 @@ impl Rejection {
     /// The refusal in English, for the command line.
     pub fn english(&self) -> String {
         match self {
-            Rejection::UnknownMeeting(id) => format!("unknown meeting ({id})"),
+            Rejection::UnknownRecording(id) => format!("unknown recording ({id})"),
             Rejection::Impossible(r) => r.english(),
         }
     }
@@ -29,7 +29,7 @@ impl Rejection {
 impl fmt::Display for Rejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Rejection::UnknownMeeting(id) => write!(f, "réunion inconnue ({id})"),
+            Rejection::UnknownRecording(id) => write!(f, "enregistrement inconnu ({id})"),
             Rejection::Impossible(r) => r.fmt(f),
         }
     }
@@ -55,7 +55,7 @@ pub enum Reason {
     PermissionRequested(Permission),
     PermissionDenied(Permission),
     AlreadyProcessed,
-    /// The meeting's status does not allow processing.
+    /// The recording's status does not allow processing.
     CannotProcess(Status),
     AlreadyInQueue,
     EarlierStagesNotDone,
@@ -81,15 +81,15 @@ pub enum Reason {
     EmptyCorrection,
     /// What the passage shows is no longer in its utterance.
     CorrectedByHand(String),
-    /// The meeting's folder (by name) did not go to the trash; `detail`: the trash's message.
+    /// The recording's folder (by name) did not go to the trash; `detail`: the trash's message.
     Trash { folder_name: String, detail: String },
     /// The import's files were refused or could not be copied.
     Import(ImportError),
     /// The file system or an adapter failed; `detail`: its message, as it gave it.
     Failed { what: Operation, detail: String },
-    /// The meeting is being recorded or processed: its media is not trimmed.
+    /// The recording is being captured or processed: its media is not trimmed.
     BeingProcessed,
-    /// The meeting's trim (its end sought, proposed or to place) is already under way.
+    /// The recording's trim (its end sought, proposed or to place) is already under way.
     TrimUnderWay,
     /// A stage is done: the transcription would no longer match a trimmed media.
     AlreadyTranscribed,
@@ -113,13 +113,13 @@ pub enum Reason {
 /// What failed, for [`Reason::Failed`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
-    /// Creating the folder of the meeting about to be recorded.
-    CreateMeetingFolder,
+    /// Creating the folder of the recording about to be captured.
+    CreateRecordingFolder,
     /// Starting the capture.
     StartCapture,
     /// Checking an action in this summary file.
     CheckAction(PathBuf),
-    /// Making room for the trimmed copy in the meeting's folder.
+    /// Making room for the trimmed copy in the recording's folder.
     PrepareTrim,
 }
 
@@ -134,16 +134,16 @@ impl Reason {
             Reason::PermissionDenied(p) => {
                 format!("Greffier does not have the \"{}\" permission: System Settings › Privacy & Security › {}, turn on Greffier.", english_name(*p), english_section(*p))
             }
-            Reason::AlreadyProcessed => "the meeting is already processed".into(),
+            Reason::AlreadyProcessed => "the recording is already processed".into(),
             Reason::CannotProcess(s) => match s {
-                Status::Capturing => "the meeting is being recorded".into(),
-                Status::Pending(_) | Status::Running { .. } => "the meeting is already in the queue".into(),
-                Status::Done => "the meeting is already processed".into(),
-                _ => "the meeting cannot be processed".into(),
+                Status::Capturing => "the recording is still being captured".into(),
+                Status::Pending(_) | Status::Running { .. } => "the recording is already in the queue".into(),
+                Status::Done => "the recording is already processed".into(),
+                _ => "the recording cannot be processed".into(),
             },
-            Reason::AlreadyInQueue => "the meeting is already in the queue".into(),
+            Reason::AlreadyInQueue => "the recording is already in the queue".into(),
             Reason::EarlierStagesNotDone => "the earlier stages are not done".into(),
-            Reason::NotProcessing => "the meeting is not being processed".into(),
+            Reason::NotProcessing => "the recording is not being processed".into(),
             Reason::EmptyName => "the name is empty".into(),
             Reason::SameVoice => "these two speakers are already the same voice".into(),
             Reason::NotMerged => "this speaker is not merged".into(),
@@ -162,20 +162,20 @@ impl Reason {
             Reason::Trash { folder_name, detail } => format!("\"{folder_name}\" could not be moved to the trash: {detail}"),
             Reason::Import(e) => e.english(),
             Reason::Failed { what, detail } => match what {
-                Operation::CreateMeetingFolder => format!("the meeting's folder could not be created: {detail}"),
+                Operation::CreateRecordingFolder => format!("the recording's folder could not be created: {detail}"),
                 Operation::StartCapture => format!("the recording could not start: {detail}"),
                 Operation::CheckAction(path) => format!("the action could not be checked in {}: {detail}", path.display()),
-                Operation::PrepareTrim => format!("the meeting's folder does not take the trim: {detail}"),
+                Operation::PrepareTrim => format!("the recording's folder does not take the trim: {detail}"),
             },
-            Reason::BeingProcessed => "the meeting is being processed".into(),
-            Reason::TrimUnderWay => "the meeting's trim is already under way".into(),
-            Reason::AlreadyTranscribed => "the meeting already has a transcription: it can no longer be trimmed".into(),
+            Reason::BeingProcessed => "the recording is being processed".into(),
+            Reason::TrimUnderWay => "the recording's trim is already under way".into(),
+            Reason::AlreadyTranscribed => "the recording already has a transcription: it can no longer be trimmed".into(),
             Reason::NotTrimmable => "only an MP4 recording can be trimmed".into(),
             // Without the card's button names: they depend on where the trim comes from.
             Reason::EndBeingSought => "Greffier is still looking for the meeting's end: processing waits for its proposal, or for the user to stop the search in Greffier's window".into(),
-            Reason::EndToConfirm => "Greffier proposes an end for this meeting's recording: the user trims it or keeps it whole in Greffier's window before processing".into(),
+            Reason::EndToConfirm => "Greffier proposes an end for this recording: the user trims it or keeps it whole in Greffier's window before processing".into(),
             Reason::EndToPlace => "the meeting's end is to be placed and the recording trimmed (\"Recadrer\"), or the trim cancelled (\"Annuler\"), in Greffier's window before processing".into(),
-            Reason::BeingTrimmed => "the meeting's recording is being trimmed".into(),
+            Reason::BeingTrimmed => "the recording is being trimmed".into(),
             Reason::OutsideMedia => format!("the part to keep must lie within the recording and last at least {} s", crate::trim::MIN_KEPT),
             Reason::TitleWhileTrimming => "the title can change once the trim ends".into(),
         }
@@ -191,11 +191,11 @@ impl fmt::Display for Reason {
             Reason::NoSource => f.write_str("Aucune source à enregistrer : active l'écran, le son du Mac ou le micro dans les réglages."),
             Reason::PermissionRequested(p) => write!(f, "Greffier demande l'autorisation pour « {} » : accepte la demande de macOS, puis relance l'enregistrement.", p.name().to_lowercase()),
             Reason::PermissionDenied(p) => write!(f, "Greffier n'a pas l'autorisation pour « {} » : Réglages Système › Confidentialité et sécurité › {}, active Greffier.", p.name(), p.section()),
-            Reason::AlreadyProcessed => f.write_str("la réunion est déjà traitée"),
-            Reason::CannotProcess(s) => write!(f, "la réunion ne peut pas être traitée ({s:?})"),
-            Reason::AlreadyInQueue => f.write_str("la réunion est déjà dans la file"),
+            Reason::AlreadyProcessed => f.write_str("l'enregistrement est déjà traité"),
+            Reason::CannotProcess(s) => write!(f, "l'enregistrement ne peut pas être traité ({s:?})"),
+            Reason::AlreadyInQueue => f.write_str("l'enregistrement est déjà dans la file"),
             Reason::EarlierStagesNotDone => f.write_str("les étapes précédentes ne sont pas faites"),
-            Reason::NotProcessing => f.write_str("la réunion n'est pas en traitement"),
+            Reason::NotProcessing => f.write_str("l'enregistrement n'est pas en traitement"),
             Reason::EmptyName => f.write_str("le nom est vide"),
             Reason::SameVoice => f.write_str("ces deux locuteurs sont déjà la même voix"),
             Reason::NotMerged => f.write_str("ce locuteur n'est pas fusionné"),
@@ -214,14 +214,14 @@ impl fmt::Display for Reason {
             Reason::Trash { folder_name, detail } => write!(f, "« {folder_name} » n'a pas pu aller à la corbeille : {detail}"),
             Reason::Import(e) => e.fmt(f),
             Reason::Failed { what, detail } => match what {
-                Operation::CreateMeetingFolder => write!(f, "dossier de la réunion : {detail}"),
+                Operation::CreateRecordingFolder => write!(f, "dossier de l'enregistrement : {detail}"),
                 Operation::StartCapture => f.write_str(detail),
                 Operation::CheckAction(path) => write!(f, "{} : {detail}", path.display()),
-                Operation::PrepareTrim => write!(f, "le dossier de la réunion n'accepte pas le recadrage : {detail}"),
+                Operation::PrepareTrim => write!(f, "le dossier de l'enregistrement n'accepte pas le recadrage : {detail}"),
             },
-            Reason::BeingProcessed => f.write_str("la réunion est en cours de traitement"),
+            Reason::BeingProcessed => f.write_str("l'enregistrement est en cours de traitement"),
             Reason::TrimUnderWay => f.write_str("un recadrage est déjà en cours"),
-            Reason::AlreadyTranscribed => f.write_str("la réunion a déjà une transcription : elle ne se recadre plus"),
+            Reason::AlreadyTranscribed => f.write_str("l'enregistrement a déjà une transcription : il ne se recadre plus"),
             Reason::NotTrimmable => f.write_str("seul un enregistrement MP4 se recadre"),
             Reason::EndBeingSought => f.write_str("Greffier cherche encore la fin de la réunion : attends sa proposition, ou arrête la recherche dans sa fenêtre"),
             Reason::EndToConfirm => f.write_str("la fin de la réunion est à confirmer avant le traitement : recadre l'enregistrement, ou garde-le entier"),

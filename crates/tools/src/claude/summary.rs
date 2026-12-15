@@ -1,5 +1,5 @@
 //! The summary by Claude: the prompt shipped with the app (`resources/prompt-summary.md`), filled
-//! in for the meeting; the agent starts in the meetings folder, the context folders are open to
+//! in for the meeting; the agent starts in the recordings folder, the context folders are open to
 //! it for reading (`--add-dir`), it can read and write but can neither run commands nor go on
 //! the web.
 //! It writes the summary file itself and returns the title, brief, 3 actions at most and its
@@ -23,10 +23,10 @@ pub const FORBIDDEN_TOOLS: [&str; 4] = ["Bash", "WebFetch", "WebSearch", "Task"]
 /// The structured answer asked of the agent.
 pub const SCHEMA: &str = r#"{"type":"object","properties":{"title":{"type":"string","description":"Meeting title in a few words, in French"},"brief":{"type":"string","description":"3 to 5 line summary in French, with no title or list"},"actions":{"type":"array","items":{"type":"string"},"maxItems":3,"description":"The 3 most important actions, in French: Who — what — due date"},"participants":{"type":"array","items":{"type":"object","properties":{"speaker":{"type":"string"},"name":{"type":"string"},"justification":{"type":"string"},"same_voice_as":{"type":"string"}},"required":["speaker","name","justification","same_voice_as"],"additionalProperties":false}}},"required":["title","brief","actions","participants"],"additionalProperties":false}"#;
 
-/// The prompt filled in for this meeting (paths relative to the meetings folder).
+/// The prompt filled in for this meeting (paths relative to the recordings folder).
 pub fn prompt(d: &SummaryRequest) -> String {
     let body = SUMMARY_PROMPT.strip_prefix("---\n").and_then(|r| r.split_once("\n---\n")).map_or(SUMMARY_PROMPT, |(_, body)| body).trim();
-    let relative = |p: &Path| p.strip_prefix(&d.meetings_folder).unwrap_or(p).display().to_string();
+    let relative = |p: &Path| p.strip_prefix(&d.recordings_folder).unwrap_or(p).display().to_string();
     let folder = d.summary_file.parent().map(relative).unwrap_or_default();
     let or_none = |lines: Vec<String>| if lines.is_empty() { "(none)".to_string() } else { lines.join("\n") };
     let speakers = or_none(
@@ -72,13 +72,13 @@ pub fn prompt(d: &SummaryRequest) -> String {
     text
 }
 
-/// The CLI call for this summary: a new session in the meetings folder, the context folders
+/// The CLI call for this summary: a new session in the recordings folder, the context folders
 /// opened as well, writing allowed except in the context folders (they are read only: the CLI's
 /// `Write(//path/**)` and `Edit(//path/**)` rules, `//` = absolute path). A context folder that
-/// contains the meetings folder stays open for writing, since the summary is written there.
+/// contains the recordings folder stays open for writing, since the summary is written there.
 pub fn call(d: &SummaryRequest, session: &str) -> ClaudeCall {
     let mut forbidden_tools: Vec<String> = FORBIDDEN_TOOLS.map(String::from).to_vec();
-    for folder in d.context_folders.iter().filter(|c| !d.meetings_folder.starts_with(c)) {
+    for folder in d.context_folders.iter().filter(|c| !d.recordings_folder.starts_with(c)) {
         let pattern = format!("/{}/**", folder.display().to_string().trim_end_matches('/'));
         forbidden_tools.extend([format!("Write({pattern})"), format!("Edit({pattern})")]);
     }
@@ -87,7 +87,7 @@ pub fn call(d: &SummaryRequest, session: &str) -> ClaudeCall {
         input: String::new(),
         schema: SCHEMA.into(),
         session: Session::New(session.into()),
-        directory: d.meetings_folder.clone(),
+        directory: d.recordings_folder.clone(),
         allowed_tools: ALLOWED_TOOLS.map(String::from).to_vec(),
         forbidden_tools,
         can_write: true,
@@ -142,7 +142,7 @@ mod tests {
         let name = "2026-11-21 14h02 - Réunion";
         let f = |role: &str| root.join(name).join(format!("{name} - {role}"));
         SummaryRequest {
-            meetings_folder: root.clone(),
+            recordings_folder: root.clone(),
             context_folders: vec![PathBuf::from("/Users/odile/Notes")],
             summary_file: f("bilan.md"),
             sheet: f("réunion.md"),
@@ -206,7 +206,7 @@ mod tests {
         let without_context = call(&SummaryRequest { context_folders: vec![], ..request() }, "s").arguments();
         assert!(!without_context.contains(&"--add-dir".to_string()));
 
-        // A context folder that contains the meetings folder is not closed to writing: the summary
+        // A context folder that contains the recordings folder is not closed to writing: the summary
         // is written there.
         let parent = call(&SummaryRequest { context_folders: vec![PathBuf::from("/Users/odile")], ..request() }, "s");
         assert_eq!(parent.forbidden_tools, ["Bash", "WebFetch", "WebSearch", "Task"]);
@@ -233,7 +233,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("greffier-summary-claude-{}", std::process::id()));
         let name = "2026-11-21 14h02 - Réunion";
         std::fs::create_dir_all(root.join(name)).unwrap();
-        let d = SummaryRequest { meetings_folder: root.clone(), summary_file: root.join(name).join(format!("{name} - bilan.md")), ..request() };
+        let d = SummaryRequest { recordings_folder: root.clone(), summary_file: root.join(name).join(format!("{name} - bilan.md")), ..request() };
         let response = serde_json::json!({"title": "Budget", "brief": "R.", "actions": [], "participants": []});
         let stop = AtomicBool::new(false);
 

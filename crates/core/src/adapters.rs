@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 pub use crate::lexicon::LexiconAddition;
-use crate::meeting::{Stage, Word, Marker, SpeakerTurn};
+use crate::recording::{Stage, Word, Marker, SpeakerTurn};
 use crate::time::DateTime;
 
 /// Where a task stands.
@@ -26,7 +26,7 @@ pub trait Task<T> {
     /// Called on each advance of the core; `elapsed` is the time since the previous call, in
     /// seconds. After `Done` or `Failed`, the task is no longer polled.
     fn poll(&mut self, elapsed: f64) -> TaskProgress<T>;
-    /// Abandons the job (processing stopped, meeting deleted).
+    /// Abandons the job (processing stopped, recording deleted).
     fn stop(&mut self) {}
 }
 
@@ -68,7 +68,7 @@ pub struct CaptureState {
     pub duration: f64,
     pub levels: Levels,
     /// The capture stopped on its own (macOS cut the stream, the display disappeared…). The core
-    /// then calls [`Capture::stop`] to finish the file and keeps the meeting as
+    /// then calls [`Capture::stop`] to finish the file and keeps the recording as
     /// "capture interrupted".
     pub error: Option<String>,
 }
@@ -195,9 +195,9 @@ pub trait Capture {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TranscriptionRequest {
-    /// The meeting's media (converting its mix track is the adapter's business).
+    /// The recording's media (converting its mix track is the adapter's business).
     pub audio: PathBuf,
-    /// The meeting's duration, to estimate progress.
+    /// The recording's duration, to estimate progress.
     pub duration: f64,
     /// The lexicon's Vocabulaire section, given as the prompt.
     pub vocabulary: String,
@@ -241,7 +241,7 @@ impl Diarizer for SingleSpeaker {
 /// An utterance as given to the agent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentUtterance {
-    /// The utterance's index in the meeting; the results refer to it.
+    /// The utterance's index in the recording; the results refer to it.
     pub number: usize,
     /// « SPEAKER_00 »
     pub speaker: String,
@@ -256,9 +256,9 @@ pub struct AgentUtterance {
 pub struct ReviewRequest {
     /// For relistening to doubtful passages.
     pub media: PathBuf,
-    /// The agent's working directory: it can reread previous meetings there.
-    pub meetings_folder: PathBuf,
-    /// The meeting's folder in the meetings folder.
+    /// The agent's working directory: it can reread previous recordings there.
+    pub recordings_folder: PathBuf,
+    /// The recording's folder in the recordings folder.
     pub folder_name: String,
     pub title: String,
     pub start: DateTime,
@@ -333,12 +333,12 @@ pub struct AgentSpeaker {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SummaryRequest {
     /// The agent's working directory.
-    pub meetings_folder: PathBuf,
-    /// The settings' context folders, open to the agent besides the meetings folder.
+    pub recordings_folder: PathBuf,
+    /// The settings' context folders, open to the agent besides the recordings folder.
     pub context_folders: Vec<PathBuf>,
     /// The file the agent must write.
     pub summary_file: PathBuf,
-    /// The meeting's sheet and readable transcription, which the agent reads.
+    /// The recording's sheet and readable transcription, which the agent reads.
     pub sheet: PathBuf,
     pub transcription: PathBuf,
     pub title: String,
@@ -444,7 +444,7 @@ pub trait Clock {
 
 // --- Trash ----------------------------------------------------------------------------------
 
-/// The Mac's trash: a deleted meeting sends its whole folder there, so the deletion can be
+/// The Mac's trash: a deleted recording sends its whole folder there, so the deletion can be
 /// undone.
 pub trait Trash {
     /// Moves this folder (or file) to the trash. The error is a message for the user.
@@ -454,7 +454,7 @@ pub trait Trash {
 // --- MP4 muxing -----------------------------------------------------------------------------
 
 /// Moves an imported media file of the MP4 family (QuickTime `.mov`, `.m4a`, `.m4v`) into an
-/// `.mp4` file, without re-encoding it: a meeting's media is named `… - enregistrement.mp4`.
+/// `.mp4` file, without re-encoding it: a recording's media is named `… - enregistrement.mp4`.
 pub trait Mp4Muxer {
     /// Writes `to` (an `.mp4`) with the tracks of `from`, without touching `from`. The error is
     /// a message; the core then copies the media as is, with its extension.
@@ -470,15 +470,15 @@ pub trait Mp4Muxer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LevelsRequest {
-    /// The meeting's media.
+    /// The recording's media.
     pub media: PathBuf,
-    /// The meeting's duration, to estimate progress.
+    /// The recording's duration, to estimate progress.
     pub duration: f64,
 }
 
 /// The levels of a media file's Mac-audio and microphone tracks, window by window.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct MeetingLevels {
+pub struct RecordingLevels {
     /// The length of a window, in seconds ([`crate::trim::LEVEL_WINDOW`]).
     pub window: f64,
     /// One RMS level per window of the Mac-audio track, in dBFS.
@@ -494,7 +494,7 @@ pub trait AudioLevels {
     /// capture carries the mix, the microphone only, then the Mac audio only) and of its
     /// microphone track (the second). `None` if the medium has no Mac-audio track (an imported
     /// medium with a single audio track).
-    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<MeetingLevels>>;
+    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<RecordingLevels>>;
 }
 
 #[derive(Clone, Debug, PartialEq)]

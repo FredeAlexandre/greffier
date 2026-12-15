@@ -37,7 +37,7 @@ const USAGE: &str = "usage:
     cargo xtask publish-pyannote <folder>                   publish the pyannote-community-1 release
     cargo xtask smoke [--with-claude] [--only SUITE]        run the ignored tests against the real Mac (capture, trim, engines; claude costs tokens)
     cargo xtask bench [--only TEXT] [--upload]              run the benchmark scenarios (time, heap), send them to Bencher
-    cargo xtask sandbox [--reset] [--seed fixtures|PATH]    ready this worktree's sandbox home (.sandbox/home), seed its meetings
+    cargo xtask sandbox [--reset] [--seed fixtures|PATH]    ready this worktree's sandbox home (.sandbox/home), seed its recordings
     cargo xtask engines -- <command>                        run a command using whisper, pyannote or claude once an engine slot is free
     cargo xtask snap-diff [--base REV] [--scene NAME]… [--theme light|dark] [--size WxH]
                                                             render the headless scenes here and on REV (origin/main), report the diffs

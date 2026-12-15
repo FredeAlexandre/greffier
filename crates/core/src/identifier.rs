@@ -1,23 +1,23 @@
-//! A meeting's identifier (glossary: Identifier): its short, stable name for the command line
+//! A recording's identifier (glossary: Identifier): its short, stable name for the command line
 //! and agents, taken from its folder's date and time (`2026-11-20 09h39 - Titre` gives
-//! `2026-11-20-0939`). Several meetings in the same minute are told apart by their folder
+//! `2026-11-20-0939`). Several recordings in the same minute are told apart by their folder
 //! names: the first in name order keeps the base, the next get `-2`, `-3`… The identifier only
 //! depends on the folders of its own minute, so it survives a change of title elsewhere and new
-//! meetings at other times.
+//! recordings at other times.
 //!
-//! [`Identifiers::resolve`] reads what a user or an agent types to name a meeting.
+//! [`Identifiers::resolve`] reads what a user or an agent types to name a recording.
 
 use std::fmt;
 
 use crate::folder::read_folder_name;
 use crate::time::DateTime;
 
-/// The identifier's base for a meeting starting at `start`: `2026-11-20-0939`.
+/// The identifier's base for a recording starting at `start`: `2026-11-20-0939`.
 pub fn base(start: DateTime) -> String {
     format!("{:04}-{:02}-{:02}-{:02}{:02}", start.year, start.month, start.day, start.hour, start.minute)
 }
 
-/// The identifiers of a meetings folder's meetings.
+/// The identifiers of a recordings folder's recordings.
 #[derive(Clone, Debug, Default)]
 pub struct Identifiers {
     /// (identifier, folder name), in the order the folder names were given.
@@ -25,7 +25,7 @@ pub struct Identifiers {
 }
 
 impl Identifiers {
-    /// The identifiers of these meeting folders (as [`crate::MeetingsFolder::names`] gives them);
+    /// The identifiers of these recording folders (as [`crate::RecordingsFolder::names`] gives them);
     /// a name that does not follow the naming rule gets none.
     pub fn new<S: AsRef<str>>(folder_names: impl IntoIterator<Item = S>) -> Identifiers {
         let named: Vec<(String, String)> = folder_names
@@ -45,7 +45,7 @@ impl Identifiers {
         Identifiers { entries }
     }
 
-    /// The identifier of the meeting in this folder.
+    /// The identifier of the recording in this folder.
     pub fn of(&self, folder_name: &str) -> Option<&str> {
         self.entries.iter().find(|(_, n)| n == folder_name).map(|(id, _)| id.as_str())
     }
@@ -55,9 +55,9 @@ impl Identifiers {
         self.entries.iter().map(|(id, n)| (id.as_str(), n.as_str()))
     }
 
-    /// The folder name of the meeting `query` names, in this order: an exact identifier; an
+    /// The folder name of the recording `query` names, in this order: an exact identifier; an
     /// exact folder name; a date (`2026-11-20`) or the start of an identifier that matches a
-    /// single meeting. A path names nothing here: whether it leads into the meetings folder is
+    /// single recording. A path names nothing here: whether it leads into the recordings folder is
     /// for the caller to tell, who reads the disk, and then passes its last component.
     pub fn resolve(&self, query: &str) -> Result<&str, Unresolved> {
         let q = query.trim();
@@ -79,22 +79,22 @@ impl Identifiers {
     }
 }
 
-/// What a user or an agent typed names no meeting, or several.
+/// What a user or an agent typed names no recording, or several.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unresolved {
     pub query: String,
-    /// (identifier, title) of the meetings it could name; empty: none.
+    /// (identifier, title) of the recordings it could name; empty: none.
     pub candidates: Vec<(String, String)>,
 }
 
 impl fmt::Display for Unresolved {
-    /// In English, as the command line speaks (ADR 0006): `meeting not found: "2026-12-01"`, or
+    /// In English, as the command line speaks (ADR 0006): `recording not found: "2026-12-01"`, or
     /// the candidates, one per line: `2026-11-20-0939 · Title`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.candidates.is_empty() {
-            return write!(f, "meeting not found: \"{}\"", self.query);
+            return write!(f, "recording not found: \"{}\"", self.query);
         }
-        write!(f, "several meetings match \"{}\":", self.query)?;
+        write!(f, "several recordings match \"{}\":", self.query)?;
         for (id, title) in &self.candidates {
             write!(f, "\n{id} · {title}")?;
         }

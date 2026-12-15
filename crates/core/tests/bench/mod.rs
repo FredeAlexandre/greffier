@@ -1,4 +1,4 @@
-//! The core's test bench: a meetings folder in a temporary directory, fake adapters fed with
+//! The core's test bench: a recordings folder in a temporary directory, fake adapters fed with
 //! hand-written data, commands, then we look at the state and the files. No test depends on the
 //! core's internal structure.
 
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use greffier_core::adapters::{Adapters, SummarySpeaker, ReviewResult, SummaryResult};
 use greffier_core::fake::{FakeCapture, FakeTrash, FakeClock, FakeResources, FakeAgent, FakeDiarizer, FakeTranscriber};
-use greffier_core::{Command, DateTime, Stage, Event, Greffier, MeetingId, Word, Meeting, Status, SpeakerTurn};
+use greffier_core::{Command, DateTime, Stage, Event, Greffier, RecordingId, Word, Recording, Status, SpeakerTurn};
 
 /// Simulated duration of each stage of the fake adapters, in seconds.
 pub const STAGE_DURATION: f64 = 1.0;
@@ -87,15 +87,15 @@ impl Bench {
         Bench { greffier, folder }
     }
 
-    /// The core on a copy of the sample meetings folder (`tests/fixtures/meetings-folder`).
+    /// The core on a copy of the sample recordings folder (`tests/fixtures/recordings-folder`).
     pub fn on_fixtures() -> Bench {
         let folder = temp_folder();
-        copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meetings-folder"), &folder);
+        copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder"), &folder);
         let greffier = Greffier::open(&folder, adapters());
         Bench { greffier, folder }
     }
 
-    /// Restarts the core on the same meetings folder, as at the app's next launch.
+    /// Restarts the core on the same recordings folder, as at the app's next launch.
     pub fn reopen(&mut self) {
         self.greffier = Greffier::launch(&self.folder, adapters());
     }
@@ -105,10 +105,10 @@ impl Bench {
         self.greffier = Greffier::launch(&self.folder, adapters);
     }
 
-    /// The meeting whose folder has this name.
-    pub fn named_meeting(&self, name: &str) -> &Meeting {
-        let names: Vec<&str> = self.greffier.meetings().iter().map(|r| r.folder_name.as_str()).collect();
-        self.greffier.meetings().iter().find(|r| r.folder_name == name).unwrap_or_else(|| panic!("no meeting « {name} » among {names:?}"))
+    /// The recording whose folder has this name.
+    pub fn named_recording(&self, name: &str) -> &Recording {
+        let names: Vec<&str> = self.greffier.recordings().iter().map(|r| r.folder_name.as_str()).collect();
+        self.greffier.recordings().iter().find(|r| r.folder_name == name).unwrap_or_else(|| panic!("no recording « {name} » among {names:?}"))
     }
 
     pub fn execute(&mut self, command: Command) -> Vec<Event> {
@@ -127,52 +127,52 @@ impl Bench {
     }
 
     /// Advances until `end` is true (at most 60 s), noting the stages gone through.
-    pub fn advance_until(&mut self, id: MeetingId, end: impl Fn(&Status) -> bool) -> Vec<Stage> {
+    pub fn advance_until(&mut self, id: RecordingId, end: impl Fn(&Status) -> bool) -> Vec<Stage> {
         let mut stages = Vec::new();
         for _ in 0..600 {
-            if let Status::Running { stage, .. } = self.meeting(id).status
+            if let Status::Running { stage, .. } = self.recording(id).status
                 && stages.last() != Some(&stage)
             {
                 stages.push(stage);
             }
-            if end(&self.meeting(id).status) {
+            if end(&self.recording(id).status) {
                 return stages;
             }
             self.greffier.advance(0.1);
         }
-        panic!("still {:?} after 60 s", self.meeting(id).status);
+        panic!("still {:?} after 60 s", self.recording(id).status);
     }
 
-    /// Records a meeting of `duration` seconds (fake capture in real time), without processing it.
-    pub fn record(&mut self, duration: f64) -> MeetingId {
+    /// Captures a recording of `duration` seconds (fake capture in real time), without processing it.
+    pub fn record(&mut self, duration: f64) -> RecordingId {
         self.execute(Command::StartCapture);
         self.advance(duration);
         self.finish_capture()
     }
 
-    /// Stops the running capture; returns the recorded meeting.
-    pub fn finish_capture(&mut self) -> MeetingId {
+    /// Stops the running capture; returns the captured recording.
+    pub fn finish_capture(&mut self) -> RecordingId {
         let events = self.execute(Command::StopCapture);
         events
             .iter()
             .find_map(|e| match e {
-                Event::MeetingRecorded(id) => Some(*id),
+                Event::RecordingCaptured(id) => Some(*id),
                 _ => None,
             })
-            .expect("the recorded meeting")
+            .expect("the captured recording")
     }
 
-    /// A meeting recorded and not yet processed.
-    pub fn meeting_to_process(&mut self) -> MeetingId {
+    /// A recording captured and not yet processed.
+    pub fn recording_to_process(&mut self) -> RecordingId {
         self.execute(Command::ChangeSettings(greffier_core::Settings { process_on_stop: false, ..self.greffier.settings().clone() }));
         self.record(5.0)
     }
 
-    pub fn meeting(&self, id: MeetingId) -> &Meeting {
-        self.greffier.meeting(id).expect("known meeting")
+    pub fn recording(&self, id: RecordingId) -> &Recording {
+        self.greffier.recording(id).expect("known recording")
     }
 
-    /// The search cache next to the meetings folder (deleted with it), given to the core as the
+    /// The search cache next to the recordings folder (deleted with it), given to the core as the
     /// app does at launch with the one in its folder.
     pub fn enable_search_cache(&mut self) -> PathBuf {
         let cache = self.folder.with_extension("search");

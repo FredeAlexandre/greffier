@@ -1,9 +1,9 @@
-//! `greffier list`: the meetings, most recent first, one line each:
+//! `greffier list`: the recordings, most recent first, one line each:
 //! `identifier · duration · status · title`.
 
 use greffier_core::playback_timestamp;
 
-use crate::reading::{MeetingJson, Reading};
+use crate::reading::{RecordingJson, Reading};
 use crate::text::{self, Day};
 use crate::{Context, Failure, HELP, args};
 
@@ -28,17 +28,17 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
         .all()
         .into_iter()
         .filter(|e| {
-            let s = e.meeting.start;
+            let s = e.recording.start;
             let day = (s.year, s.month, s.day);
             first.is_none_or(|f| day >= f) && last.is_none_or(|l| day <= l)
         })
         .take(limit.unwrap_or(usize::MAX))
         .collect();
     if a.flag("--json") {
-        return Ok(crate::json(&entries.iter().map(|e| MeetingJson::new(e, &reading.folder)).collect::<Vec<_>>()));
+        return Ok(crate::json(&entries.iter().map(|e| RecordingJson::new(e, &reading.folder)).collect::<Vec<_>>()));
     }
     if entries.is_empty() {
-        return Ok("No meetings.\n".into());
+        return Ok("No recordings.\n".into());
     }
-    Ok(entries.iter().map(|e| format!("{} · {} · {} · {}\n", e.identifier, playback_timestamp(e.meeting.duration), text::status(&e.meeting, e.live.as_ref()), e.meeting.title)).collect())
+    Ok(entries.iter().map(|e| format!("{} · {} · {} · {}\n", e.identifier, playback_timestamp(e.recording.duration), text::status(&e.recording, e.live.as_ref()), e.recording.title)).collect())
 }

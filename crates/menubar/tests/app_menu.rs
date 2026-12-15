@@ -43,7 +43,7 @@ fn quit_stays_active_during_a_capture_so_that_cmd_q_reaches_greffier_which_says_
             _ => None,
         })
     };
-    assert_eq!(active(State::Ready { possible: false, waiting: 0 }, AppChoice::Quit), Some(true), "without a meetings folder yet");
+    assert_eq!(active(State::Ready { possible: false, waiting: 0 }, AppChoice::Quit), Some(true), "without a recordings folder yet");
     // AppKit doesn't run a greyed out item's key equivalent, nor says anything: ⌘Q would do
     // nothing. Greffier refuses it itself, with a toast (the app's tests).
     assert_eq!(active(State::Capturing { duration: 12.0, waiting: 0 }, AppChoice::Quit), Some(true));

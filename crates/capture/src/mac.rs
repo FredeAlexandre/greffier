@@ -198,7 +198,7 @@ impl Shared {
             }
         }
         self.duration.store(writer.duration().to_bits(), Ordering::Relaxed);
-        // The file can no longer be written: stop now, so the user knows during the meeting
+        // The file can no longer be written: stop now, so the user knows during the capture
         // instead of at the end.
         if let Some(f) = writer.failure()
             && !self.broken.load(Ordering::Relaxed)

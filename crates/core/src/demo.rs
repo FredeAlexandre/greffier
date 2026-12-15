@@ -1,13 +1,13 @@
-//! The prototype's fake data, until the meetings folder exists. The shape follows what the
+//! The prototype's fake data, until the recordings folder exists. The shape follows what the
 //! vault's "Réunions" tool produced: SPEAKER_xx speakers with a suggested name, timestamped
 //! utterances, passages to check, timestamped topics, decisions, actions and open questions.
 //!
 //! [`adapters`] plugs in the prototype's fake adapters: a capture with sped-up time, a
-//! transcriber and a diarizer that invent a short meeting, an agent that writes its summary.
+//! transcriber and a diarizer that invent a short recording, an agent that writes its summary.
 
-use crate::adapters::{Adapters, MeetingLevels, SummaryRequest, ResourceState, SummarySpeaker, Resource, ReviewResult, SummaryResult};
+use crate::adapters::{Adapters, RecordingLevels, SummaryRequest, ResourceState, SummarySpeaker, Resource, ReviewResult, SummaryResult};
 use crate::fake::{FakeAudioLevels, FakeCapture, FakeTrash, FakeClock, FakeMp4Muxer, FakeResources, FakeAgent, FakeDiarizer, FakeTranscriber, FakeTrimmer};
-use crate::meeting::{Stage, Speaker, Word, PassageToCheck, Marker, Utterance, Meeting, Status, PassageStatus, SpeakerTurn};
+use crate::recording::{Stage, Speaker, Word, PassageToCheck, Marker, Utterance, Recording, Status, PassageStatus, SpeakerTurn};
 use crate::time::{DateTime, hms};
 use crate::{summary, folder};
 
@@ -134,19 +134,19 @@ fn doubt(excerpt: &str, hypothesis: Option<&str>, relisten: &str) -> PassageToCh
     PassageToCheck { utterance: 0, excerpt: excerpt.into(), hypothesis: hypothesis.map(Into::into), relisten: relisten.into(), status: PassageStatus::Pending }
 }
 
-/// A fully processed meeting.
-fn done_meeting(id: u32, start: DateTime, duration: f64, title: &str) -> Meeting {
-    Meeting {
+/// A fully processed recording.
+fn done_recording(id: u32, start: DateTime, duration: f64, title: &str) -> Recording {
+    Recording {
         title: title.into(),
         status: Status::Done,
         completed_stage: Some(Stage::Summary),
         speaker_count: Some(4),
-        ..Meeting::new(id, folder::folder_name(start, title), start, duration)
+        ..Recording::new(id, folder::folder_name(start, title), start, duration)
     }
 }
 
-/// The release review: the prototype's detailed meeting.
-pub fn release_review(id: u32) -> Meeting {
+/// The release review: the prototype's detailed recording.
+pub fn release_review(id: u32) -> Recording {
     let duration = hms(2, 34, 22);
     let mut demo_speakers = vec![
         sp("SPEAKER_00", "Jérôme", "Khalid l'appelle « Jérôme » à 0:44:00 et 1:41:02. Mène la revue côté métier.", 35.0, false),
@@ -198,14 +198,14 @@ pub fn release_review(id: u32) -> Meeting {
         doubt("une date, Samuel", None, "« Et tu as une date, Samuel, pour la prochaine release ? »"),
     ];
     attach_doubts(&mut utterances, &mut doubts);
-    Meeting {
+    Recording {
         speakers: demo_speakers,
         utterances,
         passages: doubts,
         markers: vec![Marker { instant: hms(1, 58, 45), label: "Ma démo bookmarks".into() }],
         corrections: 147,
-        agent_sessions: crate::meeting::AgentSessions { review: Some("5f0c2a7e-1b9d-4c3e-9a51-2d8e7f60b4c1".into()), summary: Some("a83d91c4-6e2f-4b7a-8c05-f1e94d27a6b3".into()) },
-        ..done_meeting(id, DateTime::new(2026, 11, 20, 9, 39), duration, "Revue de release : permissions, fiscal year, bookmarks")
+        agent_sessions: crate::recording::AgentSessions { review: Some("5f0c2a7e-1b9d-4c3e-9a51-2d8e7f60b4c1".into()), summary: Some("a83d91c4-6e2f-4b7a-8c05-f1e94d27a6b3".into()) },
+        ..done_recording(id, DateTime::new(2026, 11, 20, 9, 39), duration, "Revue de release : permissions, fiscal year, bookmarks")
     }
     .with_summary(RELEASE_SUMMARY)
 }
@@ -218,7 +218,7 @@ pub struct Brief<'a> {
     pub actions: &'a [(&'a str, &'a str)],
 }
 
-/// The speakers of the short meetings: (label, name, justification, hue).
+/// The speakers of the short recordings: (label, name, justification, hue).
 const TEAM: [(&str, &str, &str, f32); 4] = [
     ("SPEAKER_00", "Khalid", "Anime le point et distribue les sujets.", 160.0),
     ("SPEAKER_01", "Alexandre", "Parle de ses tickets en cours.", 255.0),
@@ -226,13 +226,13 @@ const TEAM: [(&str, &str, &str, f32); 4] = [
     ("SPEAKER_03", "Aref", "Produit et data.", 200.0),
 ];
 
-/// The start of each topic of a short meeting.
+/// The start of each topic of a short recording.
 fn topic_starts(b: &Brief, duration: f64) -> Vec<f64> {
     let n = b.topics.len().max(1) as f64;
     (0..b.topics.len()).map(|i| 1.0 + duration * i as f64 / n).collect()
 }
 
-/// The utterances of a short meeting: one per topic, woven with filler utterances.
+/// The utterances of a short recording: one per topic, woven with filler utterances.
 fn generic_utterances(b: &Brief, duration: f64, seed: u64) -> Vec<Utterance> {
     let starts = topic_starts(b, duration);
     let keys: Vec<Utterance> = b
@@ -245,18 +245,18 @@ fn generic_utterances(b: &Brief, duration: f64, seed: u64) -> Vec<Utterance> {
     weave(keys, duration, &[0.35, 0.25, 0.25, 0.15], seed)
 }
 
-/// A short, generic meeting (daily, product sync), fully processed.
-pub fn generic(id: u32, start: DateTime, duration: f64, b: &Brief, seed: u64) -> Meeting {
-    Meeting {
+/// A short, generic recording (daily, product sync), fully processed.
+pub fn generic(id: u32, start: DateTime, duration: f64, b: &Brief, seed: u64) -> Recording {
+    Recording {
         speakers: TEAM.iter().map(|(l, n, j, h)| sp(l, n, j, *h, true)).collect(),
         utterances: generic_utterances(b, duration, seed),
         corrections: 30 + (seed % 40) as u32,
-        ..done_meeting(id, start, duration, b.title)
+        ..done_recording(id, start, duration, b.title)
     }
     .with_summary(brief_markdown(b, duration, &topic_starts(b, duration)))
 }
 
-/// The summary the agent would write for a short meeting, in the summary prompt's format.
+/// The summary the agent would write for a short recording, in the summary prompt's format.
 fn brief_markdown(b: &Brief, duration: f64, starts: &[f64]) -> String {
     let ts = |t: f64| {
         let t = t as u64;
@@ -284,13 +284,13 @@ fn brief_markdown(b: &Brief, duration: f64, starts: &[f64]) -> String {
     md
 }
 
-/// A meeting recorded but not processed yet.
-pub fn to_process(id: u32, start: DateTime, duration: f64) -> Meeting {
-    Meeting::new(id, folder::folder_name(start, "Réunion"), start, duration)
+/// A recording captured but not processed yet.
+pub fn to_process(id: u32, start: DateTime, duration: f64) -> Recording {
+    Recording::new(id, folder::folder_name(start, "Réunion"), start, duration)
 }
 
-/// What the fake adapters invent for any new meeting.
-pub const NEW_MEETING: Brief = Brief {
+/// What the fake adapters invent for any new recording.
+pub const NEW_RECORDING: Brief = Brief {
     title: "Point produit : maquettes bookmarks, staging",
     brief: "Alexandre a montré les trois maquettes des bookmarks. La version allégée est retenue pour les bêta-testeurs. Pablo signale que staging sera indisponible mardi matin. Aref veut revoir la colonne labels dans l'Explore.",
     topics: &[
@@ -302,8 +302,8 @@ pub const NEW_MEETING: Brief = Brief {
     actions: &[("Alexandre", "Envoyer la version allégée aux bêta-testeurs"), ("Aref", "Spécifier le tri par label dans l'Explore"), ("Pablo", "Prévenir l'équipe de la coupure de staging")],
 };
 
-/// The prototype's meetings, most recent first.
-pub fn meetings() -> Vec<Meeting> {
+/// The prototype's recordings, most recent first.
+pub fn recordings() -> Vec<Recording> {
     let m = |h, mi| hms(h, mi, 0);
     let on_day = |day, h, mi| DateTime::new(2026, 11, day, h, mi);
     let mut v = vec![to_process(1, on_day(21, 11, 2), m(0, 38)), release_review(2)];
@@ -379,11 +379,11 @@ pub fn meetings() -> Vec<Meeting> {
     v
 }
 
-/// Two years of older meetings for the bounded sidebar's scenes (issue #84), most recent first,
+/// Two years of older recordings for the bounded sidebar's scenes (issue #84), most recent first,
 /// from id 1000: a daily on every weekday and a review on Mondays, from 2024-11-22 to 2026-11-08
-/// (the day before [`meetings`] start), with a brief only. One failed (to review whatever its
+/// (the day before [`recordings`] start), with a brief only. One failed (to review whatever its
 /// date), one with a passage to check (it stays in « Plus tôt »), one pinned.
-pub fn history() -> Vec<Meeting> {
+pub fn history() -> Vec<Recording> {
     const TITLES: [&str; 8] = [
         "Daily : tickets de la semaine",
         "Daily : Explore et colonnes",
@@ -404,7 +404,7 @@ pub fn history() -> Vec<Meeting> {
         }
         let mut add = |start: DateTime, title: &str, duration: f64| {
             let id = 1000 + v.len() as u32;
-            let mut m = Meeting::new(id, format!("{} - {title}", start.timestamp()), start, duration);
+            let mut m = Recording::new(id, format!("{} - {title}", start.timestamp()), start, duration);
             m.title = title.into();
             m.status = Status::Done;
             m.completed_stage = Some(Stage::Summary);
@@ -416,7 +416,7 @@ pub fn history() -> Vec<Meeting> {
         }
         add(DateTime { hour: 9, minute: 30, ..d }, TITLES[day.rem_euclid(TITLES.len() as i64) as usize], hms(0, 20 + (day.rem_euclid(25)) as u32, 0));
     }
-    let on = |v: &mut Vec<Meeting>, y: i32, m: u8, d: u8| -> usize { v.iter().position(|x| (x.start.year, x.start.month, x.start.day) == (y, m, d)).expect("a weekday") };
+    let on = |v: &mut Vec<Recording>, y: i32, m: u8, d: u8| -> usize { v.iter().position(|x| (x.start.year, x.start.month, x.start.day) == (y, m, d)).expect("a weekday") };
     let i = on(&mut v, 2026, 3, 4);
     v[i].status = Status::Failed { stage: Stage::Review, message: "La CLI claude a échoué.".into() };
     v[i].completed_stage = Some(Stage::Transcription);
@@ -428,12 +428,12 @@ pub fn history() -> Vec<Meeting> {
     v
 }
 
-/// The words and speaker turns of a new invented meeting: each utterance of [`NEW_MEETING`]
+/// The words and speaker turns of a new invented recording: each utterance of [`NEW_RECORDING`]
 /// becomes contiguous words and a speaker turn.
 fn new_transcription(duration: f64, seed: u64) -> (Vec<Word>, Vec<SpeakerTurn>) {
     let mut words = Vec::new();
     let mut turns = Vec::new();
-    for r in generic_utterances(&NEW_MEETING, duration, seed) {
+    for r in generic_utterances(&NEW_RECORDING, duration, seed) {
         let pieces: Vec<&str> = r.text.split(' ').collect();
         let n = pieces.len() as f64;
         let a = |i: usize| r.start + (r.end - r.start) * i as f64 / n;
@@ -453,7 +453,7 @@ fn new_transcription(duration: f64, seed: u64) -> (Vec<Word>, Vec<SpeakerTurn>) 
 }
 
 /// The fake agent's summary: the current summary when it is redone, otherwise that of
-/// [`NEW_MEETING`].
+/// [`NEW_RECORDING`].
 fn invented_summary(d: &SummaryRequest) -> Result<(String, SummaryResult), String> {
     let session = Some("session-fictive".to_string());
     if let Some(md) = &d.current_summary {
@@ -465,7 +465,7 @@ fn invented_summary(d: &SummaryRequest) -> Result<(String, SummaryResult), Strin
         let result = SummaryResult { session, title: d.title.clone(), brief: summary::brief(md), actions: summary::actions(md).into_iter().take(3).collect(), speakers };
         return Ok((md.clone(), result));
     }
-    let b = &NEW_MEETING;
+    let b = &NEW_RECORDING;
     let md = brief_markdown(b, d.duration, &topic_starts(b, d.duration));
     let result = SummaryResult {
         session,
@@ -479,7 +479,7 @@ fn invented_summary(d: &SummaryRequest) -> Result<(String, SummaryResult), Strin
 
 /// The prototype's fake adapters.
 pub fn adapters() -> Adapters {
-    // The transcriber and the diarizer invent the same meeting: same seed, call after call.
+    // The transcriber and the diarizer invent the same recording: same seed, call after call.
     let (mut seed_t, mut seed_s) = (100, 100);
     Adapters {
         capture: Box::new(FakeCapture::new(CAPTURE_SPEED, 60.0)),
@@ -505,7 +505,7 @@ pub fn adapters() -> Adapters {
 
 /// The Mac-audio levels of a media of `duration` seconds whose call ends at `end`: a
 /// conversation (1.5 s of voice, 0.5 s of pause), then digital silence.
-pub fn mac_audio_levels(duration: f64, end: f64) -> MeetingLevels {
+pub fn mac_audio_levels(duration: f64, end: f64) -> RecordingLevels {
     let window = crate::trim::LEVEL_WINDOW;
     let levels = (0..(duration / window).round() as usize)
         .map(|i| {
@@ -513,7 +513,7 @@ pub fn mac_audio_levels(duration: f64, end: f64) -> MeetingLevels {
             if t >= end { -120.0 } else if t % 2.0 < 1.5 { -24.0 } else { -65.0 }
         })
         .collect();
-    MeetingLevels { window, mac_audio: levels, microphone: Vec::new() }
+    RecordingLevels { window, mac_audio: levels, microphone: Vec::new() }
 }
 
 fn resource(name: &str, detail: &str, state: ResourceState, size: u64, total: u64, stages: &[Stage]) -> Resource {

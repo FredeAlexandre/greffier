@@ -1,12 +1,12 @@
-//! A meeting and everything derived from it: speakers, utterances, passages to check, markers,
+//! A recording and everything derived from it: speakers, utterances, passages to check, markers,
 //! summary, and its status in processing. Only the core modifies them; the interface reads them.
 
 use crate::adapters::{LexiconAddition, SpeakerChange, ConfidentCorrection, CorrectedPassage};
 use crate::folder::Role;
 use crate::time::DateTime;
 
-/// A meeting's id in the core, stable while the app runs.
-pub type MeetingId = u32;
+/// A recording's id in the core, stable while the app runs.
+pub type RecordingId = u32;
 
 /// A link in the processing chain, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -45,7 +45,7 @@ impl Stage {
     }
 }
 
-/// Where a meeting stands.
+/// Where a recording stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Capturing,
@@ -83,7 +83,7 @@ pub struct Word {
     pub end: f64,
     pub text: String,
     pub confidence: f32,
-    /// The index of its speaker in [`Meeting::speakers`], once attributed (the transcriber
+    /// The index of its speaker in [`Recording::speakers`], once attributed (the transcriber
     /// returns words without a speaker).
     pub speaker: Option<usize>,
 }
@@ -144,12 +144,12 @@ pub const HUES: [f32; 8] = [160.0, 255.0, 320.0, 200.0, 35.0, 80.0, 120.0, 280.0
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Utterance {
-    /// Index in `Meeting::speakers` (before merging: see `Meeting::displayed_speaker`).
+    /// Index in `Recording::speakers` (before merging: see `Recording::displayed_speaker`).
     pub speaker: usize,
     pub start: f64,
     pub end: f64,
     pub text: String,
-    /// This utterance's passages to check (indexes in `Meeting::passages`, in order).
+    /// This utterance's passages to check (indexes in `Recording::passages`, in order).
     pub passages: Vec<usize>,
 }
 
@@ -242,16 +242,16 @@ pub struct ManualCorrection {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-/// The agent sessions of the meeting's review and summary, kept to resume them.
+/// The agent sessions of the recording's review and summary, kept to resume them.
 pub struct AgentSessions {
     pub review: Option<String>,
     pub summary: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Meeting {
-    pub id: MeetingId,
-    /// The name of the meeting's folder in the meetings folder.
+pub struct Recording {
+    pub id: RecordingId,
+    /// The name of the recording's folder in the recordings folder.
     pub folder_name: String,
     pub start: DateTime,
     pub duration: f64,
@@ -281,7 +281,7 @@ pub struct Meeting {
     pub brief: String,
     pub key_actions: Vec<String>,
     pub agent_sessions: AgentSessions,
-    /// The summary is ready and the meeting has not been opened yet.
+    /// The summary is ready and the recording has not been opened yet.
     pub is_new: bool,
     /// Pinned by the user: listed first in the sidebar (« Épinglées »). The sheet's
     /// `epinglee: true`; absent, not pinned.
@@ -290,10 +290,10 @@ pub struct Meeting {
     pub files: Vec<Role>,
 }
 
-impl Meeting {
-    /// An empty meeting, to process.
-    pub fn new(id: MeetingId, folder_name: String, start: DateTime, duration: f64) -> Meeting {
-        Meeting {
+impl Recording {
+    /// An empty recording, to process.
+    pub fn new(id: RecordingId, folder_name: String, start: DateTime, duration: f64) -> Recording {
+        Recording {
             id,
             folder_name,
             start,
@@ -331,13 +331,13 @@ impl Meeting {
         self.summary = md;
     }
 
-    /// Builds an already processed meeting (sample data, fixtures).
-    pub fn with_summary(mut self, md: impl Into<String>) -> Meeting {
+    /// Builds an already processed recording (sample data, fixtures).
+    pub fn with_summary(mut self, md: impl Into<String>) -> Recording {
         self.set_summary(md.into());
         self
     }
 
-    /// Whether `stage` can be redone ([`crate::Command::Redo`]): the meeting is neither in the
+    /// Whether `stage` can be redone ([`crate::Command::Redo`]): the recording is neither in the
     /// queue nor capturing, and the previous stages are done.
     pub fn can_redo(&self, stage: Stage) -> bool {
         !self.status.in_queue() && self.status != Status::Capturing && stage.previous().is_none_or(|p| self.completed_stage >= Some(p))
@@ -384,7 +384,7 @@ impl Meeting {
     /// both by label. Files written before these were kept have neither: a merged speaker then has
     /// no name of its own, and the remaining voice keeps the name it bears.
     pub(crate) fn restore_merged_names<'a>(&mut self, own: impl IntoIterator<Item = (&'a String, &'a String)>, lent: impl IntoIterator<Item = (&'a String, &'a String)>) {
-        let index = |r: &Meeting, e: &str| r.speakers.iter().position(|l| l.label == e);
+        let index = |r: &Recording, e: &str| r.speakers.iter().position(|l| l.label == e);
         for l in &mut self.speakers {
             l.name_lent_by = None;
             if l.merged_into.is_some() {
@@ -483,17 +483,17 @@ impl Meeting {
         if total > 0.0 { own / total } else { 0.0 }
     }
 
-    /// Estimated processing time remaining, in seconds, for a meeting in the queue. About 2 min
-    /// per 10 min of meeting, plus 45 s of loading (models, agent), split according to the
-    /// stages' weights: a 30 s meeting takes under a minute, an hour about 13 min.
+    /// Estimated processing time remaining, in seconds, for a recording in the queue. About 2 min
+    /// per 10 min of recording, plus 45 s of loading (models, agent), split according to the
+    /// stages' weights: a 30 s recording takes under a minute, an hour about 13 min.
     pub fn estimated_time_remaining(&self) -> Option<f64> {
-        let (from_meeting, progress) = match &self.status {
+        let (from_stage, progress) = match &self.status {
             Status::Running { stage, progress } => (*stage, *progress),
             Status::Pending(stage) => (*stage, 0.0),
             _ => return None,
         };
         let total: f64 = Stage::ALL.iter().map(|e| e.weight()).sum();
-        let rest: f64 = Stage::ALL.iter().filter(|e| **e >= from_meeting).map(|e| e.weight()).sum::<f64>() - progress * from_meeting.weight();
+        let rest: f64 = Stage::ALL.iter().filter(|e| **e >= from_stage).map(|e| e.weight()).sum::<f64>() - progress * from_stage.weight();
         Some(rest / total * (self.duration / 600.0 * 120.0 + 45.0))
     }
 }

@@ -142,7 +142,7 @@ fn info_plist(version: &str) -> String {
 
 /// Screen and system audio capture have no entitlement: only the macOS permission counts. The
 /// microphone, though, is silently denied by the hardened runtime without this one. No sandbox:
-/// Greffier runs whisper, uv and the `claude` CLI, and writes into the meetings folder.
+/// Greffier runs whisper, uv and the `claude` CLI, and writes into the recordings folder.
 fn write_entitlements(path: &Path) -> Result<()> {
     Ok(std::fs::write(path, plist(&[("com.apple.security.device.audio-input", Value::True)]))?)
 }

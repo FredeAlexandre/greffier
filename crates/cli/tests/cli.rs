@@ -1,15 +1,15 @@
-//! The command line's reading side, end to end on a temporary meetings folder: the core's
-//! sample meetings (`crates/core/tests/fixtures/meetings-folder`) plus meetings written by the
+//! The command line's reading side, end to end on a temporary recordings folder: the core's
+//! sample recordings (`crates/core/tests/fixtures/recordings-folder`) plus recordings written by the
 //! core in other states (failed, in the queue, interrupted, two in the same minute).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use greffier_cli::{Context, Live, LiveSource};
-use greffier_core::{DateTime, Meeting, MeetingsFolder, Stage, Status, folder::folder_name};
+use greffier_core::{DateTime, Recording, RecordingsFolder, Stage, Status, folder::folder_name};
 use serde_json::Value;
 
-/// A temporary meetings folder, deleted at the end.
+/// A temporary recordings folder, deleted at the end.
 struct Folder(PathBuf);
 
 impl Drop for Folder {
@@ -34,22 +34,22 @@ fn copy_to(from: &Path, to: &Path) {
     }
 }
 
-/// Writes a meeting with only its sheet (and an empty transcription once a stage is done).
+/// Writes a recording with only its sheet (and an empty transcription once a stage is done).
 fn write(folder: &Path, start: DateTime, title: &str, duration: f64, status: Status, done: Option<Stage>) {
-    let mut m = Meeting::new(0, folder_name(start, title), start, duration);
+    let mut m = Recording::new(0, folder_name(start, title), start, duration);
     m.title = title.into();
     m.status = status;
     m.completed_stage = done;
-    MeetingsFolder::new(folder).write(&m).expect("written");
+    RecordingsFolder::new(folder).write(&m).expect("written");
 }
 
-/// The sample meetings, plus:
+/// The sample recordings, plus:
 /// - 2026-11-22 08h00 « Démo »: recording interrupted, 10 min;
 /// - 2026-11-21 09h39 « Point d'équipe »: review failed, 45 min;
 /// - 2026-11-21 09h39 « Rétro »: in the queue for the transcription, 30 min.
-fn meetings() -> Folder {
+fn recordings() -> Folder {
     let f = temp_folder();
-    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder"), &f.0);
+    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder"), &f.0);
     write(&f.0, DateTime::new(2026, 11, 22, 8, 0), "Démo", 600.0, Status::CaptureInterrupted, None);
     write(&f.0, DateTime::new(2026, 11, 21, 9, 39), "Point d'équipe", 2700.0, Status::Failed { stage: Stage::Review, message: "La CLI claude a échoué.".into() }, Some(Stage::Transcription));
     write(&f.0, DateTime::new(2026, 11, 21, 9, 39), "Rétro", 1800.0, Status::Pending(Stage::Transcription), None);
@@ -79,7 +79,7 @@ fn run_in(cx: &Context, args: &[&str]) -> Output {
 }
 
 fn greffier(folder: &Folder, args: &[&str]) -> Output {
-    run_in(&Context { meetings_folder: Some(folder.0.clone()), app_folder: None, live: None, process: None }, args)
+    run_in(&Context { recordings_folder: Some(folder.0.clone()), app_folder: None, live: None, process: None }, args)
 }
 
 // --- Dispatch, help, usage ---
@@ -97,7 +97,7 @@ fn words_are_for_the_command_line_and_options_for_the_window() {
 
 #[test]
 fn help_lists_the_commands_that_work() {
-    let f = meetings();
+    let f = recordings();
     for args in [&["help"][..], &["--help"], &["-h"], &["list", "--help"]] {
         let o = greffier(&f, args);
         assert_eq!(o.code, 0);
@@ -111,14 +111,14 @@ fn help_lists_the_commands_that_work() {
 
 #[test]
 fn usage_errors_exit_with_2() {
-    let f = meetings();
+    let f = recordings();
     for (args, message) in [
         (&["list", "--frobnicate"][..], "unknown option: --frobnicate"),
         (&["list", "extra"], "extra argument: \"extra\""),
         (&["list", "--limit"], "--limit needs a value"),
         (&["list", "--limit", "zero"], "--limit needs a number"),
         (&["list", "--date", "20/11/2026"], "invalid date: \"20/11/2026\" (YYYY-MM-DD or YYYY-MM)"),
-        (&["show"], "missing the meeting"),
+        (&["show"], "missing the recording"),
         (&["show", "2026-11-20", "--summary", "--sheet"], "one view at a time: --summary or --sheet"),
         (&["show", "2026-11-20", "--bilan"], "unknown option: --bilan"),
         (&["show", "2026-11-20", "--from", "0:10"], "--from and --to go with --transcription or --passages"),
@@ -136,20 +136,20 @@ fn usage_errors_exit_with_2() {
 }
 
 #[test]
-fn without_a_meetings_folder_it_says_how_to_choose_one() {
-    let o = run_in(&Context { meetings_folder: None, app_folder: None, live: None, process: None }, &["list"]);
+fn without_a_recordings_folder_it_says_how_to_choose_one() {
+    let o = run_in(&Context { recordings_folder: None, app_folder: None, live: None, process: None }, &["list"]);
     assert_eq!(o.code, 1);
-    assert_eq!(o.err, "greffier: no meetings folder: open Greffier once to choose one, or set GREFFIER_FOLDER.\n");
-    let o = run_in(&Context { meetings_folder: Some(PathBuf::from("/nulle/part")), app_folder: None, live: None, process: None }, &["list"]);
+    assert_eq!(o.err, "greffier: no recordings folder: open Greffier once to choose one, or set GREFFIER_FOLDER.\n");
+    let o = run_in(&Context { recordings_folder: Some(PathBuf::from("/nulle/part")), app_folder: None, live: None, process: None }, &["list"]);
     assert_eq!(o.code, 1);
-    assert_eq!(o.err, "greffier: meetings folder not found: /nulle/part\n");
+    assert_eq!(o.err, "greffier: recordings folder not found: /nulle/part\n");
 }
 
 // --- list ---
 
 #[test]
-fn list_gives_one_line_per_meeting_most_recent_first() {
-    let f = meetings();
+fn list_gives_one_line_per_recording_most_recent_first() {
+    let f = recordings();
     let o = greffier(&f, &["list"]);
     assert_eq!(o.code, 0, "{}", o.err);
     assert!(o.err.is_empty());
@@ -166,7 +166,7 @@ fn list_gives_one_line_per_meeting_most_recent_first() {
 
 #[test]
 fn list_filters_by_date_and_limits() {
-    let f = meetings();
+    let f = recordings();
     let ids = |args: &[&str]| -> Vec<String> {
         let o = greffier(&f, args);
         assert_eq!(o.code, 0, "{}", o.err);
@@ -177,12 +177,12 @@ fn list_filters_by_date_and_limits() {
     assert_eq!(ids(&["list", "--since", "2026-11-20", "--until", "2026-11-21"]), ["2026-11-21-0939-2", "2026-11-21-0939", "2026-11-20-1000"]);
     assert_eq!(ids(&["list", "--limit=2"]).len(), 2);
     assert_eq!(ids(&["list", "--since", "2026-11-22", "--limit", "5"]), ["2026-11-22-0800"]);
-    assert_eq!(greffier(&f, &["list", "--date", "2025-01-01"]).out, "No meetings.\n");
+    assert_eq!(greffier(&f, &["list", "--date", "2025-01-01"]).out, "No recordings.\n");
 }
 
 #[test]
 fn list_in_json_uses_the_glossary_s_english_terms() {
-    let f = meetings();
+    let f = recordings();
     let v = greffier(&f, &["list", "--json"]).json();
     let all = v.as_array().expect("an array");
     assert_eq!(all.len(), 6);
@@ -215,7 +215,7 @@ fn list_in_json_uses_the_glossary_s_english_terms() {
 
 #[test]
 fn show_gives_a_header_then_an_outline_of_the_summary() {
-    let f = meetings();
+    let f = recordings();
     for name in ["2026-11-20-1000", RELEASE, &f.0.join(RELEASE).to_string_lossy(), "2026-11-20"] {
         let o = greffier(&f, &["show", name]);
         assert_eq!(o.code, 0, "{name}: {}", o.err);
@@ -239,24 +239,24 @@ fn show_gives_a_header_then_an_outline_of_the_summary() {
 }
 
 #[test]
-fn a_path_names_a_meeting_only_inside_the_meetings_folder() {
-    let f = meetings();
+fn a_path_names_a_recording_only_inside_the_recordings_folder() {
+    let f = recordings();
     let o = greffier(&f, &["show", &format!("{}/", f.0.join(RELEASE).display()), "--sheet"]);
     assert_eq!(o.code, 0, "{}", o.err);
     // Through another path to the same folder.
     let o = greffier(&f, &["show", &f.0.join("Divers/..").join(RELEASE).to_string_lossy(), "--sheet"]);
     assert_eq!(o.code, 0, "{}", o.err);
-    // The same folder name elsewhere: another meetings folder's meeting, or a copy.
+    // The same folder name elsewhere: another recordings folder's recording, or a copy.
     let elsewhere = temp_folder();
     let path = elsewhere.0.join(RELEASE);
     let o = greffier(&f, &["show", &path.to_string_lossy()]);
     assert_eq!(o.code, 1);
-    assert_eq!(o.err, format!("greffier: meeting not found: \"{}\" (not in the meetings folder {})\n", path.display(), f.0.canonicalize().unwrap().display()));
+    assert_eq!(o.err, format!("greffier: recording not found: \"{}\" (not in the recordings folder {})\n", path.display(), f.0.canonicalize().unwrap().display()));
 }
 
 #[test]
 fn the_outline_says_when_there_is_no_decision() {
-    let f = meetings();
+    let f = recordings();
     let file = f.0.join(RELEASE).join(format!("{RELEASE} - bilan.md"));
     let summary = std::fs::read_to_string(&file).unwrap().replace("- (0:00:02) Release lundi si la recette passe vendredi.", "- Aucune décision.");
     std::fs::write(&file, summary).unwrap();
@@ -266,7 +266,7 @@ fn the_outline_says_when_there_is_no_decision() {
 
 #[test]
 fn the_outline_counts_the_actions_as_check_action_numbers_them() {
-    let f = meetings();
+    let f = recordings();
     let file = f.0.join(RELEASE).join(format!("{RELEASE} - bilan.md"));
     // A checkbox outside the Actions section: `--actions` and `check-action` number it too.
     let summary = std::fs::read_to_string(&file).unwrap().replace("## Questions ouvertes\n\n- Aucune.", "## Questions ouvertes\n\n- [ ] Qui prévient le support ?");
@@ -278,8 +278,8 @@ fn the_outline_counts_the_actions_as_check_action_numbers_them() {
 }
 
 #[test]
-fn show_without_a_summary_says_where_the_meeting_stands() {
-    let f = meetings();
+fn show_without_a_summary_says_where_the_recording_stands() {
+    let f = recordings();
     let o = greffier(&f, &["show", "2026-11-21-0939"]);
     assert_eq!(o.code, 0, "{}", o.err);
     assert_eq!(
@@ -296,23 +296,23 @@ fn show_without_a_summary_says_where_the_meeting_stands() {
 }
 
 #[test]
-fn an_unknown_or_ambiguous_meeting_fails_with_the_candidates() {
-    let f = meetings();
+fn an_unknown_or_ambiguous_recording_fails_with_the_candidates() {
+    let f = recordings();
     let o = greffier(&f, &["show", "2026-12-01"]);
-    assert_eq!((o.code, o.err.as_str()), (1, "greffier: meeting not found: \"2026-12-01\"\n"));
+    assert_eq!((o.code, o.err.as_str()), (1, "greffier: recording not found: \"2026-12-01\"\n"));
     let o = greffier(&f, &["show", "2026-11-21"]);
     assert_eq!(o.code, 1);
-    assert_eq!(o.err, "greffier: several meetings match \"2026-11-21\":\n2026-11-21-0939-2 · Rétro\n2026-11-21-0939 · Point d'équipe\n");
+    assert_eq!(o.err, "greffier: several recordings match \"2026-11-21\":\n2026-11-21-0939-2 · Rétro\n2026-11-21-0939 · Point d'équipe\n");
     assert!(o.out.is_empty());
 }
 
-/// Two meetings on 2026-11-23 whose titles have a colon (a dash in the folder name), one of
+/// Two recordings on 2026-11-23 whose titles have a colon (a dash in the folder name), one of
 /// them with two speakers proposed under the same name.
 fn colons() -> Folder {
     use greffier_core::{Speaker, Utterance};
     let f = temp_folder();
     let start = DateTime::new(2026, 11, 23, 9, 32);
-    let mut m = Meeting::new(0, folder_name(start, "Revue : permissions"), start, 60.0);
+    let mut m = Recording::new(0, folder_name(start, "Revue : permissions"), start, 60.0);
     m.title = "Revue : permissions".into();
     m.completed_stage = Some(Stage::Transcription);
     m.speakers = (0..3).map(|i| Speaker::new(Speaker::numbered_label(i), 0.0)).collect();
@@ -320,23 +320,23 @@ fn colons() -> Folder {
     m.speakers[1].proposal = Some("Jérôme".into());
     m.speakers[2].name = Some("Alexandre".into());
     m.utterances = (0..3).map(|i| Utterance { speaker: i, start: i as f64 * 10.0, end: i as f64 * 10.0 + 5.0, text: "Oui.".into(), passages: vec![] }).collect();
-    MeetingsFolder::new(&f.0).write(&m).expect("written");
+    RecordingsFolder::new(&f.0).write(&m).expect("written");
     write(&f.0, DateTime::new(2026, 11, 23, 14, 0), "Démo : bookmarks", 600.0, Status::ToProcess, None);
     f
 }
 
 #[test]
-fn meetings_are_shown_with_their_titles_and_speakers_told_apart() {
+fn recordings_are_shown_with_their_titles_and_speakers_told_apart() {
     let f = colons();
     let o = greffier(&f, &["show", "2026-11-23"]);
-    assert_eq!(o.err, "greffier: several meetings match \"2026-11-23\":\n2026-11-23-1400 · Démo : bookmarks\n2026-11-23-0932 · Revue : permissions\n", "the sheet's titles, as in list");
+    assert_eq!(o.err, "greffier: several recordings match \"2026-11-23\":\n2026-11-23-1400 · Démo : bookmarks\n2026-11-23-0932 · Revue : permissions\n", "the sheet's titles, as in list");
     let o = greffier(&f, &["show", "2026-11-23-0932"]);
     assert!(o.out.contains("\nSpeakers: Jérôme ? (SPEAKER_00), Jérôme ? (SPEAKER_01), Alexandre\n"), "{}", o.out);
 }
 
 #[test]
 fn show_summary_and_sheet_give_the_files() {
-    let f = meetings();
+    let f = recordings();
     let o = greffier(&f, &["show", "2026-11-20-1000", "--summary"]);
     assert_eq!(o.out, std::fs::read_to_string(f.0.join(RELEASE).join(format!("{RELEASE} - bilan.md"))).unwrap());
     let o = greffier(&f, &["show", "--sheet", "2026-11-20-1000"]);
@@ -349,7 +349,7 @@ fn show_summary_and_sheet_give_the_files() {
 
 #[test]
 fn the_summary_is_shown_without_its_front_matter() {
-    let f = meetings();
+    let f = recordings();
     let file = f.0.join(RELEASE).join(format!("{RELEASE} - bilan.md"));
     let summary = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("---\ntype: bilan\n---\n\n{summary}")).unwrap();
@@ -359,7 +359,7 @@ fn the_summary_is_shown_without_its_front_matter() {
 
 #[test]
 fn show_transcription_uses_the_displayed_names() {
-    let f = meetings();
+    let f = recordings();
     let o = greffier(&f, &["show", "2026-11-20-1000", "--transcription"]);
     assert_eq!(
         o.out,
@@ -377,7 +377,7 @@ fn show_transcription_uses_the_displayed_names() {
 
 #[test]
 fn show_transcription_in_json() {
-    let f = meetings();
+    let f = recordings();
     let v = greffier(&f, &["show", "2026-11-20-1000", "--transcription", "--json", "--from", "2.5"]).json();
     assert_eq!(v["identifier"], "2026-11-20-1000");
     let r = v["utterances"].as_array().unwrap();
@@ -393,7 +393,7 @@ fn show_transcription_in_json() {
 
 #[test]
 fn show_speakers_actions_and_passages() {
-    let f = meetings();
+    let f = recordings();
     let o = greffier(&f, &["show", "2026-11-20-1000", "--speakers"]);
     assert_eq!(
         o.out,
@@ -411,7 +411,7 @@ fn show_speakers_actions_and_passages() {
 
 #[test]
 fn show_views_in_json() {
-    let f = meetings();
+    let f = recordings();
     let v = greffier(&f, &["show", "2026-11-20-1000", "--json"]).json();
     assert_eq!(v["identifier"], "2026-11-20-1000");
     assert_eq!(v["status"], "done");
@@ -458,8 +458,8 @@ fn show_views_in_json() {
 // --- status ---
 
 #[test]
-fn status_lists_the_meetings_that_are_not_done() {
-    let f = meetings();
+fn status_lists_the_recordings_that_are_not_done() {
+    let f = recordings();
     let o = greffier(&f, &["status"]);
     assert_eq!(o.code, 0, "{}", o.err);
     assert_eq!(
@@ -473,12 +473,12 @@ fn status_lists_the_meetings_that_are_not_done() {
     let empty = temp_folder();
     assert_eq!(greffier(&empty, &["status"]).out, "Nothing in progress.\n");
     assert_eq!(greffier(&empty, &["status", "--json"]).out, "[]\n");
-    assert_eq!(greffier(&empty, &["list"]).out, "No meetings.\n");
+    assert_eq!(greffier(&empty, &["list"]).out, "No recordings.\n");
 }
 
 #[test]
-fn status_of_a_meeting() {
-    let f = meetings();
+fn status_of_a_recording() {
+    let f = recordings();
     let o = greffier(&f, &["status", "2026-11-21-0939"]);
     assert_eq!(o.out, "2026-11-21-0939 · Point d'équipe\nStatus: failed: Review\nCompleted stage: Transcription\nError: La CLI claude a échoué.\n");
     let o = greffier(&f, &["status", "2026-11-20-1000"]);
@@ -508,8 +508,8 @@ impl LiveSource for Queue {
 
 #[test]
 fn live_data_from_the_process_takes_over_the_disk() {
-    let f = meetings();
-    let cx = Context { meetings_folder: Some(f.0.clone()), app_folder: None, live: Some(Box::new(Queue)), process: None };
+    let f = recordings();
+    let cx = Context { recordings_folder: Some(f.0.clone()), app_folder: None, live: Some(Box::new(Queue)), process: None };
     let o = run_in(&cx, &["status"]);
     assert!(o.out.starts_with("2026-11-19-1530 · Transcription 40 % · 7 min · Réunion\n2026-11-21-0939-2 · 2nd in queue · 15 min · Rétro\n"), "{}", o.out);
     let v = run_in(&cx, &["status", "2026-11-19", "--json"]).json();
@@ -537,7 +537,7 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 
 #[test]
 fn reading_writes_nothing() {
-    let f = meetings();
+    let f = recordings();
     let before = snapshot(&f.0);
     for args in [
         &["list"][..],

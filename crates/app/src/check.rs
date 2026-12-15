@@ -6,18 +6,18 @@
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Progress, TextArea};
 
-use greffier_core::{Command, Rejection, Meeting, PassageStatus, Resolution};
+use greffier_core::{Command, Rejection, Recording, PassageStatus, Resolution};
 
-use crate::meeting::{speaker_name, utterance_text};
+use crate::recording::{speaker_name, utterance_text};
 use crate::ui::{self, card, dot, eyebrow, glyph, muted, tnum, ts_chip};
 use crate::{App, Page, Tab, Toast};
 
 /// What is being corrected by hand.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Target {
-    /// A passage to check (index into `Meeting::passages`): the correction settles it.
+    /// A passage to check (index into `Recording::passages`): the correction settles it.
     Passage(usize),
-    /// An utterance's text (index into `Meeting::utterances`).
+    /// An utterance's text (index into `Recording::utterances`).
     Utterance(usize),
 }
 
@@ -30,15 +30,15 @@ pub struct Correction {
 
 /// The passage selected with the keyboard: `s.doubt` if it is still pending, otherwise the next
 /// pending one (or the first).
-pub fn selected(s: &App, m: &Meeting) -> Option<usize> {
+pub fn selected(s: &App, m: &Recording) -> Option<usize> {
     let pending = |i: &usize| m.passages[*i].status == PassageStatus::Pending;
     (s.doubt..m.passages.len()).find(pending).or_else(|| (0..m.passages.len()).find(pending))
 }
 
-/// The correction in progress is visible: its tab is open on its meeting's page.
+/// The correction in progress is visible: its tab is open on its recording's page.
 pub fn correction_shown(s: &App) -> bool {
     let Some(c) = &s.correction else { return false };
-    let Some(m) = s.meeting() else { return false };
+    let Some(m) = s.recording() else { return false };
     match c.target {
         Target::Passage(i) => s.tab == Tab::Doubts && m.passages.get(i).is_some_and(|p| p.status == PassageStatus::Pending),
         Target::Utterance(i) => s.tab == Tab::Transcript && i < m.utterances.len(),
@@ -46,9 +46,9 @@ pub fn correction_shown(s: &App) -> bool {
 }
 
 impl App {
-    fn meeting_id(&self) -> Option<greffier_core::MeetingId> {
+    fn recording_id(&self) -> Option<greffier_core::RecordingId> {
         match self.page {
-            Page::Meeting(id) => Some(id),
+            Page::Recording(id) => Some(id),
             _ => None,
         }
     }
@@ -63,15 +63,15 @@ impl App {
         };
         match &mut self.correction {
             Some(c) => c.error = Some(message),
-            None => self.toast = Some(Toast { text: format!("Impossible : {message}"), meeting: None, until: self.clock + 6.0, error: true }),
+            None => self.toast = Some(Toast { text: format!("Impossible : {message}"), recording: None, until: self.clock + 6.0, error: true }),
         }
         false
     }
 
     pub fn resolve_doubt(&mut self, passage: usize, resolution: Resolution) {
-        let Some(meeting) = self.meeting_id() else { return };
+        let Some(recording) = self.recording_id() else { return };
         let reopen = resolution == Resolution::Reopen;
-        if self.correct(Command::Resolve { meeting, passage, resolution }) {
+        if self.correct(Command::Resolve { recording, passage, resolution }) {
             self.correction = None;
             // Stay on a reopened passage; otherwise the selection moves to the next pending one.
             self.doubt = if reopen { passage } else { passage + 1 };
@@ -80,14 +80,14 @@ impl App {
 
     /// Plays the passage's excerpt (the relistened one) and stops at its end.
     pub fn listen_doubt(&mut self, passage: usize) {
-        let Some(window) = self.meeting().and_then(|m| m.excerpt_to_listen(passage)) else { return };
+        let Some(window) = self.recording().and_then(|m| m.excerpt_to_listen(passage)) else { return };
         self.doubt = passage;
         self.seek_and_play(window.0);
         self.listen_until = Some(window.1);
     }
 
     pub fn start_correction(&mut self, target: Target) {
-        let Some(m) = self.meeting() else { return };
+        let Some(m) = self.recording() else { return };
         let (text, all) = match target {
             Target::Passage(i) => {
                 let Some(p) = m.passages.get(i) else { return };
@@ -109,12 +109,12 @@ impl App {
     }
 
     pub fn submit_correction(&mut self) {
-        let (Some(meeting), Some(c)) = (self.meeting_id(), &self.correction) else { return };
+        let (Some(recording), Some(c)) = (self.recording_id(), &self.correction) else { return };
         let text = c.edit.text.trim().to_string();
         match c.target {
             Target::Passage(passage) => self.resolve_doubt(passage, Resolution::Correct(text)),
             Target::Utterance(utterance) => {
-                if self.correct(Command::CorrectUtterance { meeting, utterance, text }) {
+                if self.correct(Command::CorrectUtterance { recording, utterance, text }) {
                     self.correction = None;
                 }
             }
@@ -127,20 +127,20 @@ impl App {
 
     /// Moves to the next (`+1`) or previous (`-1`) pending passage.
     fn step_doubt(&mut self, delta: isize, tx: &mut Tx) {
-        let Some(m) = self.meeting() else { return };
+        let Some(m) = self.recording() else { return };
         let Some(cur) = selected(self, m) else { return };
         let pending: Vec<usize> = (0..m.passages.len()).filter(|&i| m.passages[i].status == PassageStatus::Pending).collect();
         let at = pending.iter().position(|&i| i == cur).unwrap_or(0) as isize;
         let next = pending[(at + delta).clamp(0, pending.len() as isize - 1) as usize];
         self.doubt = next;
-        tx.scroll_center_in("meeting", format!("dc{next}"));
+        tx.scroll_center_in("recording", format!("dc{next}"));
     }
 }
 
 /// The « À vérifier » tab's keys: ↑ ↓ (or K J) from one passage to another, E listen,
 /// A accept the hypothesis, G keep the original, C correct.
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(cur) = s.meeting().and_then(|m| selected(s, m)) else { return false };
+    let Some(cur) = s.recording().and_then(|m| selected(s, m)) else { return false };
     let letter = |c: &str| matches!(&ev.key, Key::Text(t) if t.eq_ignore_ascii_case(c));
     match &ev.key {
         Key::Down => s.step_doubt(1, tx),
@@ -149,7 +149,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         _ if letter("k") => s.step_doubt(-1, tx),
         _ if letter("e") => s.listen_doubt(cur),
         _ if letter("a") => {
-            if s.meeting().is_some_and(|m| m.passages[cur].hypothesis.is_some()) {
+            if s.recording().is_some_and(|m| m.passages[cur].hypothesis.is_some()) {
                 s.resolve_doubt(cur, Resolution::AcceptHypothesis);
             }
         }
@@ -201,7 +201,7 @@ pub fn editor(s: &App, k: &Kit, key: &str) -> El {
 
 /// The « À vérifier » tab: the remaining count, then each passage with its utterance, the agent's
 /// hypothesis and the relisten.
-pub fn tab(s: &App, m: &Meeting, k: &Kit) -> El {
+pub fn tab(s: &App, m: &Recording, k: &Kit) -> El {
     let total = m.passages.len();
     let left = m.pending_passages();
     let header = match left {

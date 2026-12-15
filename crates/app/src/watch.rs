@@ -1,4 +1,4 @@
-//! Watching the meetings folder: macOS (FSEvents) reports that a file changed, we wake the UI,
+//! Watching the recordings folder: macOS (FSEvents) reports that a file changed, we wake the UI,
 //! and its `poll` asks the core to reread the folder (`Greffier::rescan_folder`). Only the core
 //! decides what really changed: Greffier's own writes reload nothing.
 
@@ -50,13 +50,13 @@ mod tests {
     #[test]
     fn a_file_modified_in_the_folder_wakes_the_ui() {
         let folder = std::env::temp_dir().join(format!("greffier-watch-{}", std::process::id()));
-        let meeting = folder.join("2026-11-20 10h00 - Revue");
-        std::fs::create_dir_all(&meeting).unwrap();
+        let recording = folder.join("2026-11-20 10h00 - Revue");
+        std::fs::create_dir_all(&recording).unwrap();
         let wakes = Arc::new(AtomicU32::new(0));
         let counter = wakes.clone();
         let watch = FolderWatch::new(&folder, Arc::new(move || _ = counter.fetch_add(1, Ordering::SeqCst))).unwrap();
         std::thread::sleep(Duration::from_millis(200));
-        std::fs::write(meeting.join("2026-11-20 10h00 - Revue - bilan.md"), "## En bref\n").unwrap();
+        std::fs::write(recording.join("2026-11-20 10h00 - Revue - bilan.md"), "## En bref\n").unwrap();
 
         let start = Instant::now();
         while wakes.load(Ordering::SeqCst) == 0 && start.elapsed() < Duration::from_secs(10) {

@@ -12,25 +12,25 @@ use std::rc::Rc;
 use bench::{Bench, word, turn};
 use greffier_core::folder::Import;
 use greffier_core::fake::{FakeDiarizer, FakeTranscriber};
-use greffier_core::{Command, DateTime, Stage, Event, MeetingId, Word, Meeting, Role, Status, SpeakerTurn};
+use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Word, Recording, Role, Status, SpeakerTurn};
 
 fn video() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meetings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4")
 }
 
-fn import_media(bench: &mut Bench) -> MeetingId {
+fn import_media(bench: &mut Bench) -> RecordingId {
     let import = Import { media: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), find_end: true };
     let ev = bench.execute(Command::Import(import));
-    ev.iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(*id) } else { None }).expect("imported meeting")
+    ev.iter().find_map(|e| if let Event::RecordingImported(id) = e { Some(*id) } else { None }).expect("imported recording")
 }
 
-fn process_transcription(bench: &mut Bench, id: MeetingId) {
+fn process_transcription(bench: &mut Bench, id: RecordingId) {
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| matches!(s, Status::Running { stage: Stage::Review, .. } | Status::Failed { .. } | Status::Done));
 }
 
-/// Transcribes these words with these speaker turns and returns the meeting.
-fn transcribe(words: Vec<Word>, turns: Vec<SpeakerTurn>) -> (Bench, MeetingId) {
+/// Transcribes these words with these speaker turns and returns the recording.
+fn transcribe(words: Vec<Word>, turns: Vec<SpeakerTurn>) -> (Bench, RecordingId) {
     let mut a = bench::adapters();
     a.transcriber = Box::new(FakeTranscriber::fixed(1.0, words));
     a.diarizer = Box::new(FakeDiarizer::fixed(1.0, turns));
@@ -41,12 +41,12 @@ fn transcribe(words: Vec<Word>, turns: Vec<SpeakerTurn>) -> (Bench, MeetingId) {
 }
 
 /// The speaker label of each word.
-fn word_speakers(r: &Meeting) -> Vec<String> {
+fn word_speakers(r: &Recording) -> Vec<String> {
     r.words.iter().map(|m| m.speaker.map_or("?".into(), |i| r.speakers[i].label.clone())).collect()
 }
 
 /// « SPEAKER_00 : text » for each utterance.
-fn utterances(r: &Meeting) -> Vec<String> {
+fn utterances(r: &Recording) -> Vec<String> {
     r.utterances.iter().map(|x| format!("{} : {}", r.speakers[x.speaker].label, x.text)).collect()
 }
 
@@ -55,8 +55,8 @@ fn sentence(start: f64, text: &str) -> Vec<Word> {
     text.split(' ').enumerate().map(|(i, t)| word(start + 0.4 * i as f64, start + 0.4 * (i + 1) as f64, t)).collect()
 }
 
-fn file(bench: &Bench, id: MeetingId, role: Role) -> String {
-    let r = bench.meeting(id);
+fn file(bench: &Bench, id: RecordingId, role: Role) -> String {
+    let r = bench.recording(id);
     bench.read(&bench.greffier.folder().file(&r.folder_name, role))
 }
 
@@ -74,7 +74,7 @@ fn speaker_count_given_before_processing_is_kept_in_the_sheet_and_passed_to_the_
     let mut bench = Bench::with(a);
     let id = import_media(&mut bench);
 
-    bench.execute(Command::SpeakerCount { meeting: id, number: Some(3) });
+    bench.execute(Command::SpeakerCount { recording: id, number: Some(3) });
     assert!(file(&bench, id, Role::Sheet).contains("nombre_de_locuteurs: 3\n"), "{}", file(&bench, id, Role::Sheet));
     process_transcription(&mut bench, id);
     assert_eq!(*seen.borrow(), [Some(3)]);
@@ -84,10 +84,10 @@ fn speaker_count_given_before_processing_is_kept_in_the_sheet_and_passed_to_the_
 fn speaker_count_is_read_back_on_next_launch() {
     let mut bench = Bench::new();
     let id = import_media(&mut bench);
-    bench.execute(Command::SpeakerCount { meeting: id, number: Some(4) });
-    let name = bench.meeting(id).folder_name.clone();
+    bench.execute(Command::SpeakerCount { recording: id, number: Some(4) });
+    let name = bench.recording(id).folder_name.clone();
     bench.reopen();
-    assert_eq!(bench.named_meeting(&name).speaker_count, Some(4));
+    assert_eq!(bench.named_recording(&name).speaker_count, Some(4));
 }
 
 #[test]
@@ -101,8 +101,8 @@ fn left_on_auto_detect_the_diarizer_finds_the_speaker_count_itself() {
     }));
     let mut bench = Bench::with(a);
     let id = import_media(&mut bench);
-    bench.execute(Command::SpeakerCount { meeting: id, number: Some(3) });
-    bench.execute(Command::SpeakerCount { meeting: id, number: None });
+    bench.execute(Command::SpeakerCount { recording: id, number: Some(3) });
+    bench.execute(Command::SpeakerCount { recording: id, number: None });
     assert!(!file(&bench, id, Role::Sheet).contains("nombre_de_locuteurs"), "{}", file(&bench, id, Role::Sheet));
     process_transcription(&mut bench, id);
     assert_eq!(*seen.borrow(), [None]);
@@ -120,11 +120,11 @@ fn transcription_and_diarization_run_in_parallel() {
     bench.execute(Command::Process(id));
     // Both last 3 s: in parallel, the stage lasts 3 s, not 6.
     bench.advance(1.5);
-    let p = bench.meeting(id).status.progress();
+    let p = bench.recording(id).status.progress();
     assert!((p - 0.5).abs() < 0.05, "{p}");
     bench.advance(1.7);
-    assert!(matches!(bench.meeting(id).status, Status::Running { stage: Stage::Review, .. }), "{:?}", bench.meeting(id).status);
-    assert_eq!(bench.meeting(id).utterances.len(), 2);
+    assert!(matches!(bench.recording(id).status, Status::Running { stage: Stage::Review, .. }), "{:?}", bench.recording(id).status);
+    assert_eq!(bench.recording(id).utterances.len(), 2);
 }
 
 // --- Assignment ----------------------------------------------------------------------------
@@ -137,7 +137,7 @@ fn words_are_shifted_by_0_2_s_before_looking_up_the_speaker() {
     let words = vec![word(0.0, 0.5, "Oui."), word(1.0, 1.4, "Non."), word(1.4, 1.8, "Si."), word(1.8, 2.2, "Voilà.")];
     let turns = vec![turn(0.0, 1.25, "SPEAKER_A"), turn(1.25, 3.0, "SPEAKER_B")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(word_speakers(bench.meeting(id)), ["SPEAKER_00", "SPEAKER_01", "SPEAKER_01", "SPEAKER_01"]);
+    assert_eq!(word_speakers(bench.recording(id)), ["SPEAKER_00", "SPEAKER_01", "SPEAKER_01", "SPEAKER_01"]);
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_word_stretched_over_silence_counts_only_for_its_first_moments() {
     let words = vec![word(0.0, 0.5, "Alors."), word(1.0, 5.0, "Bon."), word(5.0, 5.4, "Ensuite."), word(5.4, 5.8, "Fini.")];
     let turns = vec![turn(0.0, 1.6, "SPEAKER_A"), turn(1.6, 6.0, "SPEAKER_B")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(word_speakers(bench.meeting(id)), ["SPEAKER_00", "SPEAKER_00", "SPEAKER_01", "SPEAKER_01"]);
+    assert_eq!(word_speakers(bench.recording(id)), ["SPEAKER_00", "SPEAKER_00", "SPEAKER_01", "SPEAKER_01"]);
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn without_an_overlapping_turn_a_word_goes_to_the_nearest_turn_within_a_second_e
     ];
     let turns = vec![turn(0.0, 1.0, "SPEAKER_A"), turn(3.0, 4.0, "SPEAKER_B"), turn(9.0, 10.0, "SPEAKER_A")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(word_speakers(bench.meeting(id)), ["SPEAKER_00", "SPEAKER_01", "SPEAKER_01"]);
+    assert_eq!(word_speakers(bench.recording(id)), ["SPEAKER_00", "SPEAKER_01", "SPEAKER_01"]);
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn an_interruption_of_at_most_two_words_without_sentence_end_is_returned_to_the_
     let words = sentence(0.0, "Je pense que oui sans aucun doute.");
     let turns = vec![turn(0.0, 1.0, "SPEAKER_A"), turn(1.0, 1.8, "SPEAKER_B"), turn(1.8, 5.0, "SPEAKER_A")];
     let (bench, id) = transcribe(words, turns);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     assert_eq!(utterances(r), ["SPEAKER_00 : Je pense que oui sans aucun doute."]);
     assert_eq!(r.speakers.len(), 2, "the speaker stays detected");
 }
@@ -181,14 +181,14 @@ fn an_interruption_ending_a_sentence_or_of_three_words_is_not_returned() {
     words.extend(sentence(1.2, "Alors on y va."));
     let turns = vec![turn(0.0, 1.0, "SPEAKER_A"), turn(1.0, 1.4, "SPEAKER_B"), turn(1.4, 5.0, "SPEAKER_A")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : Tu viens.", "SPEAKER_01 : D'accord.", "SPEAKER_00 : Alors on y va."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : Tu viens.", "SPEAKER_01 : D'accord.", "SPEAKER_00 : Alors on y va."]);
 
     // Three words: not an interruption (neither given back nor snapped: no sentence end nearby).
     let words = sentence(0.0, "Alors nous allons voir tout cela ensemble cette semaine");
     let turns = vec![turn(0.0, 1.0, "SPEAKER_A"), turn(1.0, 2.2, "SPEAKER_B"), turn(2.2, 6.0, "SPEAKER_A")];
     let (bench, id) = transcribe(words, turns);
     let expected = ["SPEAKER_00", "SPEAKER_00", "SPEAKER_01", "SPEAKER_01", "SPEAKER_01", "SPEAKER_00", "SPEAKER_00", "SPEAKER_00", "SPEAKER_00"];
-    assert_eq!(word_speakers(bench.meeting(id)), expected);
+    assert_eq!(word_speakers(bench.recording(id)), expected);
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn punctuation_marks_do_not_count_toward_the_two_words_of_an_interruption() {
     let words = vec![word(0.0, 0.4, "On"), word(0.4, 0.8, "voit"), word(0.8, 1.2, "bien"), word(1.2, 1.3, ","), word(1.3, 1.7, "là"), word(1.7, 2.1, "le"), word(2.1, 2.5, "souci.")];
     let turns = vec![turn(0.0, 1.0, "SPEAKER_A"), turn(1.0, 1.9, "SPEAKER_B"), turn(1.9, 5.0, "SPEAKER_A")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : On voit bien , là le souci."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : On voit bien , là le souci."]);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_speaker_change_just_after_a_sentence_end_is_moved_back_to_it() {
     words.extend(sentence(1.6, "Alors on regarde demain."));
     let turns = vec![turn(0.0, 2.6, "SPEAKER_A"), turn(2.6, 5.0, "SPEAKER_B")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : Bon, voilà le plan.", "SPEAKER_01 : Alors on regarde demain."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : Bon, voilà le plan.", "SPEAKER_01 : Alors on regarde demain."]);
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn a_speaker_change_just_before_a_sentence_end_is_pushed_to_it() {
     words.extend(sentence(3.2, "Merci Bérénice."));
     let turns = vec![turn(0.0, 2.9, "SPEAKER_A"), turn(2.9, 5.0, "SPEAKER_B")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : Bonjour tout le monde on commence la réunion.", "SPEAKER_01 : Merci Bérénice."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : Bonjour tout le monde on commence la réunion.", "SPEAKER_01 : Merci Bérénice."]);
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn when_a_sentence_end_is_in_reach_on_both_sides_snapping_goes_backward() {
     words.extend(sentence(1.2, "voit. Rien de plus."));
     let turns = vec![turn(0.0, 1.3, "SPEAKER_A"), turn(1.3, 5.0, "SPEAKER_B")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : Bon.", "SPEAKER_01 : Alors on voit. Rien de plus."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : Bon.", "SPEAKER_01 : Alors on voit. Rien de plus."]);
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn an_interruption_counts_even_if_the_previous_sentence_just_ended() {
     words.extend(sentence(1.6, "on continue demain."));
     let turns = vec![turn(0.0, 0.9, "SPEAKER_A"), turn(0.9, 1.7, "SPEAKER_B"), turn(1.7, 5.0, "SPEAKER_A")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : C'est fini. Euh bon on continue demain."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : C'est fini. Euh bon on continue demain."]);
 }
 
 #[test]
@@ -255,14 +255,14 @@ fn snapping_does_not_go_beyond_three_words() {
     let turns = vec![turn(0.0, 2.2, "SPEAKER_A"), turn(2.2, 5.0, "SPEAKER_B")];
     let (bench, id) = transcribe(words, turns);
     // Forward snapping within 3 words: « ça plus tard. » ends the sentence, it goes back to SPEAKER_A.
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : Voilà. Alors nous allons voir ça plus tard."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : Voilà. Alors nous allons voir ça plus tard."]);
 
     let mut words = sentence(0.0, "Voilà.");
     words.extend(sentence(0.4, "Alors nous allons voir"));
     words.extend(sentence(2.0, "ça bien plus tard."));
     let turns = vec![turn(0.0, 2.2, "SPEAKER_A"), turn(2.2, 5.0, "SPEAKER_B")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : Voilà. Alors nous allons voir", "SPEAKER_01 : ça bien plus tard."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : Voilà. Alors nous allons voir", "SPEAKER_01 : ça bien plus tard."]);
 }
 
 // --- Speakers, utterances, files -----------------------------------------------------------
@@ -273,7 +273,7 @@ fn speakers_are_numbered_by_first_word_order_and_turns_follow() {
     let words = vec![word(0.0, 0.4, "Salut."), word(2.0, 2.4, "Bonjour."), word(4.0, 4.4, "Coucou.")];
     let turns = vec![turn(0.0, 1.0, "SPEAKER_02"), turn(2.0, 3.0, "SPEAKER_00"), turn(4.0, 5.0, "SPEAKER_01"), turn(8.0, 9.0, "SPEAKER_03")];
     let (bench, id) = transcribe(words, turns);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     let labels: Vec<&str> = r.speakers.iter().map(|l| l.label.as_str()).collect();
     // A speaker without words stays detected, after the others.
     assert_eq!(labels, ["SPEAKER_00", "SPEAKER_01", "SPEAKER_02", "SPEAKER_03"]);
@@ -289,7 +289,7 @@ fn a_new_utterance_starts_at_each_speaker_change() {
     words.extend(sentence(2.4, "Parfait."));
     let turns = vec![turn(0.0, 1.3, "SPEAKER_A"), turn(1.3, 2.5, "SPEAKER_B"), turn(2.5, 3.2, "SPEAKER_A")];
     let (bench, id) = transcribe(words, turns);
-    assert_eq!(utterances(bench.meeting(id)), ["SPEAKER_00 : On démarre ?", "SPEAKER_01 : Oui, allons-y.", "SPEAKER_00 : Parfait."]);
+    assert_eq!(utterances(bench.recording(id)), ["SPEAKER_00 : On démarre ?", "SPEAKER_01 : Oui, allons-y.", "SPEAKER_00 : Parfait."]);
 }
 
 #[test]
@@ -310,9 +310,9 @@ fn readable_and_structured_transcriptions_contain_speakers_turns_and_each_word_s
     assert!(md.contains("[0:00:01] SPEAKER_01 : Oui, allons-y."), "{md}");
 
     // Read back as is at the next launch.
-    let name = bench.meeting(id).folder_name.clone();
+    let name = bench.recording(id).folder_name.clone();
     bench.reopen();
-    let r = bench.named_meeting(&name);
+    let r = bench.named_recording(&name);
     assert_eq!(word_speakers(r), ["SPEAKER_00", "SPEAKER_00", "SPEAKER_00", "SPEAKER_01", "SPEAKER_01"]);
     assert_eq!(r.turns.len(), 2);
 }

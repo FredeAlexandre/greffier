@@ -19,7 +19,7 @@ use std::rc::Rc;
 use sha2::{Digest, Sha256};
 
 use crate::adapters::{TaskProgress, ResourceState, Resource, Resources, BoxedTask};
-use crate::meeting::Stage;
+use crate::recording::Stage;
 
 pub use crate::settings::app_folder;
 

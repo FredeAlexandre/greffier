@@ -262,7 +262,7 @@ fn a_capture_cut_without_stopping_stays_readable() {
     let streams = probe["streams"].as_array().expect("streams");
     let kinds: Vec<&str> = streams.iter().filter_map(|s| s["codec_type"].as_str()).collect();
     assert_eq!(kinds, ["video", "audio", "audio", "audio"], "{streams:#?}");
-    // What the app reads to show the meeting's length: everything up to the last complete
+    // What the app reads to show the recording's length: everything up to the last complete
     // fragment.
     let duration = greffier_core::folder::mp4_duration(&file).expect("the core reads the cut file's duration");
     eprintln!("{duration:.2} s kept of {SECONDS} s recorded (fragments of {FRAGMENT_INTERVAL} s)");
@@ -300,7 +300,7 @@ fn the_mac_stays_awake_while_capturing_and_processing_then_no_longer() {
     assert_released(capturing.reason);
 
     greffier.execute(CoreCommand::StopCapture).expect("stop");
-    let processing = greffier.keep_mac_awake().expect("the Mac stays awake while the meeting is processed");
+    let processing = greffier.keep_mac_awake().expect("the Mac stays awake while the recording is processed");
     assert!(!processing.screen, "the display may turn off while processing");
     let held = KeepAwake::new(processing.reason, processing.screen).expect("assertion");
     assert_eq!(assertions(processing.reason), ["PreventUserIdleSystemSleep"], "pmset -g assertions:\n{}", pmset());

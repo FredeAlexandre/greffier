@@ -17,7 +17,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use greffier_core::adapters::{AudioLevels, BoxedTask, LevelsRequest, MeetingLevels, Task, TaskProgress};
+use greffier_core::adapters::{AudioLevels, BoxedTask, LevelsRequest, RecordingLevels, Task, TaskProgress};
 use greffier_core::trim::LEVEL_WINDOW;
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -198,7 +198,7 @@ pub struct MacAudioLevels;
 struct State {
     /// The share read of each track.
     progress: [f64; 2],
-    result: Option<Result<Option<MeetingLevels>, String>>,
+    result: Option<Result<Option<RecordingLevels>, String>>,
 }
 
 struct Reading {
@@ -206,8 +206,8 @@ struct Reading {
     stop: Arc<AtomicBool>,
 }
 
-impl Task<Option<MeetingLevels>> for Reading {
-    fn poll(&mut self, _: f64) -> TaskProgress<Option<MeetingLevels>> {
+impl Task<Option<RecordingLevels>> for Reading {
+    fn poll(&mut self, _: f64) -> TaskProgress<Option<RecordingLevels>> {
         let mut e = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match e.result.take() {
             Some(Ok(levels)) => TaskProgress::Done(levels),
@@ -223,23 +223,23 @@ impl Task<Option<MeetingLevels>> for Reading {
 
 /// Both tracks' levels: the Mac audio's, and the microphone's (empty if it cannot be read: the
 /// Mac audio alone still tells the end).
-pub fn meeting_levels(media: &Path, stop: &AtomicBool, progress: &(dyn Fn(usize, f64) + Sync)) -> Result<Option<MeetingLevels>, String> {
+pub fn recording_levels(media: &Path, stop: &AtomicBool, progress: &(dyn Fn(usize, f64) + Sync)) -> Result<Option<RecordingLevels>, String> {
     std::thread::scope(|scope| {
         let microphone = std::thread::Builder::new().name("microphone-levels".into()).spawn_scoped(scope, || track_levels(media, MICROPHONE_TRACK, stop, &mut |p| progress(1, p)));
         let mac_audio = track_levels(media, MAC_AUDIO_TRACK, stop, &mut |p| progress(0, p));
         let microphone = microphone.ok().and_then(|h| h.join().ok()).and_then(Result::ok).flatten().unwrap_or_default();
-        Ok(mac_audio?.map(|mac_audio| MeetingLevels { window: LEVEL_WINDOW, mac_audio, microphone }))
+        Ok(mac_audio?.map(|mac_audio| RecordingLevels { window: LEVEL_WINDOW, mac_audio, microphone }))
     })
 }
 
 impl AudioLevels for MacAudioLevels {
-    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<MeetingLevels>> {
+    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<RecordingLevels>> {
         let state = Arc::new(Mutex::new(State::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (e, a) = (state.clone(), stop.clone());
         let spawned = std::thread::Builder::new().name("audio-levels".into()).spawn(move || {
             let progress = |i: usize, p: f64| e.lock().unwrap_or_else(|e| e.into_inner()).progress[i] = p.clamp(0.0, 1.0);
-            let r = meeting_levels(&request.media, &a, &progress);
+            let r = recording_levels(&request.media, &a, &progress);
             e.lock().unwrap_or_else(|e| e.into_inner()).result = Some(r);
         });
         if let Err(err) = spawned {

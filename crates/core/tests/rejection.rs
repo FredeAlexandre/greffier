@@ -26,27 +26,27 @@ fn both(r: &Rejection) -> (String, String) {
 #[test]
 fn a_refusal_keeps_the_ui_french_and_gives_the_command_line_english() {
     let mut bench = Bench::on_fixtures();
-    let id = bench.named_meeting(RELEASE).id;
+    let id = bench.named_recording(RELEASE).id;
     let r = refusal(&mut bench, Command::Process(id));
-    assert_eq!(both(&r), ("la réunion ne peut pas être traitée (Done)".into(), "the meeting is already processed".into()));
-    let r = refusal(&mut bench, Command::ChangeTitle { meeting: id, title: "  ".into() });
+    assert_eq!(both(&r), ("l'enregistrement ne peut pas être traité (Done)".into(), "the recording is already processed".into()));
+    let r = refusal(&mut bench, Command::ChangeTitle { recording: id, title: "  ".into() });
     assert_eq!(both(&r), ("le titre est vide".into(), "the title is empty".into()));
     let r = refusal(&mut bench, Command::StopProcessing(id));
-    assert_eq!(both(&r), ("la réunion n'est pas en traitement".into(), "the meeting is not being processed".into()));
-    let r = refusal(&mut bench, Command::NameSpeaker { meeting: id, speaker: 0, name: " ".into() });
+    assert_eq!(both(&r), ("l'enregistrement n'est pas en traitement".into(), "the recording is not being processed".into()));
+    let r = refusal(&mut bench, Command::NameSpeaker { recording: id, speaker: 0, name: " ".into() });
     assert_eq!(both(&r), ("le nom est vide".into(), "the name is empty".into()));
-    let r = refusal(&mut bench, Command::SplitSpeaker { meeting: id, speaker: 0 });
+    let r = refusal(&mut bench, Command::SplitSpeaker { recording: id, speaker: 0 });
     assert_eq!(both(&r), ("ce locuteur n'est pas fusionné".into(), "this speaker is not merged".into()));
-    let r = refusal(&mut bench, Command::MergeSpeakers { meeting: id, speaker: 0, into: 0 });
+    let r = refusal(&mut bench, Command::MergeSpeakers { recording: id, speaker: 0, into: 0 });
     assert_eq!(both(&r), ("ces deux locuteurs sont déjà la même voix".into(), "these two speakers are already the same voice".into()));
-    let r = refusal(&mut bench, Command::CheckAction { meeting: id, action: 99, done: true });
+    let r = refusal(&mut bench, Command::CheckAction { recording: id, action: 99, done: true });
     assert_eq!(both(&r), ("action inconnue".into(), "unknown action".into()));
-    let r = refusal(&mut bench, Command::CorrectUtterance { meeting: id, utterance: 0, text: "".into() });
+    let r = refusal(&mut bench, Command::CorrectUtterance { recording: id, utterance: 0, text: "".into() });
     assert_eq!(both(&r), ("une réplique ne peut pas être vide".into(), "an utterance cannot be empty".into()));
-    let r = refusal(&mut bench, Command::Resolve { meeting: id, passage: 99, resolution: Resolution::KeepOriginal });
+    let r = refusal(&mut bench, Command::Resolve { recording: id, passage: 99, resolution: Resolution::KeepOriginal });
     assert_eq!(both(&r), ("passage inconnu".into(), "unknown passage".into()));
     let r = refusal(&mut bench, Command::Process(999));
-    assert_eq!(both(&r), ("réunion inconnue (999)".into(), "unknown meeting (999)".into()));
+    assert_eq!(both(&r), ("enregistrement inconnu (999)".into(), "unknown recording (999)".into()));
 }
 
 #[test]
@@ -54,7 +54,7 @@ fn a_refusing_trash_is_said_in_both_languages_with_its_own_message() {
     let trash = FakeTrash::new().broken("Le volume est en lecture seule.");
     let mut bench = Bench::on_fixtures();
     bench.greffier = greffier_core::Greffier::open(&bench.folder, Adapters { trash: Box::new(trash.clone()), ..bench::adapters() });
-    let id = bench.named_meeting(RELEASE).id;
+    let id = bench.named_recording(RELEASE).id;
     let r = refusal(&mut bench, Command::Delete(id));
     assert_eq!(
         both(&r),
@@ -78,10 +78,10 @@ fn an_import_proposal_is_refused_in_both_languages() {
         )
     );
     let r = bench.greffier.propose_import(&[]).unwrap_err();
-    assert_eq!(both(&r), ("Il faut un média (vidéo ou audio) pour importer une réunion.".into(), "A medium (video or audio) is needed to import a meeting.".into()));
+    assert_eq!(both(&r), ("Il faut un média (vidéo ou audio) pour importer un enregistrement.".into(), "A medium (video or audio) is needed to import a recording.".into()));
 }
 
-/// Every reason, with a path, a detail and a text from the meeting that carry no French.
+/// Every reason, with a path, a detail and a text from the recording that carry no French.
 fn every_reason() -> Vec<Reason> {
     let p = || PathBuf::from("/m/a.vtt");
     let detail = || "No such file or directory (os error 2)".to_string();
@@ -125,7 +125,7 @@ fn every_reason() -> Vec<Reason> {
         Reason::EmptyCorrection,
         Reason::CorrectedByHand("ship it".into()),
         Reason::Trash { folder_name: "2026-11-20 10h00 - Review".into(), detail: detail() },
-        Reason::Failed { what: Operation::CreateMeetingFolder, detail: detail() },
+        Reason::Failed { what: Operation::CreateRecordingFolder, detail: detail() },
         Reason::Failed { what: Operation::StartCapture, detail: detail() },
         Reason::Failed { what: Operation::CheckAction(Path::new("/m/b.md").to_path_buf()), detail: detail() },
         Reason::BeingProcessed,

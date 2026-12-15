@@ -33,7 +33,7 @@ file formats, not its note structure, not its tools. We only take its experience
 | Stage | Today in the vault | What changes with Greffier |
 |---|---|---|
 | Record | Raycast shortcut → `record-meeting` drives OBS (screen, Mac audio, microphone; H.264 MP4, 3 audio tracks). | Native capture, without OBS or Raycast. |
-| Give the speaker count | `personnes` field of the sheet. | Field in the meeting before processing. |
+| Give the speaker count | `personnes` field of the sheet. | Field in the recording before processing. |
 | Transcribe | Meta Bind button → `reunion traiter --fond`: ffmpeg, whisper.cpp large-v3 and pyannote in parallel, attribution of words to speakers. | Same pipeline, bundled; nothing installed in the user's environment. |
 | Review | `claude -p` in two passes with relistening of doubtful passages; the lexicon grows. | Identical, through the `claude` CLI. |
 | Summary | `claude -p` with `prompt-summary.md`; the agent writes the summary itself. | Identical. |
@@ -53,14 +53,14 @@ exist in the summary); ==highlighted== passages to find in a long file.
 - **An AI agent** (secondary user): reads summaries and transcriptions on the machine to prepare a
   task. The files must be readable and explicit outside the app.
 
-## Files of a meeting
+## Files of a recording
 
 The files are the source of truth ([ADR 0001](adr/0001-open-files-in-a-meetings-folder.md)). Each
-meeting is a folder of the **meetings folder**; each file repeats the date and the title, so it can
+recording is a folder of the **recordings folder**; each file repeats the date and the title, so it can
 be shared on its own without being renamed:
 
 ```
-<meetings folder>/
+<recordings folder>/
 └── 2026-11-19 09h32 - Revue de release/
     ├── 2026-11-19 09h32 - Revue de release - réunion.md
     ├── 2026-11-19 09h32 - Revue de release - bilan.md
@@ -75,14 +75,14 @@ be shared on its own without being renamed:
 | `bilan.md` (the summary) | the Claude agent | The summary, never rewritten by Greffier. |
 | `transcription.md` | Greffier | Timestamped utterances with the speakers' **names**; passages to check marked. |
 | `transcription.json` | Greffier | Words, timestamps, confidences, speakers, raw transcription from before the review, review log, passages to check. |
-| `enregistrement.mp4` (the recording) | Greffier | H.264 video and 3 audio tracks (mix, microphone only, Mac audio only). |
+| `enregistrement.mp4` (the **media**) | Greffier | H.264 video and 3 audio tracks (mix, microphone only, Mac audio only). |
 
 - Before the summary, the title is "Réunion". When the title changes, Greffier renames the folder
   and all its files and updates the links between them; forbidden characters become dashes.
-- Nothing else at the root of the meetings folder: no index, no README.
+- Nothing else at the root of the recordings folder: no index, no README.
 - Greffier only keeps a rebuildable cache (search) in `~/Library/Application Support/Greffier/`.
   It watches the folder: a file changed by the user or an agent is reloaded, a folder deleted in
-  the Finder makes the meeting disappear.
+  the Finder makes the recording disappear.
 
 ### What Greffier keeps elsewhere
 
@@ -109,16 +109,16 @@ The review and summary prompts ship with the app and are versioned with the code
   levels, and the active sources, to know it is recording properly.
 - **US-1.3 · Cycle 1 · new** — While recording, I set a **marker** with a shortcut (⌘M), to find
   that moment on the timeline.
-- **US-1.4 · Cycle 1 · parity** — When stopped, the meeting appears in the list with its date and
+- **US-1.4 · Cycle 1 · parity** — When stopped, the recording appears in the list with its date and
   duration; processing starts on its own if the setting is enabled.
 - **US-1.5 · Cycle 1 · parity** — A recording shorter than one minute is offered for deletion
   rather than kept.
-- **US-1.6 · Cycle 1 · new** — If the app or the Mac crashes during a recording, I don't lose what
+- **US-1.6 · Cycle 1 · new** — If the app or the Mac crashes during a capture, I don't lose what
   was captured.
-  - Criteria: the recording is written as it goes into the meeting's folder, in a format readable
-    even if interrupted; on relaunch, the meeting appears marked "enregistrement interrompu"
-    (recording interrupted) and can be processed; the Mac does not go to sleep during a recording.
-- **US-1.7 · Cycle 1 · parity** — I **import** a past meeting by drag and drop or from a menu: a
+  - Criteria: the media is written as it goes into the recording's folder, in a format readable
+    even if interrupted; on relaunch, the recording appears marked "enregistrement interrompu"
+    (capture interrupted) and can be processed; the Mac does not go to sleep during a capture.
+- **US-1.7 · Cycle 1 · parity** — I **import** a past recording by drag and drop or from a menu: a
   media file alone, a media file and its transcription, or a media file, its transcription and its
   summary.
   - Criteria: media = anything AVFoundation reads (mp4, mov, m4a, wav, mp3…), video or audio only;
@@ -130,25 +130,25 @@ The review and summary prompts ship with the app and are versioned with the code
     with a transcription → Review, Summary; with a summary → nothing. An imported transcription is
     considered unreviewed; without speakers, it is attributed to a single speaker.
   - At the end of the import, a window asks whether to start processing now or later.
-  - The vault's meetings import this way (video, `.vtt` in the `[SPEAKER_00]: …` format, summary),
+  - The vault's recordings import this way (video, `.vtt` in the `[SPEAKER_00]: …` format, summary),
     without vault-specific code; we accept losing word-level timestamps and the review log.
 - **US-1.8 · Cycle 2 · new** — The app offers to record when a meeting from my calendar starts or
   when Meet / Zoom opens the microphone.
 - **US-1.9 · Cycle 2 · new** — I choose audio only or audio and screen, to save disk space (an
-  89-minute meeting takes about 1.1 GB as video).
+  89-minute recording takes about 1.1 GB as video).
 
 ### E2. Process: transcription, review, summary
 
 - **US-2.1 · Cycle 1 · parity** — Before processing, I give the **speaker count** (or leave
   "détecté"), because diarization is much better with the right number.
 - **US-2.2 · Cycle 1 · parity** — I see progress per stage (Transcription → Review → Summary), with
-  a progress bar and an estimate of the remaining time, in the list and in the meeting.
-- **US-2.3 · Cycle 1 · parity** — Meetings to process wait in a queue, one at a time; I see their
+  a progress bar and an estimate of the remaining time, in the list and in the recording.
+- **US-2.3 · Cycle 1 · parity** — Recordings to process wait in a queue, one at a time; I see their
   position and I can stop a processing run.
-  - Criteria: the queue pauses during a recording and resumes after; a stage already running when
-    the recording starts runs to completion; the Mac does not go to sleep during processing.
+  - Criteria: the queue pauses during a capture and resumes after; a stage already running when
+    the capture starts runs to completion; the Mac does not go to sleep during processing.
 - **US-2.4 · Cycle 1 · parity** — A macOS notification tells me when the summary is ready; a click
-  opens the meeting.
+  opens the recording.
 - **US-2.5 · Cycle 1 · parity** — On error, the failed stage is marked with the message and a
   "Réessayer cette étape" (retry this stage) button.
 - **US-2.6 · Cycle 1 · parity** — I can redo any stage and the ones after it: redo the summary
@@ -158,7 +158,7 @@ The review and summary prompts ship with the app and are versioned with the code
   which can reason, reread previous summaries and look up context, not just summarize the
   transcription ([ADR 0002](adr/0002-review-and-summary-by-claude-code.md)).
   - Criteria: same allowed tools as today (review: read only; summary: read and write), Bash and
-    web forbidden; the agent starts from the meetings folder and has access to the **context
+    web forbidden; the agent starts from the recordings folder and has access to the **context
     folders** from the settings; the agent writes `bilan.md` and returns title, brief and 3 actions
     for the sheet; Greffier checks that the summary contains the timestamped topics, the decisions
     and the actions, otherwise the stage fails.
@@ -182,9 +182,9 @@ The review and summary prompts ship with the app and are versioned with the code
 - **US-3.6 · Cycle 2 · new** — Greffier recognizes my voice thanks to the microphone-only track and
   names the right speaker "Alexandre" without going through the AI.
 
-### E4. Revisit a meeting
+### E4. Revisit a recording
 
-- **US-4.1 · Cycle 1 · parity** — I open a meeting and first see the **summary**: title, brief,
+- **US-4.1 · Cycle 1 · parity** — I open a recording and first see the **summary**: title, brief,
   topics, decisions, actions, open questions.
   - The summary is Markdown written by the agent. The app renders it styled without restructuring
     it and only reads what the UI needs: the `### Title (h:mm:ss)` topics become the timeline's
@@ -201,35 +201,35 @@ The review and summary prompts ship with the app and are versioned with the code
   starts playback at that moment, to check a quote.
 - **US-4.6 · Cycle 1 · new** — I set the playback speed (1×, 1.5×, 2×) and skip forward or back
   10 s with the keyboard.
-- **US-4.7 · Cycle 1 · new** — An imported or old meeting missing some data (no timeline, no
+- **US-4.7 · Cycle 1 · new** — An imported or old recording missing some data (no timeline, no
   review…) still displays, with what exists.
-- **US-4.8 · Cycle 2 · new** — I search for a word in a meeting's transcription and the occurrences
+- **US-4.8 · Cycle 2 · new** — I search for a word in a recording's transcription and the occurrences
   show on the timeline.
 - **US-4.9 · Cycle 2 · parity** — I resume the summary conversation with Claude
   (`claude --resume`) to ask a question about the meeting.
 
 ### E5. Find
 
-- **US-5.1 · Cycle 1 · parity** — The sidebar lists meetings by period (Aujourd'hui, Cette semaine,
+- **US-5.1 · Cycle 1 · parity** — The sidebar lists recordings by period (Aujourd'hui, Cette semaine,
   Plus tôt), with title, time, duration and processing state.
-- **US-5.2 · Cycle 1 · parity** — An overview shows the total (27 meetings, 29 h 37), the time spent
-  in meetings per day and the pending meetings.
+- **US-5.2 · Cycle 1 · parity** — An overview shows the total (27 recordings, 29 h 37), the time spent
+  in meetings per day and the pending recordings.
 - **US-5.3 · Cycle 1 · new** — A search (⌘K) goes through the titles, summaries and transcriptions
-  of all meetings; a result opens the meeting at the right moment (the utterance, or the topic for
+  of all recordings; a result opens the recording at the right moment (the utterance, or the topic for
   a summary line).
-- **US-5.4 · Cycle 1 · new** — Right-click on a meeting: Ouvrir, Lire la transcription, Refaire le
+- **US-5.4 · Cycle 1 · new** — Right-click on a recording: Ouvrir, Lire la transcription, Refaire le
   bilan, Afficher dans le Finder, Copier le bilan, **Supprimer** (open, read the transcription, redo
-  the summary, show in Finder, copy the summary, delete; with confirmation: the meeting's folder
+  the summary, show in Finder, copy the summary, delete; with confirmation: the recording's folder
   goes to the trash).
-- **US-5.5 · Cycle 1 · new** — I change a meeting's title; the folder and its files are renamed.
-- **US-5.6 · Cycle 2 · new** — I filter by named speaker ("all meetings with Jérôme") and by
+- **US-5.5 · Cycle 1 · new** — I change a recording's title; the folder and its files are renamed.
+- **US-5.6 · Cycle 2 · new** — I filter by named speaker ("all recordings with Jérôme") and by
   topic.
-- **US-5.7 · Cycle 2 · new** — I tag a meeting.
+- **US-5.7 · Cycle 2 · new** — I tag a recording.
 
 ### E6. Open files
 
-- **US-6.1 · Cycle 1 · new** — Greffier keeps each meeting in the meetings folder, as files with
-  explicit names (see [Files of a meeting](#files-of-a-meeting)), so that my agents and I can read,
+- **US-6.1 · Cycle 1 · new** — Greffier keeps each recording in the recordings folder, as files with
+  explicit names (see [Files of a recording](#files-of-a-recording)), so that my agents and I can read,
   share and use them without the app.
   - Criteria: each file makes sense on its own (date and title in the name); a change made outside
     the app is taken into account.
@@ -241,11 +241,11 @@ The review and summary prompts ship with the app and are versioned with the code
 ### E7. Settings and health
 
 - **US-7.1 · Cycle 1 · parity** — At first launch, the app guides me with a clear state per item.
-  - Criteria: macOS permissions (screen, microphone, system audio); choice of the meetings folder
+  - Criteria: macOS permissions (screen, microphone, system audio); choice of the recordings folder
     (suggested: `~/Documents/Réunions`); download of the models and the private Python into
     `~/Library/Application Support/Greffier/`, with progress and sha256 check; presence and sign-in
     of the `claude` CLI, the only dependency not bundled.
-- **US-7.2 · Cycle 1 · parity** — I set the meetings folder, the agent's context folders, the
+- **US-7.2 · Cycle 1 · parity** — I set the recordings folder, the agent's context folders, the
   shortcut, the sources and automatic start of processing; I see the space taken by the models and
   I open the lexicon in my editor.
 - **US-7.3 · Cycle 2 · new** — I edit the lexicon and the review and summary prompts from the app.
@@ -284,7 +284,7 @@ The quality comes from the vault; the parameters are taken as is (reference:
    timestamped Décisions, Actions (`- [ ] Who — what — deadline`, Alexandre's first), Questions
    ouvertes (open questions).
 
-Reference measurement (Nov 20, 2 h 34 meeting): transcription 36 min, review 6 min, summary 2 min.
+Reference measurement (Nov 20, 2 h 34 recording): transcription 36 min, review 6 min, summary 2 min.
 
 The test bench puts large-v3-turbo on par with large-v3 for 25% less time; we keep large-v3 as long
 as the bench references are not validated.
@@ -310,12 +310,12 @@ The prototype (`src/`) is **the UI alone**, with demo data and simulated process
 is built on top of it by gradually replacing the fake with the real; its windowless scenes
 (`--snap`, `--script`) serve as visual tests.
 
-1. **Overview** (US-5.2): totals, latest meetings, time in meetings per day.
+1. **Overview** (US-5.2): totals, latest recordings, time in meetings per day.
 2. **Record** (US-1.1 → 1.4): button in the sidebar or ⇧⌘R, duration, levels, sources, markers
    (⌘M), then Arrêter (stop).
 3. **Simulated processing** (US-2.1 → 2.4): Transcription → Review → Summary, visible in the list
-   and in the meeting (accelerated).
-4. **Meeting** (US-4.1 → 4.6): full-width video, timeline by topic and by speaker, tabs
+   and in the recording (accelerated).
+4. **Recording** (US-4.1 → 4.6): full-width video, timeline by topic and by speaker, tabs
    Bilan / Transcription / À vérifier / Personnes (to rename Locuteurs) / Infos.
 5. **Markdown summary** (US-4.1): styled rendering, clickable timestamps, checkable boxes, "Refaire
    le bilan" (redo the summary).

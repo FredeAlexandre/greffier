@@ -1,20 +1,20 @@
-//! The ⌘K search across the titles, summaries and transcriptions of all meetings, and the agents'
+//! The ⌘K search across the titles, summaries and transcriptions of all recordings, and the agents'
 //! search (`greffier search`) on the same index, with its own filters and limits.
 //!
-//! The core keeps an index: for each meeting folder, its title, the lines of its summary (with
+//! The core keeps an index: for each recording folder, its title, the lines of its summary (with
 //! the instant of their topic) and its utterances (with their start and speaker). An entry is
-//! rebuilt when the fingerprints of the meeting's files change (a write by Greffier or a change
-//! outside the app); it disappears with the meeting (deletion, renaming).
+//! rebuilt when the fingerprints of the recording's files change (a write by Greffier or a change
+//! outside the app); it disappears with the recording (deletion, renaming).
 //!
 //! The search ignores case and accents ("equipe" finds "Équipe") and the typographic
-//! apostrophe. A result says where to open the meeting: the utterance, or the topic (the
+//! apostrophe. A result says where to open the recording: the utterance, or the topic (the
 //! decision) of a summary line.
 //!
-//! **The cache** (ADR 0001: the app's only state outside the meetings folder, rebuildable): one
-//! JSON file per meeting, `<cache>/<folder name>.json`, with the fingerprints of the files it
+//! **The cache** (ADR 0001: the app's only state outside the recordings folder, rebuildable): one
+//! JSON file per recording, `<cache>/<folder name>.json`, with the fingerprints of the files it
 //! comes from. At launch, a cache entry is used if its fingerprints match the folder's;
 //! otherwise (files changed while the app was closed, cache damaged, missing, or from another
-//! version) it is rebuilt from the meeting. After that, each rebuilt entry is rewritten and each
+//! version) it is rebuilt from the recording. After that, each rebuilt entry is rewritten and each
 //! removed entry is erased.
 
 use std::collections::{HashMap, HashSet};
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::summary::first_timestamp;
 use crate::folder::watch::Fingerprints;
-use crate::meeting::{MeetingId, Meeting};
+use crate::recording::{RecordingId, Recording};
 use crate::{DateTime, Greffier};
 
 /// Where the word was found.
@@ -38,10 +38,10 @@ pub enum Location {
 /// A passage found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchResult {
-    pub meeting: MeetingId,
+    pub recording: RecordingId,
     pub location: Location,
-    /// The instant at which to open the meeting, in seconds: the start of the utterance, or that
-    /// of the topic (of the decision) for a summary line. None: the start of the meeting.
+    /// The instant at which to open the recording, in seconds: the start of the utterance, or that
+    /// of the topic (of the decision) for a summary line. None: the start of the recording.
     pub instant: Option<f64>,
     /// The utterance's speaker, as displayed.
     pub speaker: Option<String>,
@@ -58,7 +58,7 @@ pub struct SearchQuery {
     /// Words and "quoted phrases": a line is found if it contains all of them, ignoring case and
     /// accents (`bookmark` finds `bookmarks`).
     pub text: String,
-    /// Only the meetings started from this day, until this one (both included; the time of day
+    /// Only the recordings started from this day, until this one (both included; the time of day
     /// is ignored).
     pub since: Option<DateTime>,
     pub until: Option<DateTime>,
@@ -66,7 +66,7 @@ pub struct SearchQuery {
     pub speaker: Option<String>,
     /// Where to search; empty: everywhere.
     pub locations: Vec<Location>,
-    /// At most this many summary lines and utterances per meeting, and results in total.
+    /// At most this many summary lines and utterances per recording, and results in total.
     pub summary_lines: usize,
     pub utterances: usize,
     pub results: usize,
@@ -87,20 +87,20 @@ impl Default for SearchQuery {
 pub struct SearchReport {
     /// Within the query's limits.
     pub results: Vec<Found>,
-    /// The lines found without the limits, and the number of meetings they come from.
+    /// The lines found without the limits, and the number of recordings they come from.
     pub total: usize,
-    pub meetings: usize,
+    pub recordings: usize,
 }
 
 /// A line found by the agents' search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
-    pub meeting: MeetingId,
+    pub recording: RecordingId,
     pub location: Location,
     /// As in [`SearchResult`].
     pub instant: Option<f64>,
     pub speaker: Option<String>,
-    /// The utterance's index in the transcription (`Meeting::utterances`).
+    /// The utterance's index in the transcription (`Recording::utterances`).
     pub utterance: Option<usize>,
     /// The line, cut around the first word found if it is wider than the query's width.
     pub excerpt: String,
@@ -121,7 +121,7 @@ pub struct NearbyUtterance {
     pub text: String,
 }
 
-/// At most this many summary lines and utterances per meeting, and results in total.
+/// At most this many summary lines and utterances per recording, and results in total.
 const SUMMARY_LINES: usize = 3;
 const UTTERANCES: usize = 4;
 const RESULTS: usize = 40;
@@ -190,7 +190,7 @@ impl Line {
     }
 }
 
-/// What the index keeps of a meeting (and the cache file).
+/// What the index keeps of a recording (and the cache file).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct IndexEntry {
     version: u32,
@@ -202,7 +202,7 @@ struct IndexEntry {
 }
 
 impl IndexEntry {
-    fn from(r: &Meeting, fingerprints: Fingerprints) -> IndexEntry {
+    fn from(r: &Recording, fingerprints: Fingerprints) -> IndexEntry {
         let title = (!r.title.trim().is_empty() && r.title != "Réunion").then(|| Line::new(r.title.clone(), None, None));
         let transcription = r
             .utterances
@@ -332,12 +332,12 @@ pub fn terms(query: &str) -> Vec<String> {
     terms
 }
 
-/// A date's day, to compare meetings by day.
+/// A date's day, to compare recordings by day.
 fn day(d: DateTime) -> (i32, u8, u8) {
     (d.year, d.month, d.day)
 }
 
-/// The search index, by meeting folder name.
+/// The search index, by recording folder name.
 #[derive(Default)]
 pub(crate) struct Index {
     entries: HashMap<String, IndexEntry>,
@@ -389,7 +389,7 @@ impl Index {
 
 impl Greffier {
     /// The passages containing `query` (ignoring case and accents), from the most recent
-    /// meetings to the oldest: for each, the title, then a few summary lines, then a few
+    /// recordings to the oldest: for each, the title, then a few summary lines, then a few
     /// utterances.
     pub fn search(&self, query: &str) -> Vec<SearchResult> {
         let q = fold_text(query.trim());
@@ -397,13 +397,13 @@ impl Greffier {
         if q.is_empty() {
             return results;
         }
-        for r in &self.meetings {
+        for r in &self.recordings {
             let Some(e) = self.index.entries.get(&r.folder_name) else { continue };
             let title = e.title.as_ref().and_then(|l| Some((Location::Title, (l, l.find(&q)?))));
             let summary = e.summary.iter().filter_map(|l| Some((l, l.find(&q)?))).take(SUMMARY_LINES).map(|x| (Location::Summary, x));
             let transcription = e.transcription.iter().filter_map(|l| Some((l, l.find(&q)?))).take(UTTERANCES).map(|x| (Location::Transcription, x));
             for (location, (line, (excerpt, highlight))) in title.into_iter().chain(summary).chain(transcription) {
-                results.push(SearchResult { meeting: r.id, location, instant: line.instant, speaker: line.speaker.clone(), excerpt, highlight });
+                results.push(SearchResult { recording: r.id, location, instant: line.instant, speaker: line.speaker.clone(), excerpt, highlight });
             }
             if results.len() >= RESULTS {
                 break;
@@ -413,7 +413,7 @@ impl Greffier {
     }
 
     /// The lines containing all the words and phrases of `query`, with its filters, from the most
-    /// recent meetings to the oldest: for each, the title, then the summary lines (they carry
+    /// recent recordings to the oldest: for each, the title, then the summary lines (they carry
     /// their topic's moment), then the utterances, within the query's limits.
     pub fn find(&self, query: &SearchQuery) -> SearchReport {
         let terms = terms(&query.text);
@@ -425,7 +425,7 @@ impl Greffier {
         let speaks = |l: &Line| speaker.as_ref().is_none_or(|s| l.speaker.as_deref().is_some_and(|name| fold_text(name).contains(s.as_str())));
         // With a speaker, only utterances can be found.
         let searched = |l: Location| (query.locations.is_empty() || query.locations.contains(&l)) && (speaker.is_none() || l == Location::Transcription);
-        for r in &self.meetings {
+        for r in &self.recordings {
             if query.since.is_some_and(|d| day(r.start) < day(d)) || query.until.is_some_and(|d| day(r.start) > day(d)) {
                 continue;
             }
@@ -455,20 +455,20 @@ impl Greffier {
                     None => (Vec::new(), Vec::new()),
                 };
                 let (excerpt, highlights) = line.excerpt(&terms, query.width);
-                report.results.push(Found { meeting: r.id, location, instant: line.instant, speaker: line.speaker.clone(), utterance, excerpt, highlights, before, after });
+                report.results.push(Found { recording: r.id, location, instant: line.instant, speaker: line.speaker.clone(), utterance, excerpt, highlights, before, after });
             }
             if found > 0 {
                 report.total += found;
-                report.meetings += 1;
+                report.recordings += 1;
             }
         }
         report
     }
 
-    /// Updates the index: an entry rebuilt for each meeting whose files have changed since, an
-    /// entry removed for each meeting that no longer exists.
+    /// Updates the index: an entry rebuilt for each recording whose files have changed since, an
+    /// entry removed for each recording that no longer exists.
     pub(crate) fn indexer(&mut self) {
-        for r in &self.meetings {
+        for r in &self.recordings {
             let fingerprints = self.fingerprints.get(&r.folder_name).cloned().unwrap_or_default();
             if self.index.entries.get(&r.folder_name).is_some_and(|e| e.fingerprints == fingerprints) {
                 continue;
@@ -477,7 +477,7 @@ impl Greffier {
             self.index.write(&r.folder_name, &e);
             self.index.entries.insert(r.folder_name.clone(), e);
         }
-        let names: HashSet<&str> = self.meetings.iter().map(|r| r.folder_name.as_str()).collect();
+        let names: HashSet<&str> = self.recordings.iter().map(|r| r.folder_name.as_str()).collect();
         let gone: Vec<String> = self.index.entries.keys().filter(|name| !names.contains(name.as_str())).cloned().collect();
         for name in gone {
             self.index.erase(&name);
@@ -498,7 +498,7 @@ impl Greffier {
     }
 
     fn open_search_cache(&mut self, cache: Option<PathBuf>, read_only: bool) {
-        let expected: HashMap<&str, Fingerprints> = self.meetings.iter().map(|r| (r.folder_name.as_str(), self.fingerprints.get(&r.folder_name).cloned().unwrap_or_default())).collect();
+        let expected: HashMap<&str, Fingerprints> = self.recordings.iter().map(|r| (r.folder_name.as_str(), self.fingerprints.get(&r.folder_name).cloned().unwrap_or_default())).collect();
         self.index.open(cache, read_only, |name, e| expected.get(name) == Some(e));
         self.indexer();
     }

@@ -1,4 +1,4 @@
-//! A meeting's page: header, full-width video and its controls, timeline, then the tabs Bilan /
+//! A recording's page: header, full-width video and its controls, timeline, then the tabs Bilan /
 //! Transcription / À vérifier / Locuteurs / Infos. Before the summary, the page shows the
 //! processing, and below it what already exists (media, transcription).
 
@@ -7,19 +7,19 @@ use std::rc::Rc;
 use rune::{Cx, El, ScrollSpec, Span, SurfaceFit, col, el, rich, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Progress, SegmentedControl, Spinner, Switch};
 
-use greffier_core::{Command, Stage, Meeting, Role, Status, PassageStatus, summary};
+use greffier_core::{Command, Stage, Recording, Role, Status, PassageStatus, summary};
 
 use crate::ui::{self, card, dot, glyph, heading, muted, spk_color, title_style, tnum, ts_chip};
 use crate::check::{self, Target};
 use crate::{App, TABS, Tab, speakers, redo, settings, timeline, trim};
 
-/// There is something to review: a media, a transcription, or a finished meeting.
-pub fn playable(m: &Meeting) -> bool {
+/// There is something to review: a media, a transcription, or a finished recording.
+pub fn playable(m: &Recording) -> bool {
     m.status == Status::Done || m.files.contains(&Role::Media) || !m.utterances.is_empty()
 }
 
-pub fn page(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
-    let view_h = cx.layout_size("meeting").map_or(780.0, |v| v[1]);
+pub fn page(s: &App, m: &Recording, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
+    let view_h = cx.layout_size("recording").map_or(780.0, |v| v[1]);
     let mut inner = col().w_full().px(28.0).pt(24.0).pb(32.0).gap(16.0).child(header(m, k));
     if m.status != Status::Done {
         inner = inner.child(pending(s, m, k));
@@ -44,11 +44,11 @@ pub fn page(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<El>
                 Tab::Info => info(s, m, k),
             });
     }
-    col().key("meeting").w_full().h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(inner)
+    col().key("recording").w_full().h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(inner)
 }
 
 /// The displayed title: the summary's, otherwise « Réunion du sam. 21/11 · 14h02 ».
-pub fn display_title(m: &Meeting, with_time: bool) -> String {
+pub fn display_title(m: &Recording, with_time: bool) -> String {
     match m.title.as_str() {
         "Réunion" | "" if with_time => format!("Réunion du {} · {}", m.start.short_day(), m.start.short_time()),
         "Réunion" | "" => format!("Réunion du {}", m.start.short_day()),
@@ -56,7 +56,7 @@ pub fn display_title(m: &Meeting, with_time: bool) -> String {
     }
 }
 
-fn header(m: &Meeting, k: &Kit) -> El {
+fn header(m: &Recording, k: &Kit) -> El {
     let title = display_title(m, true);
     let people = m.active_speakers().count();
     let mut meta = format!("{} · {} · {}", m.start.short_day(), m.start.short_time(), ui::dur(m.duration));
@@ -67,12 +67,12 @@ fn header(m: &Meeting, k: &Kit) -> El {
     col()
         .w_full()
         .gap(4.0)
-        .child(text(title).font(title_style(22.0)).color(k.c.text_base).wrap().key("meeting-title").help("Changer le titre").on_press(move |s: &mut App| s.start_rename(id)))
+        .child(text(title).font(title_style(22.0)).color(k.c.text_base).wrap().key("recording-title").help("Changer le titre").on_press(move |s: &mut App| s.start_rename(id)))
         .child(text(meta).font(k.ty.small).color(k.c.text_muted))
 }
 
 /// The simulated video picture, at the given size: current speaker, play button, captions.
-fn picture(s: &App, m: &Meeting, k: &Kit, w: f32, h: f32, big: bool) -> El {
+fn picture(s: &App, m: &Recording, k: &Kit, w: f32, h: f32, big: bool) -> El {
     let cur = s.current.map(|i| &m.utterances[i]);
     let spk = cur.map(|u| &m.speakers[m.displayed_speaker(u.speaker)]);
     let caption = cur.filter(|u| s.pos <= u.end + 1.0).map(|u| u.text.clone()).unwrap_or_default();
@@ -117,7 +117,7 @@ fn picture(s: &App, m: &Meeting, k: &Kit, w: f32, h: f32, big: bool) -> El {
 }
 
 /// The control bar under the video (or at the bottom in full screen).
-fn controls(s: &App, m: &Meeting, k: &Kit, full: bool) -> El {
+fn controls(s: &App, m: &Recording, k: &Kit, full: bool) -> El {
     let cur = s.current.map(|i| &m.utterances[i]);
     let spk = cur.map(|u| &m.speakers[m.displayed_speaker(u.speaker)]);
     let topic = m.topic_at(s.pos).map(|i| m.topics[i].title.clone()).unwrap_or_default();
@@ -175,7 +175,7 @@ fn controls(s: &App, m: &Meeting, k: &Kit, full: bool) -> El {
         .child(screen)
 }
 
-fn player(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>, view_h: f32) -> El {
+fn player(s: &App, m: &Recording, k: &Kit, cx: &mut Cx<App>, view_h: f32) -> El {
     // The video takes the full width, up to a little more than half the visible height: beyond
     // that, the picture keeps its 16:9 ratio with black bars.
     let frame_w = cx.layout_size("video-frame").map_or(960.0, |v| v[0]);
@@ -200,7 +200,7 @@ pub fn fullscreen(s: &App, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<El>) {
     if !s.fullscreen {
         return;
     }
-    let Some(m) = s.meeting() else { return };
+    let Some(m) = s.recording() else { return };
     let [w, h] = cx.layout_size("fs").unwrap_or([1360.0, 860.0]);
     let bar_h = 96.0;
     let vh = (h - bar_h).max(200.0);
@@ -240,7 +240,7 @@ pub fn fullscreen(s: &App, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<El>) {
     );
 }
 
-fn tabs_row(s: &App, m: &Meeting, k: &Kit, layer: &mut Vec<El>) -> El {
+fn tabs_row(s: &App, m: &Recording, k: &Kit, layer: &mut Vec<El>) -> El {
     let unconfirmed = m.active_speakers().filter(|&i| m.speakers[i].name.is_none()).count();
     let speakers = if unconfirmed > 0 { format!("Locuteurs · {unconfirmed}") } else { "Locuteurs".to_string() };
     let labels = ["Bilan".to_string(), "Transcription".to_string(), format!("À vérifier · {}", m.pending_passages()), speakers, "Infos".to_string()];
@@ -281,7 +281,7 @@ fn tabs_row(s: &App, m: &Meeting, k: &Kit, layer: &mut Vec<El>) -> El {
 
 /// The summary is the agent's Markdown, rendered as is. Timestamps become links that start
 /// playback, and the actions' checkboxes can be ticked.
-fn summary(m: &Meeting, k: &Kit) -> El {
+fn summary(m: &Recording, k: &Kit) -> El {
     if m.summary.trim().is_empty() {
         return col().key("summary").w_full().pt(4.0).child(muted(k, "Pas encore de bilan."));
     }
@@ -293,26 +293,26 @@ fn summary(m: &Meeting, k: &Kit) -> El {
             if let Some(t) = url.strip_prefix("t:").and_then(|x| x.parse::<f64>().ok()) {
                 s.seek_and_play(t);
                 // The video is above, often off screen: bring it back to watch the moment.
-                tx.scroll_into_view_in("meeting", "video-frame");
+                tx.scroll_into_view_in("recording", "video-frame");
             }
         })
         .on_task(move |s: &mut App, _block: &str, offset: usize, done: bool| {
             let action = summary::checkbox_index(&tasks, offset);
-            s.command(Command::CheckAction { meeting: id, action, done });
+            s.command(Command::CheckAction { recording: id, action, done });
         })
         .build(k)
         .key("summary-md");
     col().key("summary").w_full().pt(4.0).child(md)
 }
 
-pub fn speaker_name(m: &Meeting, i: usize) -> (String, rune::Color, bool) {
+pub fn speaker_name(m: &Recording, i: usize) -> (String, rune::Color, bool) {
     let p = &m.speakers[m.displayed_speaker(i)];
     (p.display_name(), spk_color(p.tint), p.name.is_some())
 }
 
 /// An utterance's text. The core has already put in it what its passages to check became:
 /// highlighted while pending, underlined once replaced.
-pub fn utterance_text(m: &Meeting, i: usize, k: &Kit) -> El {
+pub fn utterance_text(m: &Recording, i: usize, k: &Kit) -> El {
     let u = &m.utterances[i];
     let ink = k.c.text_base;
     let mut spans: Vec<Span> = Vec::new();
@@ -335,7 +335,7 @@ pub fn utterance_text(m: &Meeting, i: usize, k: &Kit) -> El {
     rich(u.text.clone(), spans).font(k.ty.body).color(ink)
 }
 
-fn transcript(s: &App, m: &Meeting, k: &Kit, view_h: f32) -> El {
+fn transcript(s: &App, m: &Recording, k: &Kit, view_h: f32) -> El {
     if m.utterances.is_empty() {
         return col().key("transcript-scroll").w_full().child(muted(k, "Pas encore de transcription."));
     }
@@ -385,21 +385,21 @@ fn transcript(s: &App, m: &Meeting, k: &Kit, view_h: f32) -> El {
         .child(col().w_full().padding(8.0).child(lines))
 }
 
-fn info(s: &App, m: &Meeting, k: &Kit) -> El {
+fn info(s: &App, m: &Recording, k: &Kit) -> El {
     let done = |e: Stage| m.completed_stage.is_some_and(|f| f >= e);
     let line = |label: &str, value: String| {
         row().w_full().gap(8.0).center_y()
             .child(text(label.to_owned()).font(k.ty.small_medium).color(k.c.text_base).w(116.0))
             .child(text(value).font(k.ty.small).color(k.c.text_muted).wrap().grow(1.0).min_w(0.0))
     };
-    let mut meeting = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Réunion"))
+    let mut recording = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Enregistrement"))
         .child(line("Date", format!("{} à {}", m.start.long_day(), m.start.short_time())))
         .child(line("Durée", ui::dur(m.duration)));
-    // The agent sessions, to pick up its conversation with `claude --resume` from the meetings
+    // The agent sessions, to pick up its conversation with `claude --resume` from the recordings
     // folder, where the agent ran.
     let agent_sessions = [("Relecture", &m.agent_sessions.review), ("Bilan", &m.agent_sessions.summary)];
     if agent_sessions.iter().all(|(_, id)| id.is_none()) {
-        meeting = meeting.child(line("Claude", "Aucune session pour l'instant".into()));
+        recording = recording.child(line("Claude", "Aucune session pour l'instant".into()));
     }
     for (i, (label, id)) in agent_sessions.into_iter().enumerate() {
         let Some(id) = id.clone() else { continue };
@@ -407,7 +407,7 @@ fn info(s: &App, m: &Meeting, k: &Kit) -> El {
             Some(dir) => format!("cd '{}' && claude --resume {id}", dir.display().to_string().replace('\'', "'\\''")),
             None => format!("claude --resume {id}"),
         };
-        meeting = meeting.child(
+        recording = recording.child(
             row().w_full().gap(8.0).center_y()
                 .child(text(format!("Session {}", label.to_lowercase())).font(k.ty.small_medium).color(k.c.text_base).w(116.0).help("Session Claude"))
                 .child(text(id).font(tnum(k.ty.small)).color(k.c.text_muted).selectable(true).truncate_middle().grow(1.0).min_w(0.0))
@@ -415,7 +415,7 @@ fn info(s: &App, m: &Meeting, k: &Kit) -> El {
                     .help("Copie la commande du Terminal qui reprend cette conversation avec Claude")
                     .on_press_tx(move |s: &mut App, tx| {
                         tx.copy(command.clone());
-                        s.toast = Some(crate::Toast { text: "Commande de reprise de la session copiée.".into(), meeting: None, until: s.clock + 4.0, error: false });
+                        s.toast = Some(crate::Toast { text: "Commande de reprise de la session copiée.".into(), recording: None, until: s.clock + 4.0, error: false });
                     })
                     .build(k)
                     .key(format!("session{i}"))),
@@ -423,15 +423,15 @@ fn info(s: &App, m: &Meeting, k: &Kit) -> El {
     }
     let mut processing = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Traitement"));
     for (ok, label, detail) in [
-        (m.files.contains(&Role::Media), "Enregistrement", ui::dur(m.duration)),
+        (m.files.contains(&Role::Media), "Média", ui::dur(m.duration)),
         (done(Stage::Transcription), "Transcription", format!("{} répliques · {} locuteurs", m.utterances.len(), m.active_speakers().count())),
         (done(Stage::Review), "Relecture IA", format!("{} corrections · {} à vérifier", m.corrections, m.pending_passages())),
         (done(Stage::Summary), "Bilan IA", format!("{} sujets · {} décisions", m.topics.len(), m.decisions.len())),
     ] {
         processing = processing.child(ui::check_row(k, ok, label, &detail));
     }
-    let folder = format!("{}/", s.core.meeting_folder(m.id).map(|d| settings::display(&d)).unwrap_or_default());
-    let mut files = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Fichiers dans le dossier de réunions"))
+    let folder = format!("{}/", s.core.recording_folder(m.id).map(|d| settings::display(&d)).unwrap_or_default());
+    let mut files = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Fichiers dans le dossier d'enregistrements"))
         .child(row().gap(6.0).center_y().child(glyph(&ui::FOLDER, 13.0, k.c.icon_muted)).child(text(folder).font(k.ty.small).color(k.c.text_muted).truncate_middle().min_w(0.0)));
     for role in Role::ALL {
         let present = m.files.contains(&role);
@@ -445,10 +445,10 @@ fn info(s: &App, m: &Meeting, k: &Kit) -> El {
     for (i, mk) in m.markers.iter().enumerate() {
         marks = marks.child(row().gap(8.0).center_y().child(ts_chip(k, mk.instant, format!("mk-ts{i}"))).child(text(mk.label.clone()).font(k.ty.ui).color(k.c.text_base)));
     }
-    row().w_full().gap(12.0).flex_wrap().items_start().child(meeting).child(processing).child(files).child(marks)
+    row().w_full().gap(12.0).flex_wrap().items_start().child(recording).child(processing).child(files).child(marks)
 }
 
-fn pending(s: &App, m: &Meeting, k: &Kit) -> El {
+fn pending(s: &App, m: &Recording, k: &Kit) -> El {
     let id = m.id;
     // The trim comes first: processing waits for it.
     if let Some(state) = s.core.trim(id) {
@@ -471,18 +471,18 @@ fn pending(s: &App, m: &Meeting, k: &Kit) -> El {
         let people = m.speaker_count;
         let stepper = row().gap(6.0).center_y()
             .child(Button::new("−").variant(ButtonVariant::Outline).control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.command(Command::SpeakerCount { meeting: id, number: match people { Some(n) if n > 2 => Some(n - 1), _ => None } })).build(k).key("ppl-minus"))
+                .on_press(move |s: &mut App| s.command(Command::SpeakerCount { recording: id, number: match people { Some(n) if n > 2 => Some(n - 1), _ => None } })).build(k).key("ppl-minus"))
             .child(text(people.map_or("Détecté".to_string(), |n| format!("{n} locuteurs"))).font(k.ty.ui_medium).color(k.c.text_base).w(100.0).align(rune::Align::Center))
             .child(Button::new("+").variant(ButtonVariant::Outline).control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.command(Command::SpeakerCount { meeting: id, number: Some(people.map_or(2, |n| (n + 1).min(12))) })).build(k).key("ppl-plus"));
+                .on_press(move |s: &mut App| s.command(Command::SpeakerCount { recording: id, number: Some(people.map_or(2, |n| (n + 1).min(12))) })).build(k).key("ppl-plus"));
         let mut panel = card(k)
             .gap(14.0)
-            .child(row().gap(10.0).center_y().child(glyph(&ui::WAVE, 18.0, k.c.text_accent)).child(heading(k, if interrupted { "Enregistrement interrompu, pas encore traité" } else { "Enregistrée, pas encore traitée" })));
+            .child(row().gap(10.0).center_y().child(glyph(&ui::WAVE, 18.0, k.c.text_accent)).child(heading(k, if interrupted { "Enregistrement interrompu, pas encore traité" } else { "Enregistré, pas encore traité" })));
         if interrupted {
             panel = panel.child(muted(k, "L'enregistrement s'est arrêté avant la fin. Ce qui a été capturé est gardé et peut être traité."));
         }
         return panel
-            .child(muted(k, "La transcription et les locuteurs tournent sur ton Mac. Seuls la relecture et le bilan partent vers Claude. Compte environ 1 min 30 de transcription pour 10 min de réunion."))
+            .child(muted(k, "La transcription et les locuteurs tournent sur ton Mac. Seuls la relecture et le bilan partent vers Claude. Compte environ 1 min 30 de transcription pour 10 min d'enregistrement."))
             .child(row().gap(12.0).center_y().child(text("Nombre de locuteurs").font(k.ty.small_medium).color(k.c.text_muted).w(130.0)).child(stepper))
             .child(muted(k, "Indiquer le bon nombre de locuteurs améliore beaucoup leur séparation. Laisse « Détecté » si tu ne sais pas."))
             .child(row().gap(8.0)
@@ -526,8 +526,8 @@ fn pending(s: &App, m: &Meeting, k: &Kit) -> El {
     let eta = ui::eta(s, id);
     let (status, action) = match &m.status {
         Status::Pending(_) => match s.core.rank(id).unwrap_or(0) {
-            0 | 1 => (format!("En attente : une autre réunion est en cours de traitement. Environ {eta} avant la fin."), None),
-            n => (format!("En attente : {n} réunions passent avant celle-ci. Environ {eta} avant la fin."), None),
+            0 | 1 => (format!("En attente : un autre enregistrement est en cours de traitement. Environ {eta} avant la fin."), None),
+            n => (format!("En attente : {n} enregistrements passent avant celui-ci. Environ {eta} avant la fin."), None),
         },
         Status::Failed { stage, message } => (format!("{} : {message}", ui::step(*stage)), Some("Réessayer cette étape")),
         _ if s.core.time_remaining(id).unwrap_or(0.0) <= 60.0 => ("Moins d'une minute restante. Une notification arrive à la fin.".to_string(), None),

@@ -1,4 +1,4 @@
-//! The sheet (`… - réunion.md`): a meeting's entry file, written by Greffier alone.
+//! The sheet (`… - réunion.md`): a recording's entry file, written by Greffier alone.
 //!
 //! ```markdown
 //! ---
@@ -52,7 +52,7 @@
 //! JSON): any YAML reader reads it, and this module reads back what it writes.
 
 use crate::folder::Role;
-use crate::meeting::{Stage, Marker, Meeting, AgentSessions, Status};
+use crate::recording::{Stage, Marker, Recording, AgentSessions, Status};
 use crate::time::{DateTime, playback_timestamp};
 
 /// What the summary agent proposes for a speaker.
@@ -98,7 +98,7 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    pub fn from_meeting(r: &Meeting) -> Sheet {
+    pub fn from_recording(r: &Recording) -> Sheet {
         let label = |i: usize| r.speakers[i].label.clone();
         Sheet {
             title: r.title.clone(),
@@ -131,9 +131,9 @@ impl Sheet {
         }
     }
 
-    /// Applies the sheet to a meeting whose speakers are already known (those of the
+    /// Applies the sheet to a recording whose speakers are already known (those of the
     /// transcription); a speaker named in the sheet but unknown is ignored.
-    pub fn apply(&self, r: &mut Meeting) {
+    pub fn apply(&self, r: &mut Recording) {
         r.title = self.title.clone();
         r.start = self.start;
         if self.duration > 0.0 {
@@ -141,7 +141,7 @@ impl Sheet {
         }
         r.status = self.status.clone();
         r.speaker_count = self.speaker_count;
-        let index = |r: &Meeting, e: &str| r.speakers.iter().position(|l| l.label == e);
+        let index = |r: &Recording, e: &str| r.speakers.iter().position(|l| l.label == e);
         // The sheet is authoritative for names and merges (the structured transcription keeps a
         // copy).
         for l in &mut r.speakers {

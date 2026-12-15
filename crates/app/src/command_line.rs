@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use greffier_cli::client;
 use greffier_cli::protocol::{Request, Response};
 use greffier_cli::server::{self, Host, IdlePolicy, LockError};
-use greffier_core::{Event, Greffier, MeetingId, Status};
+use greffier_core::{Event, Greffier, RecordingId, Status};
 use rune::Tx;
 
 use greffier_menubar::presence::{self, Step};
@@ -103,8 +103,8 @@ impl App {
     pub fn answer(&mut self, request: Request, now: f64) -> Response {
         self.idle.request(now.max(self.clock));
         let response = server::answer(self, request);
-        // The questions after an import, about meetings the command line since queued.
-        self.process_imported.retain(|&id| self.core.meeting(id).is_some_and(|m| m.status == Status::ToProcess));
+        // The questions after an import, about recordings the command line since queued.
+        self.process_imported.retain(|&id| self.core.recording(id).is_some_and(|m| m.status == Status::ToProcess));
         response
     }
 
@@ -174,17 +174,17 @@ impl App {
     }
 
     /// The core's events from a command line action, handled as those of the user's own
-    /// commands, but for an import: the command line said whether to process it, so the meeting
+    /// commands, but for an import: the command line said whether to process it, so the recording
     /// is neither opened nor asked about; a toast says it came in.
     fn handle_requested(&mut self, events: Vec<Event>) {
-        let (imported, others): (Vec<Event>, Vec<Event>) = events.into_iter().partition(|e| matches!(e, Event::MeetingImported(_)));
+        let (imported, others): (Vec<Event>, Vec<Event>) = events.into_iter().partition(|e| matches!(e, Event::RecordingImported(_)));
         self.handle(others);
         for e in imported {
-            if let Event::MeetingImported(id) = e
-                && let Some(m) = self.core.meeting(id)
+            if let Event::RecordingImported(id) = e
+                && let Some(m) = self.core.recording(id)
             {
-                let text = format!("Réunion importée : {}", m.title);
-                self.toast = Some(Toast { text, meeting: Some(id), until: self.clock + 6.0, error: false });
+                let text = format!("Enregistrement importé : {}", m.title);
+                self.toast = Some(Toast { text, recording: Some(id), until: self.clock + 6.0, error: false });
             }
         }
     }
@@ -199,7 +199,7 @@ impl Host for App {
         self.background
     }
     /// None until the user chose one (first launch).
-    fn meetings_folder(&mut self) -> Option<PathBuf> {
+    fn recordings_folder(&mut self) -> Option<PathBuf> {
         if self.needs_folder {
             return None;
         }
@@ -210,8 +210,8 @@ impl Host for App {
         self.follow_core();
         self.handle_requested(events);
     }
-    fn deleted(&mut self, meeting: MeetingId) {
-        self.forget(meeting);
+    fn deleted(&mut self, recording: RecordingId) {
+        self.forget(recording);
     }
     fn open_window(&mut self) {
         self.show_window();

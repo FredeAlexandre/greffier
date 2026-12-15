@@ -2,7 +2,7 @@
 //! this text. It derives what it needs from it: the topics (chapters of the timeline), the
 //! decisions (◆), the brief, the actions, and makes the "(0:44:12)" timestamps clickable.
 
-use crate::meeting::{Decision, Topic};
+use crate::recording::{Decision, Topic};
 
 /// Reads "h:mm:ss" at the start of `s`. Returns the seconds and the length read.
 fn read_timestamp(s: &str) -> Option<(f64, usize)> {
@@ -106,7 +106,7 @@ pub fn brief(md: &str) -> String {
     section(md, "En bref").map(str::trim).skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-/// What the summary lacks for the interface to use it, or nothing. A meeting may decide nothing
+/// What the summary lacks for the interface to use it, or nothing. A recording may decide nothing
 /// and leave nothing to do, but its timeline needs its timestamped topics.
 pub fn missing_parts(md: &str) -> Option<String> {
     topics(md).is_empty().then(|| "Le bilan n'a pas de sujets horodatés.".to_string())

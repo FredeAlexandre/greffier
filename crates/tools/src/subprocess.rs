@@ -25,7 +25,7 @@ const GLIDE_TIME: f64 = 120.0;
 struct State<T> {
     /// The announced progress, and when.
     progress: f64,
-    from_meeting: Instant,
+    since: Instant,
     result: Option<Result<T, String>>,
 }
 
@@ -39,14 +39,14 @@ struct OnThread<T> {
 /// Runs `job` on a thread named `name`. It receives the stop flag (raised by `stop()` or when the
 /// task is dropped) and a way to announce its progress. A job that panics ends in failure.
 pub fn on_thread<T: Send + 'static>(name: &str, progression: Progression, job: impl FnOnce(&AtomicBool, &mut dyn FnMut(f64)) -> Result<T, String> + Send + 'static) -> BoxedTask<T> {
-    let state = Arc::new(Mutex::new(State { progress: 0.0, from_meeting: Instant::now(), result: None }));
+    let state = Arc::new(Mutex::new(State { progress: 0.0, since: Instant::now(), result: None }));
     let stop = Arc::new(AtomicBool::new(false));
     let (e, a) = (state.clone(), stop.clone());
     let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
         let mut progress = |p: f64| {
             let mut e = e.lock().unwrap_or_else(|e| e.into_inner());
             e.progress = p;
-            e.from_meeting = Instant::now();
+            e.since = Instant::now();
         };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&a, &mut progress))).unwrap_or_else(|_| Err("le travail s'est arrêté sans résultat".into()));
         e.lock().unwrap_or_else(|e| e.into_inner()).result = Some(r);
@@ -67,7 +67,7 @@ impl<T> Task<T> for OnThread<T> {
                 Progression::Exact => TaskProgress::Running(e.progress),
                 Progression::Milestones(milestones) => {
                     let next = milestones.iter().copied().find(|p| *p > e.progress).unwrap_or(1.0);
-                    let t = e.from_meeting.elapsed().as_secs_f64();
+                    let t = e.since.elapsed().as_secs_f64();
                     TaskProgress::Running(e.progress + (next - e.progress) * 0.9 * (1.0 - (-t / GLIDE_TIME).exp()))
                 }
             },

@@ -12,7 +12,7 @@ use bench::{Bench, word, turn};
 use greffier_core::adapters::{Adapters, SpeakerChange, ConfidentCorrection, ReviewRequest, CorrectedPassage, FlaggedPassage, ReviewResult};
 use greffier_core::fake::{FakeAgent, FakeDiarizer, FakeTranscriber};
 use greffier_core::lexicon::LexiconAddition;
-use greffier_core::{Command, Stage, MeetingId, Settings, Status};
+use greffier_core::{Command, Stage, RecordingId, Settings, Status};
 
 const LEXICON: &str = "---\ntype: lexique\n---\n\n# Lexique\n\n## Personnes\n\n- Alice : cheffe de projet\n\n## Mots justes\n\nZorglub.\n\n## Erreurs connues\n\n| Entendu | Correct |\n|---|---|\n| Zorglube | Zorglub |\n\n## Vocabulaire\n\nRéunion sur Zorglub.\n";
 
@@ -49,10 +49,10 @@ fn with_lexicon(bench: &mut Bench, md: &str) -> PathBuf {
     path
 }
 
-/// Processes a meeting until the end of the review.
-fn reread(bench: &mut Bench) -> MeetingId {
-    let id = bench.meeting_to_process();
-    bench.execute(Command::SpeakerCount { meeting: id, number: Some(2) });
+/// Processes a recording until the end of the review.
+fn reread(bench: &mut Bench) -> RecordingId {
+    let id = bench.recording_to_process();
+    bench.execute(Command::SpeakerCount { recording: id, number: Some(2) });
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| matches!(s, Status::Running { stage: Stage::Summary, .. } | Status::Failed { .. } | Status::Done));
     id
@@ -75,9 +75,9 @@ fn agent_receives_utterances_lexicon_and_context() {
     assert_eq!(d.lexicon, LEXICON);
     assert_eq!(d.vocabulary, "Réunion sur Zorglub.");
     assert_eq!(d.speaker_count, Some(2));
-    assert_eq!(d.meetings_folder, bench.folder);
-    assert_eq!(d.folder_name, bench.meeting(id).folder_name);
-    assert_eq!(d.start, bench.meeting(id).start);
+    assert_eq!(d.recordings_folder, bench.folder);
+    assert_eq!(d.folder_name, bench.recording(id).folder_name);
+    assert_eq!(d.start, bench.recording(id).start);
     assert!(d.media.ends_with("2026-11-21 14h02 - Réunion - enregistrement.mp4"), "{}", d.media.display());
 }
 
@@ -100,7 +100,7 @@ fn sure_corrections_and_proven_speaker_changes_are_applied() {
         })
     }));
     let id = reread(&mut bench);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
 
     let texts: Vec<(&str, &str)> = r.utterances.iter().map(|x| (r.speakers[x.speaker].label.as_str(), x.text.as_str())).collect();
     assert_eq!(texts, [("SPEAKER_00", "Bonjour, on parle de Zorglub."), ("SPEAKER_01", "La recette est prête ?"), ("SPEAKER_00", "Pas encore, jeudi peut-être.")]);
@@ -140,7 +140,7 @@ fn review_with_passages(_: &ReviewRequest) -> Result<ReviewResult, String> {
 fn doubtful_passages_are_corrected_after_relisten_or_left_to_check() {
     let mut bench = Bench::with(adapters(review_with_passages));
     let id = reread(&mut bench);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
 
     let texts: Vec<&str> = r.utterances.iter().map(|x| x.text.as_str()).collect();
     assert_eq!(texts, ["Bonjour, on parle de Zorglube.", "La recette est prête ?", "Pas encore, mardi peut-être."]);
@@ -168,17 +168,17 @@ fn several_doubtful_passages_in_one_utterance_are_all_kept() {
         })
     }));
     let id = reread(&mut bench);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     let passages: Vec<(usize, &str)> = r.passages.iter().map(|p| (p.utterance, p.excerpt.as_str())).collect();
     assert_eq!(passages, [(2, "Pas encore"), (2, "jeudi")]);
     assert_eq!(r.utterances[2].passages, [0, 1]);
 
     // Each one is decided, and both are found again at the next launch.
-    bench.execute(Command::Resolve { meeting: id, passage: 1, resolution: greffier_core::Resolution::AcceptHypothesis });
-    assert_eq!(bench.meeting(id).utterances[2].text, "Pas encore, mardi peut-être.");
-    let name = bench.meeting(id).folder_name.clone();
+    bench.execute(Command::Resolve { recording: id, passage: 1, resolution: greffier_core::Resolution::AcceptHypothesis });
+    assert_eq!(bench.recording(id).utterances[2].text, "Pas encore, mardi peut-être.");
+    let name = bench.recording(id).folder_name.clone();
     bench.reopen();
-    let r = bench.named_meeting(&name);
+    let r = bench.named_recording(&name);
     assert_eq!(r.passages.len(), 2);
     assert_eq!(r.utterances[2].passages, [0, 1]);
     assert_eq!(r.pending_passages(), 1);
@@ -188,7 +188,7 @@ fn several_doubtful_passages_in_one_utterance_are_all_kept() {
 fn review_writes_the_raw_transcript_log_passages_and_session() {
     let mut bench = Bench::with(adapters(review_with_passages));
     let id = reread(&mut bench);
-    let name = bench.meeting(id).folder_name.clone();
+    let name = bench.recording(id).folder_name.clone();
     let file = |role| bench.greffier.folder().file(&name, role);
 
     let json: serde_json::Value = serde_json::from_str(&bench.read(&file(greffier_core::Role::StructuredTranscription))).expect("json");
@@ -206,10 +206,10 @@ fn review_writes_the_raw_transcript_log_passages_and_session() {
     let sheet = bench.read(&file(greffier_core::Role::Sheet));
     assert!(sheet.contains("relecture-2"), "{sheet}");
 
-    // Read back at the next launch, the meeting is the same.
-    let before = bench.meeting(id).clone();
+    // Read back at the next launch, the recording is the same.
+    let before = bench.recording(id).clone();
     bench.reopen();
-    let r = bench.named_meeting(&name);
+    let r = bench.named_recording(&name);
     assert_eq!((&r.utterances, &r.raw, &r.passages, &r.review, r.corrections), (&before.utterances, &before.raw, &before.passages, &before.review, before.corrections));
     assert_eq!(r.agent_sessions.review.as_deref(), Some("relecture-2"));
 }
@@ -222,7 +222,7 @@ fn lexicon_learns_the_errors_it_does_not_know_yet() {
 
     let md = bench.read(&lexicon);
     assert!(md.contains("| Entendu | Correct |\n|---|---|\n| Zorglube | Zorglub |\n| recète | recette |\n\n## Vocabulaire"), "{md}");
-    assert_eq!(bench.meeting(id).review.as_ref().expect("log").lexicon_additions, [addition("recète", "recette")], "only the new addition is in the log");
+    assert_eq!(bench.recording(id).review.as_ref().expect("log").lexicon_additions, [addition("recète", "recette")], "only the new addition is in the log");
 }
 
 #[test]
@@ -238,11 +238,11 @@ fn redoing_the_review_restarts_from_the_raw_transcription() {
     }));
     let id = reread(&mut bench);
     bench.advance_until(id, |s| *s == Status::Done);
-    assert_eq!(bench.meeting(id).utterances[1].text, "La recette est prête ?");
+    assert_eq!(bench.recording(id).utterances[1].text, "La recette est prête ?");
 
-    bench.execute(Command::Redo { meeting: id, stage: Stage::Review });
+    bench.execute(Command::Redo { recording: id, stage: Stage::Review });
     bench.advance_until(id, |s| *s == Status::Done);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     assert_eq!(*runs.borrow(), 2);
     assert_eq!(r.utterances[1].text, "La requête est prête ?");
     assert_eq!(r.raw[1].text, "La recète est prête ?");
@@ -253,7 +253,7 @@ fn redoing_the_review_restarts_from_the_raw_transcription() {
 fn if_the_agent_fails_the_stage_fails_with_its_message() {
     let mut bench = Bench::with(adapters(|_| Err("La CLI `claude` est introuvable : installer Claude Code.".into())));
     let id = reread(&mut bench);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     assert_eq!(r.status, Status::Failed { stage: Stage::Review, message: "La CLI `claude` est introuvable : installer Claude Code.".into() });
     assert_eq!(r.utterances[1].text, "La recète est prête ?", "the transcription stays Whisper's");
     assert!(r.review.is_none());

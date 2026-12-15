@@ -1,5 +1,5 @@
 //! Greffier's binary: with a command (`greffier list`, `show`, `status`, `help`…) the command
-//! line (`greffier-cli`), which reads the meetings folder without opening the window; otherwise
+//! line (`greffier-cli`), which reads the recordings folder without opening the window; otherwise
 //! the app (see the library, `lib.rs`): its window, Rune's flags (`--snap`, `--scene`…)
 //! included, or `--background` without a window, as the command line launches it.
 

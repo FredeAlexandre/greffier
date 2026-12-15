@@ -1,5 +1,5 @@
 //! `greffier search <query>`: what was said, found in the titles, summaries and transcriptions
-//! of all the meetings, for an agent that must answer "what did we say about X, when, who" in
+//! of all the recordings, for an agent that must answer "what did we say about X, when, who" in
 //! as few lines as possible.
 //!
 //! It runs the core's agents' search ([`Greffier::find`]) on a core opened read-only: adapters
@@ -7,7 +7,7 @@
 //! without ever being written ([`Greffier::read_search_cache`]); entries missing or stale there
 //! are built in memory.
 //!
-//! The text groups the lines by meeting, most recent first, the summary's before the
+//! The text groups the lines by recording, most recent first, the summary's before the
 //! transcription's; the JSON gives the same lines flat, with their highlights.
 
 use std::collections::{BTreeMap, HashMap};
@@ -15,10 +15,10 @@ use std::path::Path;
 
 use greffier_core::adapters::{
     Adapters, Agent, AudioLevels, BoxedTask, Capture, CaptureRequest, CaptureState, Clock, DiarizationRequest, Diarizer, Mp4Muxer, Resource, Resources, ReviewRequest, ReviewResult, SummaryRequest, SummaryResult,
-    Task, TaskProgress, Transcriber, TranscriptionRequest, Trash, LevelsRequest, MeetingLevels, TrimRequest, Trimmer,
+    Task, TaskProgress, Transcriber, TranscriptionRequest, Trash, LevelsRequest, RecordingLevels, TrimRequest, Trimmer,
 };
 use greffier_core::search::{Found, Location, NearbyUtterance, SearchQuery};
-use greffier_core::{DateTime, Greffier, MeetingId, SpeakerTurn, Word, playback_timestamp};
+use greffier_core::{DateTime, Greffier, RecordingId, SpeakerTurn, Word, playback_timestamp};
 use serde::Serialize;
 
 use crate::reading::Reading;
@@ -28,12 +28,12 @@ use crate::{Context, Failure, HELP, args};
 /// At most this many results in all, by default.
 const LIMIT: usize = 30;
 
-/// At most this many summary lines and as many utterances per meeting when the results come
-/// from many meetings (the core's default), so that one meeting does not hide the others. When
+/// At most this many summary lines and as many utterances per recording when the results come
+/// from many recordings (the core's default), so that one recording does not hide the others. When
 /// fewer lines are found, the cap rises as far as the limit allows ([`share`]).
-const PER_MEETING: usize = 5;
+const PER_RECORDING: usize = 5;
 
-/// The other meetings named on the last line, at most.
+/// The other recordings named on the last line, at most.
 const LISTED: usize = 10;
 
 pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
@@ -75,12 +75,12 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
     }
     let day = |d: Day| DateTime::new(d.0, d.1, d.2, 0, 0);
     let mut query = SearchQuery { text: text.clone(), since: first.map(day), until: last.map(day), speaker, locations, results: limit, context, ..SearchQuery::default() };
-    // Every line found, to share the limit and count what it leaves out, meeting by meeting.
+    // Every line found, to share the limit and count what it leaves out, recording by recording.
     let everything = g.find(&SearchQuery { summary_lines: usize::MAX, utterances: usize::MAX, results: usize::MAX, context: 0, width: usize::MAX, ..query.clone() });
-    let mut found: Vec<(MeetingId, Count)> = Vec::new();
+    let mut found: Vec<(RecordingId, Count)> = Vec::new();
     for f in &everything.results {
-        if found.last().is_none_or(|(m, _)| *m != f.meeting) {
-            found.push((f.meeting, Count::default()));
+        if found.last().is_none_or(|(m, _)| *m != f.recording) {
+            found.push((f.recording, Count::default()));
         }
         if let Some((_, count)) = found.last_mut() {
             count.add(f.location);
@@ -93,7 +93,7 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
     let results: Vec<Line> = report.results.into_iter().map(|f| Line::new(&g, &reading, f)).collect();
 
     if a.flag("--json") {
-        return Ok(crate::json(&SearchJson { results: results.iter().map(Line::json).collect(), total: report.total, meetings: report.meetings }));
+        return Ok(crate::json(&SearchJson { results: results.iter().map(Line::json).collect(), total: report.total, recordings: report.recordings }));
     }
     if results.is_empty() {
         // Each word may be there, on different lines.
@@ -103,13 +103,13 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
         return Ok(format!("No results for \"{text}\".\n"));
     }
     let mut s = String::new();
-    let mut shown: HashMap<MeetingId, usize> = HashMap::new();
-    for meeting in results.chunk_by(|a, b| a.found.meeting == b.found.meeting) {
-        s += &format!("{} · {}\n", meeting[0].identifier, meeting[0].title);
-        shown.insert(meeting[0].found.meeting, meeting.len());
+    let mut shown: HashMap<RecordingId, usize> = HashMap::new();
+    for recording in results.chunk_by(|a, b| a.found.recording == b.found.recording) {
+        s += &format!("{} · {}\n", recording[0].identifier, recording[0].title);
+        shown.insert(recording[0].found.recording, recording.len());
         // The utterances found and those around them, in order, each once: found wins.
         let mut conversation: BTreeMap<usize, String> = BTreeMap::new();
-        for r in meeting {
+        for r in recording {
             let f = &r.found;
             let at = f.instant.map(|t| format!("[{}] ", playback_timestamp(t))).unwrap_or_default();
             match (f.location, f.utterance) {
@@ -125,8 +125,8 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
         }
         s += &conversation.into_values().collect::<String>();
     }
-    // What the limits left out, meeting by meeting, most recent first.
-    let left: Vec<(MeetingId, usize)> = found.iter().map(|(m, c)| (*m, c.total() - shown.get(m).copied().unwrap_or(0))).filter(|(_, n)| *n > 0).collect();
+    // What the limits left out, recording by recording, most recent first.
+    let left: Vec<(RecordingId, usize)> = found.iter().map(|(m, c)| (*m, c.total() - shown.get(m).copied().unwrap_or(0))).filter(|(_, n)| *n > 0).collect();
     if !left.is_empty() {
         let hidden: usize = left.iter().map(|(_, n)| n).sum();
         let mut listed: Vec<String> = left.iter().take(LISTED).map(|(m, n)| format!("{} ({n})", identifier(&g, &reading, *m))).collect();
@@ -137,7 +137,7 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
             "… {hidden} more {} in {} {}: {}\nNarrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n",
             if hidden == 1 { "result" } else { "results" },
             left.len(),
-            if left.len() == 1 { "meeting" } else { "meetings" },
+            if left.len() == 1 { "recording" } else { "recordings" },
             listed.join(", ")
         );
     }
@@ -155,12 +155,12 @@ fn location_name(location: Location) -> &'static str {
     LOCATIONS.iter().find(|(_, l)| *l == location).map_or("?", |(n, _)| n)
 }
 
-/// The identifier of a meeting of the core opened to search, "?" if it has none.
-fn identifier(g: &Greffier, reading: &Reading, meeting: MeetingId) -> String {
-    g.meeting(meeting).and_then(|m| reading.identifier(&m.folder_name)).unwrap_or("?").to_string()
+/// The identifier of a recording of the core opened to search, "?" if it has none.
+fn identifier(g: &Greffier, reading: &Reading, recording: RecordingId) -> String {
+    g.recording(recording).and_then(|m| reading.identifier(&m.folder_name)).unwrap_or("?").to_string()
 }
 
-/// A meeting's lines found, by place.
+/// A recording's lines found, by place.
 #[derive(Clone, Copy, Default)]
 struct Count {
     title: usize,
@@ -187,12 +187,12 @@ impl Count {
     }
 }
 
-/// The summary lines and utterances shown per meeting: the most whose lines all fit in the
-/// limit, at least [`PER_MEETING`]. Everything found is shown when it fits; otherwise the
-/// limit is shared between the meetings found rather than spent on the most recent.
+/// The summary lines and utterances shown per recording: the most whose lines all fit in the
+/// limit, at least [`PER_RECORDING`]. Everything found is shown when it fits; otherwise the
+/// limit is shared between the recordings found rather than spent on the most recent.
 fn share<'a>(counts: impl Iterator<Item = &'a Count> + Clone, limit: usize) -> usize {
     let most = counts.clone().map(|c| c.summary.max(c.transcription)).max().unwrap_or(0).min(limit);
-    (PER_MEETING..=most).rev().find(|&cap| counts.clone().map(|c| c.within(cap)).sum::<usize>() <= limit).unwrap_or(PER_MEETING)
+    (PER_RECORDING..=most).rev().find(|&cap| counts.clone().map(|c| c.within(cap)).sum::<usize>() <= limit).unwrap_or(PER_RECORDING)
 }
 
 /// `text` cut to `width` characters, between two words, with "…".
@@ -207,7 +207,7 @@ fn utterance(start: f64, speaker: Option<&str>, text: &str) -> String {
     format!("[{}] {}: {text}", playback_timestamp(start), speaker.unwrap_or("?"))
 }
 
-/// A line found, with its meeting's identifier and title, and its excerpt without the
+/// A line found, with its recording's identifier and title, and its excerpt without the
 /// summary's own "(h:mm:ss)", already given by its instant.
 struct Line {
     identifier: String,
@@ -219,8 +219,8 @@ struct Line {
 
 impl Line {
     fn new(g: &Greffier, reading: &Reading, found: Found) -> Line {
-        let identifier = identifier(g, reading, found.meeting);
-        let title = g.meeting(found.meeting).map(|m| m.title.clone()).unwrap_or_default();
+        let identifier = identifier(g, reading, found.recording);
+        let title = g.recording(found.recording).map(|m| m.title.clone()).unwrap_or_default();
         let (excerpt, highlights) = match (found.location, found.instant) {
             (Location::Summary, Some(t)) => without_stamp(&found.excerpt, &found.highlights, t),
             _ => (found.excerpt.clone(), found.highlights.clone()),
@@ -272,15 +272,15 @@ fn without_stamp(excerpt: &str, highlights: &[(usize, usize)], instant: f64) -> 
 #[derive(Serialize)]
 struct SearchJson {
     results: Vec<ResultJson>,
-    /// The lines found without the limits, and the number of meetings they come from.
+    /// The lines found without the limits, and the number of recordings they come from.
     total: usize,
-    meetings: usize,
+    recordings: usize,
 }
 
 #[derive(Serialize)]
 struct ResultJson {
     identifier: String,
-    /// Its meeting's title.
+    /// Its recording's title.
     title: String,
     /// `title`, `summary` or `transcription`.
     location: &'static str,
@@ -309,12 +309,12 @@ struct NearbyJson {
 
 // --- A core that cannot write ------------------------------------------------------------
 
-/// Every adapter, refusing everything: the command line opens the core to read the meetings and
+/// Every adapter, refusing everything: the command line opens the core to read the recordings and
 /// search them, never sends it a command nor advances it, and if it ever did, nothing would be
 /// recorded, processed, trashed or written.
 struct ReadOnly;
 
-const READ_ONLY: &str = "the command line reads the meetings without writing anything";
+const READ_ONLY: &str = "the command line reads the recordings without writing anything";
 
 /// A task that fails at once.
 struct Refused;
@@ -404,7 +404,7 @@ impl Mp4Muxer for ReadOnly {
 }
 
 impl AudioLevels for ReadOnly {
-    fn mac_audio_levels(&mut self, _: LevelsRequest) -> BoxedTask<Option<MeetingLevels>> {
+    fn mac_audio_levels(&mut self, _: LevelsRequest) -> BoxedTask<Option<RecordingLevels>> {
         Box::new(Refused)
     }
 }

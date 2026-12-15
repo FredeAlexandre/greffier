@@ -13,11 +13,11 @@ use bench::{Bench, word};
 use greffier_core::adapters::{Adapters, SingleSpeaker};
 use greffier_core::folder::Import;
 use greffier_core::fake::{FakeDiarizer, FakeTranscriber};
-use greffier_core::{Command, DateTime, Stage, Event, MeetingId, Word, Settings, Role, Status};
+use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Word, Settings, Role, Status};
 
 /// The fixtures' video (12 s).
 fn video() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meetings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4")
 }
 
 /// The bench adapters, with this transcriber and without diarization.
@@ -28,18 +28,18 @@ fn with_transcriber(t: FakeTranscriber) -> Adapters {
     a
 }
 
-fn import_media(bench: &mut Bench) -> MeetingId {
+fn import_media(bench: &mut Bench) -> RecordingId {
     let import = Import { media: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), find_end: true };
     let ev = bench.execute(Command::Import(import));
-    ev.iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(*id) } else { None }).expect("imported meeting")
+    ev.iter().find_map(|e| if let Event::RecordingImported(id) = e { Some(*id) } else { None }).expect("imported recording")
 }
 
-fn texts(bench: &Bench, id: MeetingId) -> Vec<String> {
-    bench.meeting(id).utterances.iter().map(|r| r.text.clone()).collect()
+fn texts(bench: &Bench, id: RecordingId) -> Vec<String> {
+    bench.recording(id).utterances.iter().map(|r| r.text.clone()).collect()
 }
 
-fn file(bench: &Bench, id: MeetingId, role: Role) -> String {
-    let r = bench.meeting(id);
+fn file(bench: &Bench, id: RecordingId, role: Role) -> String {
+    let r = bench.recording(id);
     bench.read(&bench.greffier.folder().file(&r.folder_name, role))
 }
 
@@ -52,7 +52,7 @@ fn write_lexicon(bench: &Bench, vocabulary: &str) -> PathBuf {
     path
 }
 
-fn process_transcription(bench: &mut Bench, id: MeetingId) {
+fn process_transcription(bench: &mut Bench, id: RecordingId) {
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| matches!(s, Status::Running { stage: Stage::Review, .. } | Status::Failed { .. } | Status::Done));
 }
@@ -77,7 +77,7 @@ fn lexicon_vocabulary_section_is_given_to_the_transcriber_on_every_transcription
     // The lexicon is reread: a change applies to the next transcription.
     bench.advance_until(id, |s| *s == Status::Done);
     write_lexicon(&bench, "Réunion Ormeau avec Gaspard.");
-    bench.execute(Command::Redo { meeting: id, stage: Stage::Transcription });
+    bench.execute(Command::Redo { recording: id, stage: Stage::Transcription });
     bench.advance_until(id, |s| matches!(s, Status::Running { stage: Stage::Review, .. }));
     assert_eq!(seen.borrow()[1], "Réunion Ormeau avec Gaspard.");
 }
@@ -106,7 +106,7 @@ fn transcriber_receives_the_imported_media_and_its_duration() {
         Ok(bench::words())
     })));
     let id = import_media(&mut bench);
-    let name = bench.meeting(id).folder_name.clone();
+    let name = bench.recording(id).folder_name.clone();
     process_transcription(&mut bench, id);
     let (audio, duration) = seen.borrow()[0].clone();
     assert_eq!(audio, bench.greffier.folder().media(&name).expect("imported media"));
@@ -143,7 +143,7 @@ fn bracketed_noises_and_empty_words_are_removed() {
     let id = import_media(&mut bench);
     process_transcription(&mut bench, id);
 
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     let kept: Vec<&str> = r.words.iter().map(|m| m.text.as_str()).collect();
     assert_eq!(kept, ["Bonjour", "Gaspard.", "On", "commence.", "(enfin", "si", "tout", "le", "monde", "est", "là.", "[applaudissements"]);
     assert_eq!(texts(&bench, id), ["Bonjour Gaspard. On commence. (enfin si tout le monde est là. [applaudissements"]);
@@ -156,7 +156,7 @@ fn without_diarization_all_words_go_to_a_single_speaker() {
     let id = import_media(&mut bench);
     process_transcription(&mut bench, id);
 
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     let labels: Vec<&str> = r.speakers.iter().map(|l| l.label.as_str()).collect();
     assert_eq!(labels, ["SPEAKER_00"]);
     assert!(r.utterances.iter().all(|x| x.speaker == 0));
@@ -178,7 +178,7 @@ fn an_utterance_starts_after_a_2_s_pause() {
     process_transcription(&mut bench, id);
 
     assert_eq!(texts(&bench, id), ["On démarre. Lumion avance.", "Ensuite Ormeau."]);
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     assert_eq!((r.utterances[0].start, r.utterances[0].end), (0.0, 3.5));
     assert_eq!((r.utterances[1].start, r.utterances[1].end), (5.5, 6.5));
 }
@@ -272,12 +272,12 @@ fn transcription_progress_is_that_of_the_slowest_half() {
     let id = import_media(&mut bench);
     bench.execute(Command::Process(id));
     bench.advance(2.0);
-    let p = bench.meeting(id).status.progress();
+    let p = bench.recording(id).status.progress();
     assert!((p - 0.5).abs() < 0.05, "{p}");
 }
 
 #[test]
-fn remaining_time_counts_meetings_ahead_in_line() {
+fn remaining_time_counts_recordings_ahead_in_line() {
     let mut bench = Bench::with(with_transcriber(FakeTranscriber::fixed(1.0, bench::words())));
     let first = import_media(&mut bench);
     let second = import_media(&mut bench);
@@ -286,16 +286,16 @@ fn remaining_time_counts_meetings_ahead_in_line() {
     bench.advance(0.1);
 
     assert_eq!((bench.greffier.rank(first), bench.greffier.rank(second)), (Some(0), Some(1)));
-    let own = |id| bench.meeting(id).estimated_time_remaining().expect("in the queue");
+    let own = |id| bench.recording(id).estimated_time_remaining().expect("in the queue");
     let (a, b) = (bench.greffier.time_remaining(first).expect("in progress"), bench.greffier.time_remaining(second).expect("waiting"));
     assert_eq!(a, own(first));
     assert!((b - (a + own(second))).abs() < 1e-9, "{b} ≠ {a} + {}", own(second));
 }
 
 #[test]
-fn the_estimate_follows_the_meeting_duration() {
+fn the_estimate_follows_the_recording_duration() {
     let waiting = |duration: f64| {
-        let mut m = greffier_core::Meeting::new(1, "2026-11-22 14h00 - Essai".into(), DateTime::new(2026, 11, 22, 14, 0), duration);
+        let mut m = greffier_core::Recording::new(1, "2026-11-22 14h00 - Essai".into(), DateTime::new(2026, 11, 22, 14, 0), duration);
         m.status = Status::Pending(Stage::Transcription);
         m.estimated_time_remaining().expect("waiting")
     };
@@ -307,21 +307,21 @@ fn the_estimate_follows_the_meeting_duration() {
 }
 
 #[test]
-fn a_meeting_waiting_at_a_later_stage_has_less_to_wait() {
+fn a_recording_waiting_at_a_later_stage_has_less_to_wait() {
     let mut bench = Bench::new();
-    let done = bench.meeting_to_process();
+    let done = bench.recording_to_process();
     bench.execute(Command::Process(done));
     bench.advance_until(done, |s| *s == Status::Done);
-    let fresh = bench.meeting_to_process();
+    let fresh = bench.recording_to_process();
     // During a capture, the queue waits: both stay waiting.
     bench.execute(Command::StartCapture);
-    bench.execute(Command::Redo { meeting: done, stage: Stage::Summary });
+    bench.execute(Command::Redo { recording: done, stage: Stage::Summary });
     bench.execute(Command::Process(fresh));
-    assert_eq!(bench.meeting(done).status, Status::Pending(Stage::Summary));
-    assert_eq!(bench.meeting(fresh).status, Status::Pending(Stage::Transcription));
+    assert_eq!(bench.recording(done).status, Status::Pending(Stage::Summary));
+    assert_eq!(bench.recording(fresh).status, Status::Pending(Stage::Transcription));
 
-    let summary_only = bench.meeting(done).estimated_time_remaining().expect("waiting");
-    let all = bench.meeting(fresh).estimated_time_remaining().expect("waiting");
+    let summary_only = bench.recording(done).estimated_time_remaining().expect("waiting");
+    let all = bench.recording(fresh).estimated_time_remaining().expect("waiting");
     assert!(summary_only < all / 2.0, "{summary_only} / {all}");
 }
 
@@ -333,12 +333,12 @@ fn stopping_transcription_stops_the_transcriber_and_puts_it_back_to_process() {
     bench.advance(1.0);
     bench.execute(Command::StopProcessing(id));
 
-    assert_eq!(bench.meeting(id).status, Status::ToProcess);
-    assert_eq!(bench.meeting(id).completed_stage, None);
+    assert_eq!(bench.recording(id).status, Status::ToProcess);
+    assert_eq!(bench.recording(id).completed_stage, None);
     assert!(!bench.greffier.busy());
     let sheet = file(&bench, id, Role::Sheet);
     assert!(sheet.contains("statut: a_traiter\n"), "{sheet}");
-    assert!(!bench.greffier.folder().present_roles(&bench.meeting(id).folder_name).contains(&Role::StructuredTranscription));
+    assert!(!bench.greffier.folder().present_roles(&bench.recording(id).folder_name).contains(&Role::StructuredTranscription));
 }
 
 #[test]
@@ -353,14 +353,14 @@ fn a_failed_transcription_keeps_its_message_and_processing_retries_it() {
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| matches!(s, Status::Failed { .. }));
 
-    assert_eq!(bench.meeting(id).status, Status::Failed { stage: Stage::Transcription, message: "Le média n'a pas de son.".into() });
+    assert_eq!(bench.recording(id).status, Status::Failed { stage: Stage::Transcription, message: "Le média n'a pas de son.".into() });
     let sheet = file(&bench, id, Role::Sheet);
     assert!(sheet.contains("statut: echec\netape: transcription\nerreur: \"Le média n'a pas de son.\"\n"), "{sheet}");
 
     bench.execute(Command::Process(id));
-    assert_eq!(bench.meeting(id).status, Status::Pending(Stage::Transcription));
+    assert_eq!(bench.recording(id).status, Status::Pending(Stage::Transcription));
     bench.advance_until(id, |s| matches!(s, Status::Running { stage: Stage::Review, .. }));
     assert_eq!(*attempts.borrow(), 2);
-    assert_eq!(bench.meeting(id).completed_stage, Some(Stage::Transcription));
+    assert_eq!(bench.recording(id).completed_stage, Some(Stage::Transcription));
     assert_eq!(texts(&bench, id), ["Lumion redémarre."]);
 }

@@ -1,6 +1,6 @@
-//! What the UI knows of the remembered settings: the meetings folder (which
+//! What the UI knows of the remembered settings: the recordings folder (which
 //! `GREFFIER_FOLDER=/path` replaces for a single launch, without touching the settings: trials
-//! on a copy, sample meetings; `GREFFIER_APP_FOLDER` likewise replaces the app folder), the real
+//! on a copy, sample recordings; `GREFFIER_APP_FOLDER` likewise replaces the app folder), the real
 //! adapters and the Mac's clock. Both folders, the settings file and the lexicon are found, read
 //! and written by the core ([`greffier_core::settings`], [`greffier_core::Greffier::lexicon`]).
 
@@ -15,18 +15,18 @@ pub fn remembered() -> PersistedSettings {
     PersistedSettings::read(&app_folder())
 }
 
-/// The meetings folder for the window: the core's ([`settings::meetings_folder`]), except that
-/// in the sandbox a `GREFFIER_FOLDER` outside it (the user's meetings, or another worktree's) is
+/// The recordings folder for the window: the core's ([`settings::recordings_folder`]), except that
+/// in the sandbox a `GREFFIER_FOLDER` outside it (the user's recordings, or another worktree's) is
 /// ignored.
-pub fn meetings_folder() -> Option<PathBuf> {
-    let replaced = settings::replaced_meetings_folder().filter(|d| {
+pub fn recordings_folder() -> Option<PathBuf> {
+    let replaced = settings::replaced_recordings_folder().filter(|d| {
         let outside = outside_sandbox(d);
         if outside {
             eprintln!("greffier: GREFFIER_FOLDER {} ignored: outside the sandbox (GREFFIER_REAL_HOME=1 to open it)", d.display());
         }
         !outside
     });
-    settings::meetings_folder_for(replaced, &app_folder())
+    settings::recordings_folder_for(replaced, &app_folder())
 }
 
 /// This process is the installed app, not a build that lives in its worktree's sandbox: only it
@@ -35,24 +35,24 @@ pub fn installed_app() -> bool {
     settings::sandbox().is_none()
 }
 
-/// In the sandbox, `folder` lies outside it: the user's meetings, or another worktree's.
+/// In the sandbox, `folder` lies outside it: the user's recordings, or another worktree's.
 fn outside_sandbox(folder: &Path) -> bool {
     settings::sandbox().is_some_and(|s| !folder.starts_with(&s) && !folder.canonicalize().is_ok_and(|f| s.canonicalize().is_ok_and(|s| f.starts_with(s))))
 }
 
-/// Remembers the meetings folder (and creates it if it does not exist); with `GREFFIER_FOLDER`,
+/// Remembers the recordings folder (and creates it if it does not exist); with `GREFFIER_FOLDER`,
 /// only creates it.
-pub fn choose_meetings_folder(folder: &Path) -> Result<(), String> {
-    if settings::replaced_meetings_folder().is_some() {
-        return settings::create_meetings_folder(folder);
+pub fn choose_recordings_folder(folder: &Path) -> Result<(), String> {
+    if settings::replaced_recordings_folder().is_some() {
+        return settings::create_recordings_folder(folder);
     }
-    settings::choose_meetings_folder(&app_folder(), folder)
+    settings::choose_recordings_folder(&app_folder(), folder)
 }
 
 /// Remembers the core's settings (sources, processing at stop, context folders) and the global shortcut (empty: none).
 pub fn remember_core_settings(r: &greffier_core::Settings, shortcut: &str) -> Result<(), String> {
     let mut remembered = remembered();
-    remembered.from_meeting(r);
+    remembered.take_from(r);
     remembered.shortcut = shortcut.to_string();
     remembered.remember(&app_folder())
 }

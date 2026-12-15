@@ -3,16 +3,16 @@
 A Mac app that records work meetings, transcribes them, reviews them and writes their summary, to
 quickly find what was said, decided and to be done. Everything runs on the Mac (capture,
 transcription, diarization); only the review and the summary go through a Claude Code agent.
-Meetings are stored as readable files (Markdown, JSON, video) in a meetings folder, for the user as
+Recordings are stored as readable files (Markdown, JSON, video) in a recordings folder, for the user as
 well as for their agents. The app's UI and the files it writes are in French.
 
 ## Status
 
 **Cycle 1 built.** The UI, written with [Rune](https://github.com/anomalyco/rune), runs on top of a
 headless core wired to the real adapters: native capture of the screen, the Mac audio and the
-microphone (ScreenCaptureKit, 1080p MP4), import of a past meeting, integrated whisper.cpp
+microphone (ScreenCaptureKit, 1080p MP4), import of a past recording, integrated whisper.cpp
 transcription, diarization by pyannote in a private Python, review and summary by the `claude` CLI,
-writing the files into the meetings folder (watched for changes made outside the app), search,
+writing the files into the recordings folder (watched for changes made outside the app), search,
 trash, menu bar icon. Headless (scenes) and in its tests, the app stays on demo data and fake adapters.
 During the cycles, the app only targets its author's Mac; 1.0.0 will come with an installation guide
 and downloadable packages.
@@ -32,15 +32,15 @@ cargo xtask smoke --with-claude   # and the review and summary by `claude` (cost
 cargo xtask bench    # the benchmark scenarios (time, heap): docs/agents/benchmarks.md
 ```
 
-Except the installed app, every build (`cargo run`, the tests) keeps its settings, meetings and
+Except the installed app, every build (`cargo run`, the tests) keeps its settings, recordings and
 caches in this worktree's sandbox, `.sandbox/home`, not in your home folder: agents work in
 parallel on this Mac (docs/agents/isolation.md). The sandbox's app folder links to your real models
 and Python, which it uses but never installs; `cargo xtask sandbox --seed fixtures` gives it
-meetings. `GREFFIER_REAL_HOME=1 cargo run` opens your real meetings and settings.
+recordings. `GREFFIER_REAL_HOME=1 cargo run` opens your real recordings and settings.
 
 The smoke tests are `#[ignore]`d by `cargo test` (and CI). They need the screen and microphone
 permissions for the app that runs them (Terminal, the IDE), ffmpeg, the installed resources and a
-meeting's audio (`GREFFIER_SMOKE_AUDIO`, default `~/Bench-Transcription/audio/A.wav`); a missing
+recording's audio (`GREFFIER_SMOKE_AUDIO`, default `~/Bench-Transcription/audio/A.wav`); a missing
 prerequisite is skipped and listed in the summary.
 
 ## The macOS VM
@@ -87,22 +87,22 @@ development, `cargo run -- <command>` or `target/debug/greffier <command>` does 
 
 ```sh
 greffier help                         # every command and option
-greffier search recette               # what was said, by meeting
-greffier list                         # the meetings, most recent first
-greffier show 2026-11-20-1000         # a meeting's outline; --summary, --transcription, --json…
+greffier search recette               # what was said, by recording
+greffier list                         # the recordings, most recent first
+greffier show 2026-11-20-1000         # a recording's outline; --summary, --transcription, --json…
 greffier rename 2026-11-20-1000 "Revue de release"
 greffier delete 2026-11-20-1000 --yes # to the Mac's trash
 ```
 
-Reading (`search`, `list`, `show`, `status`) goes straight to the meetings folder and never starts
+Reading (`search`, `list`, `show`, `status`) goes straight to the recordings folder and never starts
 the app. Writing (`import`, `process`, `redo`, `stop`, `rename`, `speaker`, `correct`, `resolve`,
 `check-action`, `delete`) is sent to the running Greffier over `greffier.sock` in the app folder
 ([ADR 0006](docs/adr/0006-cli-talks-to-the-greffier-process.md)); if none runs, the command line
 starts it without a window: `open -g -j -b io.github.fredealexandre.greffier --args --background`
 for the installed app (with `GREFFIER_FOLDER` or `GREFFIER_APP_FOLDER` set, a separate instance
 that gets them: `open -n … --env GREFFIER_FOLDER=…`), the binary itself (`greffier --background`)
-in development. The command line speaks English, with the glossary's terms (meeting, summary,
-utterance, speaker…); meeting content (titles, summaries, transcripts) is printed as recorded, and
+in development. The command line speaks English, with the glossary's terms (recording, summary,
+utterance, speaker…); recording content (titles, summaries, transcripts) is printed as recorded, and
 the app's UI and files stay French. Commands, output and JSON shapes:
 [crates/cli/README.md](crates/cli/README.md).
 
@@ -115,7 +115,7 @@ to show its window and exits.
 
 | Variable | |
 |---|---|
-| `GREFFIER_FOLDER` | another meetings folder, for this run (the command line and the app; outside the installed app, the window ignores one outside its sandbox) |
+| `GREFFIER_FOLDER` | another recordings folder, for this run (the command line and the app; outside the installed app, the window ignores one outside its sandbox) |
 | `GREFFIER_APP_FOLDER` | another app folder (settings, lexicon, search cache, socket, lock) |
 | `GREFFIER_IDLE_QUIT` | seconds a background Greffier waits idle before quitting (300); for trials |
 
@@ -123,7 +123,7 @@ to show its window and exits.
 
 [`skills/greffier/SKILL.md`](skills/greffier/SKILL.md) teaches an agent the way to use the command
 line: `search`, then `show --transcription --from … --to …` on a window around what was found, then
-an answer citing the meeting and the timestamp; for imports, `status` or `--wait` with a
+an answer citing the recording and the timestamp; for imports, `status` or `--wait` with a
 `--timeout`. Make it available to Claude Code in every project with a link:
 
 ```sh
@@ -150,11 +150,11 @@ Scenes and the app's tests keep fake resources.
 
 | Gesture | Where |
 |---|---|
-| ⇧⌘R or the red button | starts / stops a recording (time sped up ×20 in scenes) |
-| ⌘M while recording | sets a marker, visible later on the timeline |
-| Arrêter (stop) | the meeting arrives, goes through Transcription → Review → Summary, "Bilan prêt" banner |
-| A recording left running (scene `trim`) | past 6 min, the end is looked for on the Mac audio: « Fin de réunion détectée à 0:28:04 » (and when the others fell silent, or until when the user concluded; a notification when Greffier is not in front), a handle on the timeline to drag (zoomed in: scene `trim-zoomed`), « Recadrer », before processing; « Recadrer… » on a meeting not processed yet looks again, or lets the end be placed by hand (scene `trim-by-hand`) |
-| "Réunion du sam. 21/11" | meeting not processed yet: speaker count, "Transcrire et faire le bilan" |
+| ⇧⌘R or the red button | starts / stops a capture (time sped up ×20 in scenes) |
+| ⌘M during the capture | sets a marker, visible later on the timeline |
+| Arrêter (stop) | the recording arrives, goes through Transcription → Review → Summary, "Bilan prêt" banner |
+| A capture left running (scene `trim`) | past 6 min, the end is looked for on the Mac audio: « Fin de réunion détectée à 0:28:04 » (and when the others fell silent, or until when the user concluded; a notification when Greffier is not in front), a handle on the timeline to drag (zoomed in: scene `trim-zoomed`), « Recadrer », before processing; « Recadrer… » on a recording not processed yet looks again, or lets the end be placed by hand (scene `trim-by-hand`) |
+| "Réunion du sam. 21/11" | recording not processed yet: speaker count, "Transcrire et faire le bilan" |
 | "Revue de release" | full-width video, timeline by topic and by speaker, decisions (◆), markers |
 | Space, ← → | play / pause, ±10 s |
 | Drag on the tracks | moves playback; click on a topic or a ◆: jumps there |
@@ -165,7 +165,7 @@ Scenes and the app's tests keep fake resources.
 | ⌘K or "Rechercher" | searches titles, summaries and transcriptions; ↩ opens at the right moment |
 | ⌘, or Greffier › "Réglages…" (settings) | opens the settings page, showing the window if it was closed |
 | Transcription › "Refaire…" | redo the review (current lexicon) then the summary, or redo the transcription with another speaker count, then the review and the summary |
-| Right-click on a meeting | menu: open, read the transcription, redo the summary / the review / the transcription, show in Finder, copy the summary, delete (Mac trash, after confirmation, or ⌘⌫ on the open meeting) |
+| Right-click on a recording | menu: open, read the transcription, redo the summary / the review / the transcription, show in Finder, copy the summary, delete (Mac trash, after confirmation, or ⌘⌫ on the open recording) |
 
 ## Headless
 
@@ -187,20 +187,20 @@ The root `Cargo.toml` only declares the workspace (members, patches, profiles); 
 lives in `crates/`, except `xtask/`.
 
 - `crates/core/`: the headless core (crate `greffier-core`, no Rune and no `unsafe`). It owns the state of
-  the meetings, the recording and the processing queue; it is driven by commands
+  the recordings, the capture and the processing queue; it is driven by commands
   (`Greffier::execute`) and time is moved forward with `Greffier::advance`. It only knows the
   adapters' interfaces.
   - `adapters.rs`: the interfaces of everything that leaves the process (capture, transcriber,
     diarizer, agent, resources, trash, MP4 muxing, Mac-audio levels, trim, clock); `fake.rs`: their fakes.
-  - `meeting.rs`: meeting, status, speakers, utterances, passages to check; `summary.rs`: what is
+  - `recording.rs`: recording, status, speakers, utterances, passages to check; `summary.rs`: what is
     read from the Markdown summary; `attribution.rs`: words attributed to speakers, and utterances
-    (the vault's rules); `time.rs`: meeting dates and times.
-  - `folder/`: the meetings folder (naming, sheet, transcriptions, import, renaming, fingerprints,
-    MP4 duration); `identifier.rs`: a meeting's identifier (`2026-11-20-0939`) and what may name
+    (the vault's rules); `time.rs`: recording dates and times.
+  - `folder/`: the recordings folder (naming, sheet, transcriptions, import, renaming, fingerprints,
+    MP4 duration); `identifier.rs`: a recording's identifier (`2026-11-20-0939`) and what may name
     it; `watch.rs`, `search.rs`, `deletion.rs`, `title.rs`: reread the folder, search,
     move to the trash, rename from the title; `trim.rs`: the meeting's end found on the Mac-audio
     track, and the trim of a recording not processed yet (ADR 0007).
-  - `settings.rs`: where the app and meetings folders are (`GREFFIER_APP_FOLDER`,
+  - `settings.rs`: where the app and recordings folders are (`GREFFIER_APP_FOLDER`,
     `GREFFIER_FOLDER`), the remembered settings (`settings.json` in the app folder); `resources.rs`: the
     resource catalog (URLs, sizes, sha256) and its adapter; `lexicon.rs` and
     `resources/lexicon.md`: the shipped lexicon.
@@ -215,7 +215,7 @@ lives in `crates/`, except `xtask/`.
   the Mac trash, MP4 muxing of imported media, the trim of a recording without re-encoding. `crates/menubar/` (`greffier-menubar`): the menu bar icon
   and the application menu (the menu bar's « Greffier » menu).
 - `crates/cli/` (`greffier-cli`): the command line for agents (ADR 0006). Reading (`list`,
-  `show`, `status`, `--json`, shapes in its `README.md`) goes to the meetings folder; writing
+  `show`, `status`, `--json`, shapes in its `README.md`) goes to the recordings folder; writing
   (`import`, `process`, `rename`…) goes over a socket to the Greffier process, launched without a
   window if needed. `src/server/` is that process's side (protocol, actions on the core, socket,
   lock, idle quit), shared by the app and `greffier-test-server`, the tests' host. It depends on
@@ -224,9 +224,9 @@ lives in `crates/`, except `xtask/`.
   - `src/lib.rs`: playback, shortcuts, shell, scenes; `src/main.rs` hands a command
     (`greffier list`…) to `greffier-cli`, and otherwise runs the UI. `src/command_line.rs`: the
     app as the process the command line talks to: lock, socket, `--background`, idle quit.
-  - `src/meeting.rs`: meeting page, video, tabs. `src/timeline.rs`: the timeline.
+  - `src/recording.rs`: recording page, video, tabs. `src/timeline.rs`: the timeline.
     `src/overlays.rs`: ⌘K search, deletion confirmation.
-  - `src/pages.rs`: overview, recording, settings, first launch. `src/sidebar.rs`: sidebar and
+  - `src/pages.rs`: overview, capture, settings, first launch. `src/sidebar.rs`: sidebar and
     right-click menu. `src/ui.rs`: small shared UI pieces.
   - `src/check.rs`, `src/speakers.rs`, `src/redo.rs`, `src/title.rs`, `src/import.rs`: the À
     vérifier (passages to check) and Locuteurs (speakers) tabs, redoing a stage, changing the

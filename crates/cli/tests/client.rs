@@ -1,6 +1,6 @@
 //! The commands that write, from the command line to a Greffier process running in a thread of
 //! the test (a core on fake adapters, a real socket): what each sends, what it prints, its exit
-//! code; reaching the process, and refusing one on another meetings folder.
+//! code; reaching the process, and refusing one on another recordings folder.
 
 mod common;
 
@@ -23,7 +23,7 @@ fn on(folder: &Path, app: &Path) -> Context {
     let mut process = Process::new(app, Launch::Nothing);
     process.patience = Duration::from_millis(200);
     process.poll = Duration::from_millis(20);
-    Context { meetings_folder: Some(folder.to_path_buf()), app_folder: None, live: None, process: Some(process) }
+    Context { recordings_folder: Some(folder.to_path_buf()), app_folder: None, live: None, process: Some(process) }
 }
 
 fn ok(cx: &Context, args: &[&str]) -> String {
@@ -104,9 +104,9 @@ fn what_the_process_refuses_exits_with_1() {
     let s = serve(fixtures(), adapters, 0.0);
     let cx = cx(&s);
     for (args, message) in [
-        (&["rename", "2025", "Title"][..], "greffier: meeting not found: \"2025\"\n"),
+        (&["rename", "2025", "Title"][..], "greffier: recording not found: \"2025\"\n"),
         (&["speaker", "name", "2026-11-20", "Bob", "X"], "greffier: speaker not found: \"Bob\" (index, label SPEAKER_00 or displayed name)\n"),
-        (&["stop", "2026-11-20"], "greffier: the meeting is not being processed\n"),
+        (&["stop", "2026-11-20"], "greffier: the recording is not being processed\n"),
         (&["check-action", "2026-11-20", "9"], "greffier: action not found: \"9\" (number from 1 to 2)\n"),
     ] {
         assert_eq!(failed(&cx, args, 1).err, message, "{args:?}");
@@ -119,9 +119,9 @@ fn the_core_s_refusals_come_back_in_english() {
     let cx = cx(&s);
     let notes = s.folder.0.join("notes.txt");
     for (args, message) in [
-        (&["process", "2026-11-20"][..], "the meeting is already processed (greffier redo to redo a stage)"),
+        (&["process", "2026-11-20"][..], "the recording is already processed (greffier redo to redo a stage)"),
         (&["redo", "2026-11-19", "review"], "the earlier stages are not done"),
-        (&["stop", "2026-11-19"], "the meeting is not being processed"),
+        (&["stop", "2026-11-19"], "the recording is not being processed"),
         (&["rename", "2026-11-20", " "], "the title is empty"),
         (&["speaker", "name", "2026-11-20", "0", " "], "the name is empty"),
         (&["speaker", "merge", "2026-11-20", "0", "2"], "these two speakers are already the same voice"),
@@ -141,11 +141,11 @@ fn usage_errors_exit_with_2_and_send_nothing() {
     let app = Temp::new();
     let cx = on(&f.0, &app.0);
     for (args, message) in [
-        (&["delete", "2026-11-20"][..], "greffier delete moves the meeting to the trash: confirm with greffier delete 2026-11-20 --yes"),
+        (&["delete", "2026-11-20"][..], "greffier delete moves the recording to the trash: confirm with greffier delete 2026-11-20 --yes"),
         (&["redo", "2026-11-20", "bilan"], "unknown stage: \"bilan\" (transcription, review or summary)"),
         (&["redo", "2026-11-20"], "missing the stage (transcription, review or summary)"),
         (&["rename", "2026-11-20"], "missing the title"),
-        (&["rename"], "missing the meeting"),
+        (&["rename"], "missing the recording"),
         (&["speaker", "rename", "2026-11-20", "0"], "greffier speaker rename: name, merge or split"),
         (&["speaker", "merge", "2026-11-20", "0"], "missing the speaker to merge into"),
         (&["resolve", "2026-11-20", "1", "correct"], "missing the correction's text"),
@@ -173,13 +173,36 @@ fn help_lists_the_commands_that_write() {
 }
 
 #[test]
-fn a_process_on_another_meetings_folder_is_refused() {
+fn a_process_on_another_recordings_folder_is_refused() {
     let s = serve(fixtures(), adapters, 0.0);
     let other = fixtures();
     let o = failed(&on(&other.0, &s.app.0), &["rename", "2026-11-20", "Autre"], 3);
     let theirs = s.folder.0.canonicalize().unwrap();
-    assert!(o.err.starts_with(&format!("greffier: Greffier runs on another meetings folder: {}", theirs.display())), "{}", o.err);
+    assert!(o.err.starts_with(&format!("greffier: Greffier runs on another recordings folder: {}", theirs.display())), "{}", o.err);
     assert!(other.0.join(RELEASE).exists() && s.folder.0.join(RELEASE).exists(), "nothing renamed");
+}
+
+/// The Greffier installed before the protocol said `recording` (version 4), as it greets: its
+/// answer is still read, so that the refusal says what to do, and it is asked nothing else.
+#[test]
+fn a_process_speaking_protocol_4_is_refused() {
+    use std::io::{BufRead, BufReader, Write};
+    let f = fixtures();
+    let app = Temp::new();
+    let listener = std::os::unix::net::UnixListener::bind(greffier_cli::server::socket_path(&app.0)).expect("socket");
+    let folder = f.0.canonicalize().unwrap();
+    let old = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("a connection");
+        let mut writer = stream.try_clone().unwrap();
+        let mut lines = BufReader::new(stream).lines();
+        let hello = lines.next().expect("a request").unwrap();
+        writeln!(writer, r#"{{"hello":{{"version":4,"pid":4242,"meetings_folder":{:?},"background":true}}}}"#, folder.display().to_string()).unwrap();
+        (hello, lines.next().map(Result::unwrap))
+    });
+    let o = failed(&on(&f.0, &app.0), &["rename", "2026-11-20", "Autre"], 3);
+    assert_eq!(o.err, "greffier: Greffier (pid 4242) speaks another version of the protocol (4, the command expects 5): update it (cargo xtask install-app) or quit it.\n");
+    assert_eq!(old.join().unwrap(), ("\"hello\"".to_string(), None), "nothing asked beyond the greeting");
+    assert!(f.0.join(RELEASE).exists(), "nothing renamed");
 }
 
 #[test]
@@ -235,7 +258,7 @@ fn busy_process(folder: &Path, app: &Path, delay: Duration) -> std::thread::Join
         let mut writer = stream;
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
-        let hello = Response::Hello(Hello { version: VERSION, pid: 1, meetings_folder: Some(folder), background: true });
+        let hello = Response::Hello(Hello { version: VERSION, pid: 1, recordings_folder: Some(folder), background: true });
         writer.write_all(encode(&hello).as_bytes()).unwrap();
         line.clear();
         reader.read_line(&mut line).unwrap();
@@ -295,7 +318,7 @@ fn import_prints_the_identifier_then_waits_for_the_end() {
     }
     assert!(o.err.lines().count() <= 4, "one line per stage: {}", o.err);
     // The summary renamed the folder; the identifier stays.
-    let listed = run_in(&Context { meetings_folder: Some(s.folder.0.clone()), app_folder: None, live: None, process: None }, &["show", id, "--summary"]);
+    let listed = run_in(&Context { recordings_folder: Some(s.folder.0.clone()), app_folder: None, live: None, process: None }, &["show", id, "--summary"]);
     assert_eq!(listed.code, 0, "{}", listed.err);
 }
 
@@ -444,9 +467,9 @@ fn a_pin_made_outside_greffier_is_seen_by_the_process() {
 }
 
 #[test]
-fn pin_and_unpin_take_one_meeting() {
+fn pin_and_unpin_take_one_recording() {
     let f = fixtures();
     let cx = on(&f.0, &Temp::new().0);
-    assert_eq!(failed(&cx, &["pin"], 2).err, "greffier: missing the meeting (see greffier help)\n");
+    assert_eq!(failed(&cx, &["pin"], 2).err, "greffier: missing the recording (see greffier help)\n");
     assert_eq!(failed(&cx, &["unpin", "2026-11-20", "2026-11-19"], 2).err, "greffier: extra argument: \"2026-11-19\" (see greffier help)\n");
 }

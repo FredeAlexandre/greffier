@@ -1,30 +1,30 @@
 //! What the user typed, read against the live core, with the numbering of `greffier show`:
-//! meetings as [`Identifiers::resolve`] reads them (a path, if it leads into the meetings
+//! recordings as [`Identifiers::resolve`] reads them (a path, if it leads into the recordings
 //! folder), utterances, passages and actions from 1
 //! (`#3` or `3`), an utterance also by an instant in it (`0:12:05`), speakers by index (`0`),
 //! label (`SPEAKER_00`) or displayed name.
 
-use greffier_core::{Greffier, MeetingId, playback_timestamp};
+use greffier_core::{Greffier, RecordingId, playback_timestamp};
 
 use super::identifiers;
 
-/// The meeting `query` names (identifier, folder name or path, date, start of identifier). The
+/// The recording `query` names (identifier, folder name or path, date, start of identifier). The
 /// candidates of an ambiguous query come with their live titles.
-pub(super) fn meeting_named(core: &Greffier, query: &str) -> Result<MeetingId, String> {
+pub(super) fn recording_named(core: &Greffier, query: &str) -> Result<RecordingId, String> {
     let identifiers = identifiers(core);
-    let query = crate::reading::in_meetings_folder(query, core.folder().root())?;
+    let query = crate::reading::in_recordings_folder(query, core.folder().root())?;
     let name = identifiers.resolve(query).map_err(|mut e| {
         for (identifier, title) in &mut e.candidates {
-            let meeting = identifiers.iter().find(|(i, _)| i == identifier).and_then(|(_, n)| core.meetings().iter().find(|m| m.folder_name == n));
-            if let Some(m) = meeting {
+            let recording = identifiers.iter().find(|(i, _)| i == identifier).and_then(|(_, n)| core.recordings().iter().find(|m| m.folder_name == n));
+            if let Some(m) = recording {
                 *title = m.title.clone();
             }
         }
         e.to_string()
     })?;
-    match core.meetings().iter().find(|m| m.folder_name == name) {
+    match core.recordings().iter().find(|m| m.folder_name == name) {
         Some(m) => Ok(m.id),
-        None => Err(format!("meeting {} is still recording", identifiers.of(name).unwrap_or(name))),
+        None => Err(format!("recording {} is still being captured", identifiers.of(name).unwrap_or(name))),
     }
 }
 
@@ -35,8 +35,8 @@ pub(super) fn number(s: &str, count: usize) -> Option<usize> {
 }
 
 /// The utterance `s` names: its number, or an instant (`h:mm:ss`, `m:ss`) inside it.
-pub(super) fn utterance(core: &Greffier, meeting: MeetingId, s: &str) -> Result<usize, String> {
-    let m = core.meeting(meeting).ok_or("unknown meeting")?;
+pub(super) fn utterance(core: &Greffier, recording: RecordingId, s: &str) -> Result<usize, String> {
+    let m = core.recording(recording).ok_or("unknown recording")?;
     let count = m.utterances.len();
     if count == 0 {
         return Err("no transcription yet".into());
@@ -72,8 +72,8 @@ fn folded(s: &str) -> String {
 
 /// The speaker `s` names, with its label: its index, its label, or the name a single voice
 /// displays (a merged speaker displays the voice replacing it).
-pub(super) fn speaker(core: &Greffier, meeting: MeetingId, s: &str) -> Result<(usize, String), String> {
-    let m = core.meeting(meeting).ok_or("unknown meeting")?;
+pub(super) fn speaker(core: &Greffier, recording: RecordingId, s: &str) -> Result<(usize, String), String> {
+    let m = core.recording(recording).ok_or("unknown recording")?;
     if m.speakers.is_empty() {
         return Err("no transcription yet".into());
     }

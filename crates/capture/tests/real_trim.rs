@@ -17,7 +17,7 @@ use greffier_core::demo;
 use greffier_core::fake::FakeTrash;
 use greffier_core::folder::Import;
 use greffier_core::trim::TrimState;
-use greffier_core::{Command as CoreCommand, DateTime, Event, Greffier, MeetingId};
+use greffier_core::{Command as CoreCommand, DateTime, Event, Greffier, RecordingId};
 use greffier_engines::MacAudioLevels;
 use serde_json::Value;
 
@@ -38,7 +38,7 @@ fn a_capture_left_running_is_trimmed_at_the_end_of_the_call_without_re_encoding(
     let before = probe(&ffprobe, &media);
 
     let folder = temp.0.join("Réunions");
-    std::fs::create_dir_all(&folder).expect("meetings folder");
+    std::fs::create_dir_all(&folder).expect("recordings folder");
     let trash = FakeTrash::new();
     let adapters = Adapters {
         audio_levels: Box::new(MacAudioLevels),
@@ -53,9 +53,9 @@ fn a_capture_left_running_is_trimmed_at_the_end_of_the_call_without_re_encoding(
         .execute(CoreCommand::Import(import))
         .expect("import")
         .into_iter()
-        .find_map(|e| if let Event::MeetingImported(id) = e { Some(id) } else { None })
-        .expect("imported meeting");
-    let copy = core.media_file(id).expect("the meeting's media");
+        .find_map(|e| if let Event::RecordingImported(id) = e { Some(id) } else { None })
+        .expect("imported recording");
+    let copy = core.media_file(id).expect("the recording's media");
     let copy_created = std::fs::metadata(&copy).and_then(|m| m.created()).expect("creation date");
 
     // The analysis.
@@ -67,7 +67,7 @@ fn a_capture_left_running_is_trimmed_at_the_end_of_the_call_without_re_encoding(
 
     // The trim.
     let started = Instant::now();
-    core.execute(CoreCommand::Trim { meeting: id, start: 0.0, end }).expect("trim");
+    core.execute(CoreCommand::Trim { recording: id, start: 0.0, end }).expect("trim");
     let message = wait_for(&mut core, id, |e| match e {
         Event::Trimmed(_) => Some(None),
         Event::TrimFailed { message, .. } => Some(Some(message.clone())),
@@ -85,8 +85,8 @@ fn a_capture_left_running_is_trimmed_at_the_end_of_the_call_without_re_encoding(
     assert_eq!(streams(&after), streams(&before), "every track kept, same codecs: nothing re-encoded");
     let duration = number(&after["format"]["duration"]);
     assert!((duration - end).abs() <= 2.5, "the trimmed media lasts {duration} s, the proposed end is {end} s");
-    let meeting_duration = core.meeting(id).expect("meeting").duration;
-    assert!((meeting_duration - duration).abs() <= 0.05, "the meeting says {meeting_duration} s, the file {duration} s");
+    let recording_duration = core.recording(id).expect("recording").duration;
+    assert!((recording_duration - duration).abs() <= 0.05, "the recording says {recording_duration} s, the file {duration} s");
 
     // The creation date: in the MP4, and the file's.
     eprintln!("creation_time: {} -> {}", before["format"]["tags"]["creation_time"], after["format"]["tags"]["creation_time"]);
@@ -133,17 +133,17 @@ fn a_trim_cut_short_by_a_quit_leaves_the_original_and_nothing_else() {
     let media = temp.0.join("réunion.mp4");
     write_media(&ffmpeg, &media, 0.0);
     let folder = temp.0.join("Réunions");
-    std::fs::create_dir_all(&folder).expect("meetings folder");
+    std::fs::create_dir_all(&folder).expect("recordings folder");
     let adapters = || Adapters { audio_levels: Box::new(MacAudioLevels), trimmer: Box::new(MacTrimmer), mp4_muxing: Box::new(MacMp4Muxer), trash: Box::new(FakeTrash::new()), ..demo::adapters() };
     let mut core = Greffier::open(&folder, adapters());
     let import = Import { media: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion".into(), find_end: true };
-    let id = core.execute(CoreCommand::Import(import)).expect("import").into_iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(id) } else { None }).expect("imported");
+    let id = core.execute(CoreCommand::Import(import)).expect("import").into_iter().find_map(|e| if let Event::RecordingImported(id) = e { Some(id) } else { None }).expect("imported");
     let copy = core.media_file(id).expect("media");
     let original = std::fs::read(&copy).expect("media");
     let end = wait_for(&mut core, id, |e| if let Event::TrimProposed { end, .. } = e { Some(*end) } else { None });
 
     // The trim starts, and the app quits at once, the export under way.
-    core.execute(CoreCommand::Trim { meeting: id, start: 0.0, end }).expect("trim");
+    core.execute(CoreCommand::Trim { recording: id, start: 0.0, end }).expect("trim");
     drop(core);
     std::thread::sleep(Duration::from_secs(2));
 
@@ -151,7 +151,7 @@ fn a_trim_cut_short_by_a_quit_leaves_the_original_and_nothing_else() {
     let staging = copy.parent().expect("folder").join(greffier_core::trim::STAGING_FOLDER);
     assert!(!staging.exists(), "the leftovers are cleaned up at launch");
     assert_eq!(std::fs::read(&copy).expect("media"), original, "the original is whole");
-    let reread = core.meetings().iter().find(|m| m.folder_name == copy.parent().unwrap().file_name().unwrap().to_string_lossy()).expect("meeting");
+    let reread = core.recordings().iter().find(|m| m.folder_name == copy.parent().unwrap().file_name().unwrap().to_string_lossy()).expect("recording");
     assert!((reread.duration - LENGTH).abs() < 1.0, "{}", reread.duration);
 }
 
@@ -201,12 +201,12 @@ fn the_levels_of_a_long_media_stay_on_its_clock() {
     assert!((end - (LONG_CALL_END + 5.0)).abs() < 1.0, "proposed end {end} s");
 }
 
-/// Moves the core's time until an event of this meeting gives a value (at most two minutes).
-fn wait_for<T>(core: &mut Greffier, id: MeetingId, mut pick: impl FnMut(&Event) -> Option<T>) -> T {
+/// Moves the core's time until an event of this recording gives a value (at most two minutes).
+fn wait_for<T>(core: &mut Greffier, id: RecordingId, mut pick: impl FnMut(&Event) -> Option<T>) -> T {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(120) {
         for e in core.advance(0.05) {
-            let ours = matches!(&e, Event::TrimProposed { meeting, .. } | Event::TrimFailed { meeting, .. } if *meeting == id) || e == Event::Trimmed(id);
+            let ours = matches!(&e, Event::TrimProposed { recording, .. } | Event::TrimFailed { recording, .. } if *recording == id) || e == Event::Trimmed(id);
             if ours && let Some(v) = pick(&e) {
                 return v;
             }

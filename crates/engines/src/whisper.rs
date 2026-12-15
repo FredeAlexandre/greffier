@@ -81,7 +81,7 @@ pub fn transcribe(model: &Path, vad: &Path, samples: &[i16], vocabulary: &str, s
     let settings = Settings { model: model_c.as_ptr(), vad: vad_c.as_ptr(), language: language.as_ptr(), threads: THREADS, vocabulary: vocabulary.as_ptr() };
     let mut context = Context { words: Vec::new(), progress, stop };
     let mut error = vec![0 as c_char; 512];
-    let n = c_int::try_from(pcm.len()).map_err(|_| "réunion trop longue pour whisper.cpp".to_string())?;
+    let n = c_int::try_from(pcm.len()).map_err(|_| "enregistrement trop long pour whisper.cpp".to_string())?;
     // SAFETY: all pointers stay valid during the call, which is synchronous.
     let code = unsafe {
         greffier_transcribe(&settings, pcm.as_ptr(), n, &mut context as *mut Context as *mut c_void, on_word, on_progress, abandon, error.as_mut_ptr(), error.len() as c_int)

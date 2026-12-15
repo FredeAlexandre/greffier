@@ -1,7 +1,7 @@
-//! The fingerprints of a meeting's files: enough to see that a file changed since the core's
+//! The fingerprints of a recording's files: enough to see that a file changed since the core's
 //! last pass without reading it again (modification date, size, inode).
 //!
-//! The core remembers the fingerprint of each meeting folder. When it writes a file itself, it
+//! The core remembers the fingerprint of each recording folder. When it writes a file itself, it
 //! records the new fingerprint right away: its own writes are never mistaken for changes made
 //! outside the app.
 
@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{Seek, SeekFrom, Write};
 use std::time::SystemTime;
 
-use super::{MeetingsFolder, Role};
+use super::{RecordingsFolder, Role};
 use crate::{Operation, Reason};
 
 /// What changes when a file is rewritten: modification date, size, and inode (an atomic write
@@ -21,11 +21,11 @@ pub struct Fingerprint {
     inode: u64,
 }
 
-/// The fingerprints of the files present in a meeting's folder.
+/// The fingerprints of the files present in a recording's folder.
 pub type Fingerprints = BTreeMap<Role, Fingerprint>;
 
-impl MeetingsFolder {
-    /// The fingerprints of the existing files of meeting `name`.
+impl RecordingsFolder {
+    /// The fingerprints of the existing files of recording `name`.
     pub fn fingerprints(&self, name: &str) -> Fingerprints {
         Role::ALL
             .into_iter()
@@ -38,7 +38,7 @@ impl MeetingsFolder {
             .collect()
     }
 
-    /// The fingerprints of all meeting folders, by name.
+    /// The fingerprints of all recording folders, by name.
     pub fn all_fingerprints(&self) -> HashMap<String, Fingerprints> {
         self.names()
             .into_iter()
@@ -51,7 +51,7 @@ impl MeetingsFolder {
 
     /// Ticks or unticks the summary's `index`-th checkbox in its file, rewriting only the
     /// character between the brackets: the rest of the file (line endings, formatting) does not
-    /// move. Returns the modified summary, or `None` if the meeting has no summary file.
+    /// move. Returns the modified summary, or `None` if the recording has no summary file.
     pub fn tick_in_summary(&self, name: &str, index: usize, done: bool) -> Result<Option<String>, Reason> {
         let path = self.file(name, Role::Summary);
         if !path.is_file() {

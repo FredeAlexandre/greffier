@@ -4,45 +4,45 @@ use rune::{El, ScrollSpec, Span, col, el, rich, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
 
 use greffier_core::search::Location;
-use greffier_core::{MeetingId, Meeting, Status};
+use greffier_core::{RecordingId, Recording, Status};
 
 use crate::ui::{self, glyph, muted, tnum};
-use crate::{App, Tab, meeting};
+use crate::{App, Tab, recording};
 
 pub struct Hit {
-    pub id: MeetingId,
+    pub id: RecordingId,
     pub at: Option<f64>,
     pub kind: &'static str,
-    pub meeting: String,
+    pub recording: String,
     pub who: Option<String>,
     pub snippet: String,
     pub range: Option<(usize, usize)>,
     pub location: Option<Location>,
 }
 
-/// The core's search results; without a query, the recent meetings.
+/// The core's search results; without a query, the recent recordings.
 pub fn hits(s: &App) -> Vec<Hit> {
     let q = s.search.as_ref().map(|e| e.text.trim().to_string()).unwrap_or_default();
-    let when = |m: &Meeting| format!("{} · {}", m.start.short_day(), m.start.short_time());
+    let when = |m: &Recording| format!("{} · {}", m.start.short_day(), m.start.short_time());
     if q.is_empty() {
-        return s.core.meetings().iter().take(6).map(|m| Hit { id: m.id, at: None, kind: "Réunion", meeting: when(m), who: None, snippet: meeting::display_title(m, false), range: None, location: None }).collect();
+        return s.core.recordings().iter().take(6).map(|m| Hit { id: m.id, at: None, kind: "Enregistrement", recording: when(m), who: None, snippet: recording::display_title(m, false), range: None, location: None }).collect();
     }
     s.core
         .search(&q)
         .into_iter()
         .filter_map(|r| {
-            let m = s.core.meeting(r.meeting)?;
-            let (kind, meeting) = match r.location {
-                Location::Title => ("Réunion", when(m)),
-                Location::Summary => ("Bilan", format!("{} · {}", meeting::display_title(m, false), when(m))),
-                Location::Transcription => ("Transcription", format!("{} · {}", meeting::display_title(m, false), when(m))),
+            let m = s.core.recording(r.recording)?;
+            let (kind, recording) = match r.location {
+                Location::Title => ("Enregistrement", when(m)),
+                Location::Summary => ("Bilan", format!("{} · {}", recording::display_title(m, false), when(m))),
+                Location::Transcription => ("Transcription", format!("{} · {}", recording::display_title(m, false), when(m))),
             };
-            Some(Hit { id: r.meeting, at: r.instant, kind, meeting, who: r.speaker, snippet: r.excerpt, range: Some(r.highlight), location: Some(r.location) })
+            Some(Hit { id: r.recording, at: r.instant, kind, recording, who: r.speaker, snippet: r.excerpt, range: Some(r.highlight), location: Some(r.location) })
         })
         .collect()
 }
 
-/// Opens the result's meeting at the target moment: the utterance in the transcript, or the
+/// Opens the result's recording at the target moment: the utterance in the transcript, or the
 /// topic (decision) of a summary line in the Summary tab.
 fn go(s: &mut App, h: &Hit) {
     s.open(h.id);
@@ -65,14 +65,14 @@ fn hit_row(k: &Kit, i: usize, h: Hit) -> El {
     .font(k.ty.ui)
     .color(k.c.text_base)
     .max_lines(2);
-    if h.kind == "Réunion" {
+    if h.kind == "Enregistrement" {
         snippet = snippet.font(k.ty.ui_medium);
     }
     let mut meta = row().gap(6.0).center_y().child(text(h.kind).font(k.ty.text_xsmall_medium).color(k.c.text_accent));
     if let Some(w) = &h.who {
         meta = meta.child(text(format!("· {w}")).font(k.ty.text_xsmall_medium).color(k.c.text_muted));
     }
-    meta = meta.child(text(format!("· {}", h.meeting)).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().min_w(0.0));
+    meta = meta.child(text(format!("· {}", h.recording)).font(k.ty.text_xsmall).color(k.c.text_faint).truncate().min_w(0.0));
     let at = h.at;
     row()
         .key(format!("hit{i}"))
@@ -128,7 +128,7 @@ pub fn search(s: &App, k: &Kit, layer: &mut Vec<El>) {
     for (i, h) in results.into_iter().enumerate() {
         list = list.child(hit_row(k, i, h));
     }
-    let label = if empty { "Réunions récentes".to_string() } else { format!("{count} résultats") };
+    let label = if empty { "Enregistrements récents".to_string() } else { format!("{count} résultats") };
     let body = col()
         .w_full()
         .px(16.0)
@@ -142,7 +142,7 @@ pub fn search(s: &App, k: &Kit, layer: &mut Vec<El>) {
 
 pub fn confirm_delete(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(id) = s.confirm_delete else { return };
-    let Some(m) = s.core.meeting(id) else { return };
+    let Some(m) = s.core.recording(id) else { return };
     let title = if m.status == Status::Done { m.title.clone() } else { format!("Réunion du {}", m.start.short_day()) };
     let body = col()
         .w_full()
@@ -156,7 +156,7 @@ pub fn confirm_delete(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .child(Button::new("Annuler").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.confirm_delete = None).build(k).key("del-cancel"))
                 .child(Button::new("Supprimer").variant(ButtonVariant::Danger).on_press(move |s: &mut App| s.delete(id)).build(k).key("del-ok")),
         );
-    Dialog::new("delete", "Supprimer la réunion ?").open(true).width(440.0).fit().on_close(|s: &mut App| s.confirm_delete = None).child(body).build(k, layer);
+    Dialog::new("delete", "Supprimer l'enregistrement ?").open(true).width(440.0).fit().on_close(|s: &mut App| s.confirm_delete = None).child(body).build(k, layer);
 }
 
 /// When a capture shorter than a minute stops: probably a false start. It is not processed until
@@ -165,7 +165,7 @@ pub fn confirm_delete(s: &App, k: &Kit, layer: &mut Vec<El>) {
 /// « Garder ».
 pub fn short_recording(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(id) = s.short_recording() else { return };
-    let Some(m) = s.core.meeting(id) else { return };
+    let Some(m) = s.core.recording(id) else { return };
     let body = col()
         .w_full()
         .px(16.0)

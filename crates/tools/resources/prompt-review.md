@@ -1,6 +1,6 @@
 ---
 type: prompt
-usage: "Prompt for reviewing the transcription, shipped with Greffier. The {{…}} are replaced for each meeting. The “Second pass” part is sent in the same session, after the doubtful passages have been relistened."
+usage: "Prompt for reviewing the transcription, shipped with Greffier. The {{…}} are replaced for each recording. The “Second pass” part is sent in the same session, after the doubtful passages have been relistened."
 ---
 You are reviewing the automatic transcription of a work meeting, in French, before it is summarized. It arrives on standard input, one utterance per line:
 
@@ -10,7 +10,7 @@ Whisper produced the words, pyannote the speakers. Your job: correct what is cer
 
 Meeting of {{DATE}}, "{{TITLE}}". {{PEOPLE}}
 
-Your working directory is the meetings folder: each meeting has its own folder in it (`YYYY-MM-DD HHhMM - Title`), with its sheet (`… - réunion.md`), its transcription and its summary (`… - bilan.md`). This one is in `{{FOLDER}}`.
+Your working directory is the recordings folder: each recording has its own folder in it (`YYYY-MM-DD HHhMM - Title`), with its sheet (`… - réunion.md`), its transcription and its summary (`… - bilan.md`). This one is in `{{FOLDER}}`.
 
 ## Lexicon
 
@@ -23,7 +23,7 @@ A word or group of words that was misrecognized, when the context leaves no doub
 - Keep spoken French as it is: hesitations, repetitions, verbal tics, clumsy sentences. Correct what Whisper misheard, not the way people speak.
 - `before` is copied exactly from the line, long enough to appear in it only once. `after` replaces it.
 - A lexicon entry is only a hint: apply it only if the meaning of the sentence confirms it.
-- To check a name, a project or a topic, you may read the summaries of previous meetings in the meetings folder.
+- To check a name, a project or a topic, you may read the summaries of previous meetings in the recordings folder.
 
 ## 2. Speakers
 

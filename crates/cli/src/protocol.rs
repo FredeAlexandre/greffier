@@ -2,7 +2,7 @@
 //! (`<app folder>/greffier.sock`, ADR 0006): one JSON object per line, a request then its
 //! response, as many requests as wanted on one connection.
 //!
-//! Meetings, speakers, utterances, passages and actions travel as the user typed them
+//! Recordings, speakers, utterances, passages and actions travel as the user typed them
 //! (`2026-11-20-0939`, `SPEAKER_01`, `#3`, `0:12:05`…): the process resolves them against its
 //! live state ([`crate::server`]), so the command line never acts on a stale reading of the
 //! folder.
@@ -12,52 +12,52 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// The protocol's version, given by [`Request::Hello`]: the command line refuses a process
-/// that speaks another one.
-pub const VERSION: u32 = 4;
+/// that speaks another one. Version 5 says `recording` where version 4 said `meeting`.
+pub const VERSION: u32 = 5;
 
-/// A request, one JSON line: `"hello"`, `{"status":{"meeting":null}}`,
-/// `{"execute":{"rename":{"meeting":"2026-11-20","title":"Revue"}}}`, `"open_window"`.
+/// A request, one JSON line: `"hello"`, `{"status":{"recording":null}}`,
+/// `{"execute":{"rename":{"recording":"2026-11-20","title":"Revue"}}}`, `"open_window"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Request {
     /// Who answers: [`Response::Hello`].
     Hello,
-    /// The live state: [`Response::Status`] with the meetings in the queue or capturing, plus
-    /// `meeting` (as typed) whatever its status, if given.
-    Status { meeting: Option<String> },
+    /// The live state: [`Response::Status`] with the recordings in the queue or capturing, plus
+    /// `recording` (as typed) whatever its status, if given.
+    Status { recording: Option<String> },
     /// Does something: [`Response::Ok`] or [`Response::Error`].
     Execute(Action),
     /// Shows the window (a second launch of the app found this one).
     OpenWindow,
 }
 
-/// What the command line asks the process to do. `meeting` and the other references are what
+/// What the command line asks the process to do. `recording` and the other references are what
 /// the user typed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
-    /// Puts the meeting in the queue from its first missing stage, with this speaker count if
+    /// Puts the recording in the queue from its first missing stage, with this speaker count if
     /// given.
-    Process { meeting: String, speakers: Option<u8> },
-    /// Puts the meeting back in the queue from this stage.
-    Redo { meeting: String, stage: Stage },
+    Process { recording: String, speakers: Option<u8> },
+    /// Puts the recording back in the queue from this stage.
+    Redo { recording: String, stage: Stage },
     /// Stops its processing, or takes it out of the queue.
-    Stop { meeting: String },
-    Rename { meeting: String, title: String },
-    NameSpeaker { meeting: String, speaker: String, name: String },
+    Stop { recording: String },
+    Rename { recording: String, title: String },
+    NameSpeaker { recording: String, speaker: String, name: String },
     /// `speaker` is the same voice as `into`.
-    MergeSpeaker { meeting: String, speaker: String, into: String },
-    SplitSpeaker { meeting: String, speaker: String },
+    MergeSpeaker { recording: String, speaker: String, into: String },
+    SplitSpeaker { recording: String, speaker: String },
     /// The utterance's new text.
-    Correct { meeting: String, utterance: String, text: String },
-    Resolve { meeting: String, passage: String, resolution: Resolution },
+    Correct { recording: String, utterance: String, text: String },
+    Resolve { recording: String, passage: String, resolution: Resolution },
     /// Checks (or unchecks) the summary's `action`-th checkbox.
-    CheckAction { meeting: String, action: String, done: bool },
-    /// Pins the meeting (listed first in the app's sidebar), or unpins it. Since version 4.
-    Pin { meeting: String, pinned: bool },
-    /// Moves the meeting's folder to the trash.
-    Delete { meeting: String },
-    /// Adds a meeting from these files (absolute paths): a media, a transcription, a summary.
+    CheckAction { recording: String, action: String, done: bool },
+    /// Pins the recording (listed first in the app's sidebar), or unpins it. Since version 4.
+    Pin { recording: String, pinned: bool },
+    /// Moves the recording's folder to the trash.
+    Delete { recording: String },
+    /// Adds a recording from these files (absolute paths): a media, a transcription, a summary.
     /// `process`: queue it at once (with `speakers` if given).
     Import { files: Vec<PathBuf>, title: Option<String>, speakers: Option<u8>, process: bool },
 }
@@ -134,8 +134,8 @@ pub struct Hello {
     /// [`VERSION`].
     pub version: u32,
     pub pid: u32,
-    /// The meetings folder it works on, canonical; `None` until one is chosen.
-    pub meetings_folder: Option<PathBuf>,
+    /// The recordings folder it works on, canonical; `None` until one is chosen.
+    pub recordings_folder: Option<PathBuf>,
     /// Started without a window (`--background`).
     pub background: bool,
 }
@@ -145,20 +145,20 @@ pub struct Hello {
 pub struct Snapshot {
     /// Capture, processing, a queue, an installation… ([`greffier_core::Greffier::busy`]).
     pub busy: bool,
-    /// The meetings capturing or in the queue (and the one asked for), queue order first.
-    pub meetings: Vec<LiveMeeting>,
+    /// The recordings capturing or in the queue (and the one asked for), queue order first.
+    pub recordings: Vec<LiveRecording>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LiveMeeting {
+pub struct LiveRecording {
     /// Its identifier (`2026-11-20-0939`).
     pub identifier: Option<String>,
     pub folder_name: String,
     pub title: String,
     pub status: LiveStatus,
-    /// Its place in the queue, from 1 (the meeting being processed is 1).
+    /// Its place in the queue, from 1 (the recording being processed is 1).
     pub rank: Option<usize>,
-    /// Seconds until processed, the meetings ahead included.
+    /// Seconds until processed, the recordings ahead included.
     pub time_remaining: Option<f64>,
 }
 
@@ -166,7 +166,8 @@ pub struct LiveMeeting {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveStatus {
-    /// The capture is running. `"recording"` on the wire, unchanged by the capture's name.
+    /// The capture is running. `"recording"` on the wire: a status's value, where the key
+    /// `recording` names a whole recording.
     #[serde(rename = "recording")]
     Capturing,
     /// `"recording_interrupted"` on the wire, unchanged by the capture's name.
@@ -214,8 +215,8 @@ impl From<&LiveStatus> for greffier_core::Status {
 pub struct Done {
     /// One short line in English: "2026-11-20-1000 · renamed: Review".
     pub message: String,
-    /// The meeting's identifier after the action (the new meeting's, for an import).
-    pub meeting: Option<String>,
+    /// The recording's identifier after the action (the new recording's, for an import).
+    pub recording: Option<String>,
     /// Its folder's name after the action.
     pub folder_name: Option<String>,
 }
@@ -229,7 +230,7 @@ pub fn encode(message: &impl Serialize) -> String {
 
 impl crate::LiveSource for Snapshot {
     fn live(&self, folder_name: &str) -> Option<crate::Live> {
-        let m = self.meetings.iter().find(|m| m.folder_name == folder_name)?;
+        let m = self.recordings.iter().find(|m| m.folder_name == folder_name)?;
         Some(crate::Live { status: (&m.status).into(), rank: m.rank, time_remaining: m.time_remaining })
     }
 }

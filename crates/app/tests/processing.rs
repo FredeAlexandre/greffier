@@ -1,4 +1,4 @@
-//! Processing a meeting: the speaker count before processing, the run up to the summary, the
+//! Processing a recording: the speaker count before processing, the run up to the summary, the
 //! queue and stopping, redoing a stage (cycle 1 QA, C1, C2, C3, C11).
 
 mod support;
@@ -8,25 +8,25 @@ use std::rc::Rc;
 
 use greffier::{App, Page, Tab};
 use greffier_core::fake::FakeDiarizer;
-use greffier_core::{Greffier, MeetingId, Stage, Status, demo};
+use greffier_core::{Greffier, RecordingId, Stage, Status, demo};
 use rune::Runtime;
 use support::*;
 
-/// The prototype's meeting waiting to be processed.
-fn a_meeting_to_process(rt: &mut Runtime<App>) -> MeetingId {
-    state(rt, |s| s.core.meetings().iter().find(|m| m.status == Status::ToProcess && m.completed_stage.is_none()).expect("a meeting to process").id)
+/// The prototype's recording waiting to be processed.
+fn a_recording_to_process(rt: &mut Runtime<App>) -> RecordingId {
+    state(rt, |s| s.core.recordings().iter().find(|m| m.status == Status::ToProcess && m.completed_stage.is_none()).expect("a recording to process").id)
 }
 
-/// The prototype's most recent processed meeting with a transcription.
-fn a_done_meeting(rt: &mut Runtime<App>) -> MeetingId {
-    state(rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done && !m.utterances.is_empty()).expect("a processed meeting").id)
+/// The prototype's most recent processed recording with a transcription.
+fn a_done_recording(rt: &mut Runtime<App>) -> RecordingId {
+    state(rt, |s| s.core.recordings().iter().find(|m| m.status == Status::Done && !m.utterances.is_empty()).expect("a processed recording").id)
 }
 
-fn status(rt: &mut Runtime<App>, id: MeetingId) -> Status {
-    state(rt, |s| s.core.meeting(id).expect("the meeting").status.clone())
+fn status(rt: &mut Runtime<App>, id: RecordingId) -> Status {
+    state(rt, |s| s.core.recording(id).expect("the recording").status.clone())
 }
 
-fn open(rt: &mut Runtime<App>, id: MeetingId) {
+fn open(rt: &mut Runtime<App>, id: RecordingId) {
     tap(rt, &format!("m{id}"));
     wait_for_motion(rt);
 }
@@ -41,14 +41,14 @@ fn the_speaker_count_chosen_before_processing_reaches_the_diarization() {
         seen.borrow_mut().push(r.speaker_count);
         Ok(vec![])
     });
-    let mut rt = app_on(Greffier::with_meetings(temp_folder(), adapters_with(|a| a.diarizer = Box::new(diarizer)), demo::meetings()));
-    let id = a_meeting_to_process(&mut rt);
+    let mut rt = app_on(Greffier::with_recordings(temp_folder(), adapters_with(|a| a.diarizer = Box::new(diarizer)), demo::recordings()));
+    let id = a_recording_to_process(&mut rt);
     open(&mut rt, id);
-    assert_eq!(state(&mut rt, |s| s.core.meeting(id).expect("the meeting").speaker_count), None, "detected by default");
+    assert_eq!(state(&mut rt, |s| s.core.recording(id).expect("the recording").speaker_count), None, "detected by default");
 
     tap(&mut rt, "ppl-plus");
     tap(&mut rt, "ppl-plus");
-    assert_eq!(state(&mut rt, |s| s.core.meeting(id).expect("the meeting").speaker_count), Some(3));
+    assert_eq!(state(&mut rt, |s| s.core.recording(id).expect("the recording").speaker_count), Some(3));
     tap(&mut rt, "process");
 
     assert_eq!(*asked.borrow(), [Some(3)]);
@@ -57,13 +57,13 @@ fn the_speaker_count_chosen_before_processing_reaches_the_diarization() {
 #[test]
 fn minus_from_two_speakers_goes_back_to_detected() {
     let mut rt = app_on(demo_core());
-    let id = a_meeting_to_process(&mut rt);
+    let id = a_recording_to_process(&mut rt);
     open(&mut rt, id);
 
     tap(&mut rt, "ppl-plus");
     tap(&mut rt, "ppl-minus");
 
-    assert_eq!(state(&mut rt, |s| s.core.meeting(id).expect("the meeting").speaker_count), None);
+    assert_eq!(state(&mut rt, |s| s.core.recording(id).expect("the recording").speaker_count), None);
 }
 
 // --- C2: the run ----------------------------------------------------------------------------------
@@ -71,7 +71,7 @@ fn minus_from_two_speakers_goes_back_to_detected() {
 #[test]
 fn processing_moves_on_with_time_until_the_summary_is_ready() {
     let mut rt = app_on(demo_core());
-    let id = a_meeting_to_process(&mut rt);
+    let id = a_recording_to_process(&mut rt);
     open(&mut rt, id);
     tap(&mut rt, "process");
 
@@ -82,28 +82,28 @@ fn processing_moves_on_with_time_until_the_summary_is_ready() {
     wait(&mut rt, all_stages);
 
     state(&mut rt, |s| {
-        let m = s.core.meeting(id).expect("the meeting");
+        let m = s.core.recording(id).expect("the recording");
         assert_eq!(m.status, Status::Done);
         assert!(!m.summary.is_empty());
         assert!(!m.is_new, "read: its page was open when the summary arrived");
         assert!(s.toast.is_some(), "a toast announces the summary");
-        assert!(s.page == Page::Meeting(id));
+        assert!(s.page == Page::Recording(id));
     });
 }
 
 // --- C3: the queue --------------------------------------------------------------------------------
 
 #[test]
-fn stopping_the_meeting_being_processed_hands_over_to_the_next_in_the_queue() {
+fn stopping_the_recording_being_processed_hands_over_to_the_next_in_the_queue() {
     let mut rt = app_on(demo_core());
-    let (first, second) = (a_meeting_to_process(&mut rt), a_done_meeting(&mut rt));
+    let (first, second) = (a_recording_to_process(&mut rt), a_done_recording(&mut rt));
     open(&mut rt, first);
     tap(&mut rt, "process");
     secondary_tap(&mut rt, &format!("m{second}"));
     choose(&mut rt, &format!("menu{second}"), "Refaire le bilan");
     state(&mut rt, |s| {
         assert_eq!(s.core.rank(first), Some(0));
-        assert_eq!(s.core.rank(second), Some(1), "one meeting at a time: the second waits");
+        assert_eq!(s.core.rank(second), Some(1), "one recording at a time: the second waits");
     });
 
     wait_for_motion(&mut rt);
@@ -122,7 +122,7 @@ fn stopping_the_meeting_being_processed_hands_over_to_the_next_in_the_queue() {
 #[test]
 fn redo_the_summary_on_the_summary_tab_queues_the_summary() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     open(&mut rt, id);
     scroll_page_to(&mut rt, "redo");
 
@@ -134,7 +134,7 @@ fn redo_the_summary_on_the_summary_tab_queues_the_summary() {
 #[test]
 fn redo_the_review_from_the_transcript_tab_queues_the_review() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     open(&mut rt, id);
     press(&mut rt, cmd('2'));
     assert!(state(&mut rt, |s| s.tab == Tab::Transcript));
@@ -150,12 +150,12 @@ fn redo_the_review_from_the_transcript_tab_queues_the_review() {
 #[test]
 fn redo_the_transcription_with_another_speaker_count_from_the_right_click_menu() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
-    let Some(count) = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").speaker_count) else { panic!("a meeting with a given speaker count") };
+    let id = a_done_recording(&mut rt);
+    let Some(count) = state(&mut rt, |s| s.core.recording(id).expect("the recording").speaker_count) else { panic!("a recording with a given speaker count") };
 
     secondary_tap(&mut rt, &format!("m{id}"));
     choose(&mut rt, &format!("menu{id}"), "Refaire la transcription…");
-    assert!(state(&mut rt, |s| s.redo_transcription.as_ref().is_some_and(|r| r.meeting == id)), "the window asks the speaker count first");
+    assert!(state(&mut rt, |s| s.redo_transcription.as_ref().is_some_and(|r| r.recording == id)), "the window asks the speaker count first");
     assert_eq!(status(&mut rt, id), Status::Done, "nothing is redone before confirming");
     wait_for_motion(&mut rt);
     tap(&mut rt, "redo-ppl-plus");
@@ -163,7 +163,7 @@ fn redo_the_transcription_with_another_speaker_count_from_the_right_click_menu()
     tap(&mut rt, "redo-ok");
 
     state(&mut rt, |s| {
-        let m = s.core.meeting(id).expect("the meeting");
+        let m = s.core.recording(id).expect("the recording");
         assert!(s.redo_transcription.is_none());
         assert_eq!(queued_at(&m.status), Some(Stage::Transcription));
         assert_eq!(m.speaker_count, Some(count + 2));
@@ -171,9 +171,9 @@ fn redo_the_transcription_with_another_speaker_count_from_the_right_click_menu()
 }
 
 #[test]
-fn a_meeting_in_the_queue_offers_no_redo() {
+fn a_recording_in_the_queue_offers_no_redo() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     open(&mut rt, id);
     press(&mut rt, cmd('2'));
     assert!(shown(&rt, "redo-menu-button"), "done, its stages can be redone");
