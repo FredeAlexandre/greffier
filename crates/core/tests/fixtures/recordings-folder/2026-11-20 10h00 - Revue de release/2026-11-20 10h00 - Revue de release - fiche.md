@@ -17,7 +17,7 @@ propositions:
 reperes:
   - instant: "0:00:05"
     libelle: "Le support"
-sessions:
+sessions_claude:
   relecture: "sess-relecture"
   bilan: "sess-bilan"
 ---
@@ -36,4 +36,4 @@ On publie la release lundi si la recette passe vendredi.
 - [Bilan](<2026-11-20 10h00 - Revue de release - bilan.md>)
 - [Transcription](<2026-11-20 10h00 - Revue de release - transcription.md>)
 - [Transcription structurée](<2026-11-20 10h00 - Revue de release - transcription.json>)
-- [Enregistrement](<2026-11-20 10h00 - Revue de release - enregistrement.mp4>)
+- [Média](<2026-11-20 10h00 - Revue de release - média.mp4>)

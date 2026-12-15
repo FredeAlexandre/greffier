@@ -62,7 +62,7 @@ fn utterance(number: usize, speaker: &str, start: f64, end: f64, text: &str) -> 
 
 fn request() -> ReviewRequest {
     ReviewRequest {
-        media: "/reunions/2026-11-21 14h02 - Point/2026-11-21 14h02 - Point - enregistrement.mp4".into(),
+        media: "/reunions/2026-11-21 14h02 - Point/2026-11-21 14h02 - Point - média.mp4".into(),
         recordings_folder: "/reunions".into(),
         folder_name: "2026-11-21 14h02 - Point".into(),
         title: "Point".into(),

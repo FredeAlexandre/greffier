@@ -74,7 +74,7 @@ fn every_command_that_writes_says_what_it_did_in_one_line() {
     let transcription = std::fs::read_to_string(s.folder.0.join(RELEASE).join(format!("{RELEASE} - transcription.md"))).unwrap();
     assert!(transcription.contains("passe jeudi."), "{transcription}");
     assert!(!s.folder.0.join("2026-11-18 09h15 - Réunion").exists());
-    let sheet = std::fs::read_to_string(s.folder.0.join("2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - réunion.md")).unwrap();
+    let sheet = std::fs::read_to_string(s.folder.0.join("2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - fiche.md")).unwrap();
     assert!(sheet.contains("nombre_de_locuteurs: 4"), "{sheet}");
 }
 
@@ -432,7 +432,7 @@ fn a_second_launch_asks_the_first_one_to_show_its_window() {
 fn pin_and_unpin_go_through_the_process_and_round_trip_through_the_sheet() {
     let s = serve(fixtures(), adapters, 0.0);
     let cx = cx(&s);
-    let sheet = || std::fs::read_to_string(s.folder.0.join(RELEASE).join(format!("{RELEASE} - réunion.md"))).unwrap();
+    let sheet = || std::fs::read_to_string(s.folder.0.join(RELEASE).join(format!("{RELEASE} - fiche.md"))).unwrap();
     let pinned = |cx: &Context| -> Vec<(String, bool)> {
         let out = ok(cx, &["list", "--json"]);
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -458,7 +458,7 @@ fn pin_and_unpin_go_through_the_process_and_round_trip_through_the_sheet() {
 fn a_pin_made_outside_greffier_is_seen_by_the_process() {
     let s = serve(fixtures(), adapters, 0.0);
     let cx = cx(&s);
-    let path = s.folder.0.join(RELEASE).join(format!("{RELEASE} - réunion.md"));
+    let path = s.folder.0.join(RELEASE).join(format!("{RELEASE} - fiche.md"));
     let sheet = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, sheet.replacen("statut:", "epinglee: true\nstatut:", 1)).unwrap();
     // The process rereads the folder before each action: unpinning finds the pin and removes it.

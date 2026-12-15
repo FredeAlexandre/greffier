@@ -2,7 +2,7 @@
 //! summary, and its status in processing. Only the core modifies them; the interface reads them.
 
 use crate::adapters::{LexiconAddition, SpeakerChange, ConfidentCorrection, CorrectedPassage};
-use crate::folder::Role;
+use crate::folder::{OldFile, Role};
 use crate::time::DateTime;
 
 /// A recording's id in the core, stable while the app runs.
@@ -288,6 +288,8 @@ pub struct Recording {
     pub pinned: bool,
     /// The files present in its folder, at the core's last pass.
     pub files: Vec<Role>,
+    /// Those that still bear the name they had before ADR 0008, read or not, at the same pass.
+    pub old_files: Vec<OldFile>,
 }
 
 impl Recording {
@@ -321,6 +323,7 @@ impl Recording {
             is_new: false,
             pinned: false,
             files: vec![],
+            old_files: vec![],
         }
     }
 

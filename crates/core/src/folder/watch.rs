@@ -30,9 +30,9 @@ impl RecordingsFolder {
         Role::ALL
             .into_iter()
             .filter_map(|role| {
-                // The media may be an imported file that keeps its extension (`.m4a`…).
-                let path = if role == Role::Media { self.media(name)? } else { self.file(name, role) };
-                let m = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+                // The media may be an imported file that keeps its extension (`.m4a`…), and a file
+                // may still bear its old name: a rename alone changes no fingerprint.
+                let m = std::fs::metadata(self.on_disk(name, role)).ok().filter(|m| m.is_file())?;
                 Some((role, Fingerprint { modified: m.modified().ok(), size: m.len(), inode: inode(&m) }))
             })
             .collect()

@@ -195,7 +195,7 @@ lives in `crates/`, except `xtask/`.
   - `recording.rs`: recording, status, speakers, utterances, passages to check; `summary.rs`: what is
     read from the Markdown summary; `attribution.rs`: words attributed to speakers, and utterances
     (the vault's rules); `time.rs`: recording dates and times.
-  - `folder/`: the recordings folder (naming, sheet, transcriptions, import, renaming, fingerprints,
+  - `folder/`: the recordings folder (naming, old names, sheet, transcriptions, import, renaming, fingerprints,
     MP4 duration); `identifier.rs`: a recording's identifier (`2026-11-20-0939`) and what may name
     it; `watch.rs`, `search.rs`, `deletion.rs`, `title.rs`: reread the folder, search,
     move to the trash, rename from the title; `trim.rs`: the meeting's end found on the Mac-audio

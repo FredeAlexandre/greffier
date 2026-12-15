@@ -10,7 +10,7 @@ Whisper produced the words, pyannote the speakers. Your job: correct what is cer
 
 Meeting of {{DATE}}, "{{TITLE}}". {{PEOPLE}}
 
-Your working directory is the recordings folder: each recording has its own folder in it (`YYYY-MM-DD HHhMM - Title`), with its sheet (`… - réunion.md`), its transcription and its summary (`… - bilan.md`). This one is in `{{FOLDER}}`.
+Your working directory is the recordings folder: each recording has its own folder in it (`YYYY-MM-DD HHhMM - Title`), with its sheet (`… - fiche.md`), its transcription and its summary (`… - bilan.md`). This one is in `{{FOLDER}}`.
 
 ## Lexicon
 

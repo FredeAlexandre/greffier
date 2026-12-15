@@ -51,8 +51,8 @@ fn summary_title_renames_the_folder_and_its_files() {
         files(&bench, name),
         [
             format!("{name} - bilan.md"),
-            format!("{name} - enregistrement.mp4"),
-            format!("{name} - réunion.md"),
+            format!("{name} - fiche.md"),
+            format!("{name} - média.mp4"),
             format!("{name} - transcription.json"),
             format!("{name} - transcription.md"),
         ]
@@ -63,7 +63,7 @@ fn summary_title_renames_the_folder_and_its_files() {
 #[test]
 fn after_renaming_links_point_to_the_new_files() {
     // The agent's summary links to the sheet by its name (Obsidian link).
-    let summary: &'static str = "---\nréunion: \"[[2026-11-21 14h02 - Réunion - réunion]]\"\n---\n\nVoir [la transcription](<2026-11-21 14h02 - Réunion - transcription.md>).\n\n## Sujets abordés\n\n### Budget (0:00:00)\n\n## Décisions\n\n- (0:00:03) On garde le budget.\n\n## Actions\n\n- [ ] Odile — envoyer le devis\n";
+    let summary: &'static str = "---\nréunion: \"[[2026-11-21 14h02 - Réunion - fiche]]\"\n---\n\nVoir [la transcription](<2026-11-21 14h02 - Réunion - transcription.md>).\n\n## Sujets abordés\n\n### Budget (0:00:00)\n\n## Décisions\n\n- (0:00:03) On garde le budget.\n\n## Actions\n\n- [ ] Odile — envoyer le devis\n";
     let mut a = bench::adapters();
     a.agent = Box::new(FakeAgent::new(
         bench::STAGE_DURATION,
@@ -83,7 +83,7 @@ fn after_renaming_links_point_to_the_new_files() {
         assert!(folder.file(name, role).is_file(), "{role:?}");
     }
     let md = bench.read(&folder.file(name, Role::Summary));
-    assert!(md.contains("[[2026-11-21 14h02 - Budget - réunion]]"), "{md}");
+    assert!(md.contains("[[2026-11-21 14h02 - Budget - fiche]]"), "{md}");
     assert!(md.contains("(<2026-11-21 14h02 - Budget - transcription.md>)"), "{md}");
     assert_eq!(bench.recording(id).summary, md);
 

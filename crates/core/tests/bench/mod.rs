@@ -95,6 +95,15 @@ impl Bench {
         Bench { greffier, folder }
     }
 
+    /// The core on the same recordings as Greffier wrote them before ADR 0008 (see
+    /// [`to_old_names`]), opened and not launched: nothing is converted yet.
+    pub fn on_old_fixtures() -> Bench {
+        let mut bench = Bench::on_fixtures();
+        to_old_names(&bench.folder);
+        bench.greffier = Greffier::open(&bench.folder, adapters());
+        bench
+    }
+
     /// Restarts the core on the same recordings folder, as at the app's next launch.
     pub fn reopen(&mut self) {
         self.greffier = Greffier::launch(&self.folder, adapters());
@@ -183,6 +192,32 @@ impl Bench {
     pub fn read(&self, path: &Path) -> String {
         std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
     }
+}
+
+/// Gives the files of every recording in `root` the names, and the sheets the key, they had before
+/// ADR 0008. The media are an hour old: nothing is writing them.
+pub fn to_old_names(root: &Path) {
+    let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for folder in std::fs::read_dir(root).expect("recordings").flatten().filter(|f| f.path().is_dir()) {
+        for file in std::fs::read_dir(folder.path()).expect("recording").flatten() {
+            let name = file.file_name().into_string().expect("name");
+            let path = file.path();
+            if name.ends_with(" - fiche.md") {
+                let md = std::fs::read_to_string(&path).expect("sheet");
+                let md = md.replace("\nsessions_claude:", "\nsessions:").replace("[Média](", "[Enregistrement](").replace(" - média.", " - enregistrement.");
+                std::fs::write(&path, md).expect("sheet");
+                std::fs::rename(&path, path.with_file_name(name.replace(" - fiche.md", " - réunion.md"))).expect("sheet");
+            } else if let Some((name, extension)) = name.rsplit_once(" - média.") {
+                let old = path.with_file_name(format!("{name} - enregistrement.{extension}"));
+                std::fs::rename(&path, &old).expect("media");
+                set_modified(&old, an_hour_ago);
+            }
+        }
+    }
+}
+
+pub fn set_modified(file: &Path, time: std::time::SystemTime) {
+    std::fs::File::options().append(true).open(file).and_then(|f| f.set_modified(time)).expect("modification date");
 }
 
 fn temp_folder() -> PathBuf {

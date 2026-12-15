@@ -78,7 +78,7 @@ fn agent_receives_utterances_lexicon_and_context() {
     assert_eq!(d.recordings_folder, bench.folder);
     assert_eq!(d.folder_name, bench.recording(id).folder_name);
     assert_eq!(d.start, bench.recording(id).start);
-    assert!(d.media.ends_with("2026-11-21 14h02 - Réunion - enregistrement.mp4"), "{}", d.media.display());
+    assert!(d.media.ends_with("2026-11-21 14h02 - Réunion - média.mp4"), "{}", d.media.display());
 }
 
 fn correction(utterance: usize, before: &str, after: &str) -> ConfidentCorrection {

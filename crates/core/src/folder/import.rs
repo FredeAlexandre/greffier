@@ -4,7 +4,7 @@
 //! [`Import`] says which files to take, with the date and title chosen in the import window;
 //! `Greffier::propose_import` prepares it from the dropped files. The core then copies the
 //! files into a new recording folder: the originals are never touched. A media file of the MP4
-//! family (`.mov`, `.m4a`, `.m4v`) becomes `… - enregistrement.mp4` there without re-encoding
+//! family (`.mov`, `.m4a`, `.m4v`) becomes `… - média.mp4` there without re-encoding
 //! ([`Mp4Muxer`]); if it cannot, or for other media (`.wav`, `.mp3`…), it keeps its
 //! extension, and its duration comes from AVFoundation ([`Mp4Muxer::duration`]). A copied video that starts after a gap gets its first frame from 0
 //! ([`mp4::fill_leading_video_gap`]), or it would not play.
@@ -203,7 +203,7 @@ impl RecordingsFolder {
 }
 
 impl RecordingsFolder {
-    /// Copies the media as `… - enregistrement.mp4`: as is for an `.mp4`, muxed to MP4 for the
+    /// Copies the media as `… - média.mp4`: as is for an `.mp4`, muxed to MP4 for the
     /// MP4 family; otherwise (or if muxing to MP4 fails), copied with its extension.
     fn copy_media(&self, media: &Path, name: &str, mp4_muxing: &dyn Mp4Muxer) -> Result<(), ImportError> {
         let copy_to = |to: PathBuf| std::fs::copy(media, &to).map(|_| ()).map_err(io(media));
@@ -441,7 +441,7 @@ pub(crate) fn propose(paths: &[PathBuf], to_local_time: impl Fn(SystemTime) -> D
 }
 
 /// A title from a media file's name, without what a recordings folder adds to it: the leading
-/// `YYYY-MM-DD HHhMM - ` and the trailing role (`- enregistrement`, `- transcription`…), so a
+/// `YYYY-MM-DD HHhMM - ` and the trailing role (`- média`, `- transcription`…), so a
 /// file from another recordings folder does not give its date twice. « Réunion » if nothing is left.
 fn title_from_file_name(stem: &str) -> String {
     let stem = stem.trim();
@@ -449,12 +449,15 @@ fn title_from_file_name(stem: &str) -> String {
         Some(_) => stem[19..].trim(),
         None => stem,
     };
-    for role in Role::ALL {
-        let role = role.suffix().split('.').next().unwrap_or_default();
-        if title == role {
-            title = "";
-        } else if let Some(t) = title.strip_suffix(role).and_then(|t| t.trim_end().strip_suffix('-')) {
-            title = t.trim_end();
+    let current = Role::ALL.map(|role| role.suffix().split('.').next().unwrap_or_default());
+    for role in current.into_iter().chain(super::old_names::OLD_ROLES) {
+        // macOS may give a dropped file's name with its accents decomposed.
+        for role in [role.to_string(), role.replace('é', "e\u{301}")] {
+            if title == role {
+                title = "";
+            } else if let Some(t) = title.strip_suffix(role.as_str()).and_then(|t| t.trim_end().strip_suffix('-')) {
+                title = t.trim_end();
+            }
         }
     }
     if title.is_empty() { "Réunion".to_string() } else { title.to_string() }

@@ -390,7 +390,8 @@ enum Step {
     Analyzing(BoxedTask<Option<RecordingLevels>>),
     Proposed(EndFound),
     NotFound,
-    Trimming { task: BoxedTask<()>, start: f64, end: f64, temporary: PathBuf },
+    /// `media`: the original, where it was when the trim started.
+    Trimming { task: BoxedTask<()>, start: f64, end: f64, media: PathBuf, temporary: PathBuf },
 }
 
 /// Where a pending trim comes from.
@@ -467,6 +468,16 @@ fn hundredth(t: f64) -> f64 {
 }
 
 impl RecordingsFolder {
+    /// The original media that a trim's swap set aside in recording `name`'s staging folder, if it
+    /// is there, and its place: it keeps its name, which may be its old one (ADR 0008).
+    pub(crate) fn trimmed_original(&self, name: &str) -> Option<(PathBuf, PathBuf)> {
+        let staging = self.trim_staging(name);
+        [self.file(name, Role::Media), self.old_media_file(name, "mp4")].into_iter().find_map(|media| {
+            let original = staging.join(media.file_name()?);
+            original.is_file().then_some((original, media))
+        })
+    }
+
     /// The staging folder of recording `name`'s trims.
     pub fn trim_staging(&self, name: &str) -> PathBuf {
         self.folder(name).join(STAGING_FOLDER)
@@ -483,9 +494,7 @@ impl RecordingsFolder {
         if !staging.is_dir() {
             return false;
         }
-        let media = self.file(name, Role::Media);
-        let set_aside = media.file_name().map(|n| staging.join(n));
-        if let Some(original) = set_aside.filter(|o| o.is_file()) {
+        if let Some((original, media)) = self.trimmed_original(name) {
             let _ = std::fs::rename(&original, &media);
         }
         let _ = std::fs::remove_file(staging.join(TRIMMED_COPY));
@@ -561,11 +570,11 @@ impl Greffier {
         if self.trim(id).is_some() {
             return Err(Reason::TrimUnderWay.into());
         }
-        let media = self.folder.file(&r.folder_name, Role::Media);
-        if !media.is_file() {
-            return Err(Reason::NotTrimmable.into());
-        }
-        let task = self.adapters.audio_levels.mac_audio_levels(LevelsRequest { media, duration: r.duration });
+        let name = r.folder_name.clone();
+        self.convert_unless_in_use(id, false);
+        let Some(media) = self.folder.mp4_media(&name) else { return Err(Reason::NotTrimmable.into()) };
+        let duration = self.recording(id).map_or(0.0, |r| r.duration);
+        let task = self.adapters.audio_levels.mac_audio_levels(LevelsRequest { media, duration });
         self.trims.push(PendingTrim { recording: id, step: Step::Analyzing(task), progress: 0.0, proposal: None, origin, then_process });
         Ok(())
     }
@@ -627,8 +636,7 @@ impl Greffier {
             return self.decline_trim(id);
         }
         let name = r.folder_name.clone();
-        let from = self.folder.file(&name, Role::Media);
-        if !from.is_file() {
+        if self.folder.mp4_media(&name).is_none() {
             return Err(Reason::NotTrimmable.into());
         }
         // What an earlier trim left behind first.
@@ -636,11 +644,13 @@ impl Greffier {
             self.note_end(&name, &[Role::Media]);
             self.match_durations_to_media(std::slice::from_ref(&name));
         }
+        self.convert_unless_in_use(id, false);
+        let Some(from) = self.folder.mp4_media(&name) else { return Err(Reason::NotTrimmable.into()) };
         let staging = self.folder.trim_staging(&name);
         std::fs::create_dir_all(&staging).map_err(|e| Reason::Failed { what: Operation::PrepareTrim, detail: e.to_string() })?;
         let temporary = staging.join(TRIMMED_COPY);
-        let task = self.adapters.trimmer.trim(TrimRequest { from, to: temporary.clone(), start, end });
-        let step = Step::Trimming { task, start, end, temporary };
+        let task = self.adapters.trimmer.trim(TrimRequest { from: from.clone(), to: temporary.clone(), start, end });
+        let step = Step::Trimming { task, start, end, media: from, temporary };
         match self.trims.iter_mut().find(|t| t.recording == id) {
             Some(t) => {
                 // A search still running is overtaken by the user's choice.
@@ -696,14 +706,14 @@ impl Greffier {
                     TaskProgress::Running(p) => self.trims[i].progress = p.clamp(0.0, 1.0),
                     progress => {
                         let t = self.trims.remove(i);
-                        let Step::Trimming { start, end, temporary, .. } = &t.step else { unreachable!() };
-                        let (start, end, temporary) = (*start, *end, temporary.clone());
+                        let Step::Trimming { start, end, media, temporary, .. } = &t.step else { unreachable!() };
+                        let (start, end, media, temporary) = (*start, *end, media.clone(), temporary.clone());
                         let result = match progress {
                             TaskProgress::Failed(e) => {
                                 remove_copy(&temporary);
                                 Err(e)
                             }
-                            _ => self.replace_media(id, start, end, &temporary),
+                            _ => self.replace_media(id, start, end, &media, &temporary),
                         };
                         match result {
                             Ok(()) => {
@@ -712,6 +722,8 @@ impl Greffier {
                                 if let Some(staging) = temporary.parent() {
                                     let _ = std::fs::remove_dir(staging);
                                 }
+                                // The swap kept the original's name.
+                                self.convert_unless_in_use(id, true);
                                 self.settle(id, t.then_process);
                             }
                             Err(message) => {
@@ -750,9 +762,8 @@ impl Greffier {
     /// original back and drops the copy; the copy is never deleted while the original is not in
     /// its place. The recording then follows the trimmed media: its duration, its markers (those
     /// outside the part kept go).
-    fn replace_media(&mut self, id: RecordingId, start: f64, end: f64, temporary: &Path) -> Result<(), String> {
+    fn replace_media(&mut self, id: RecordingId, start: f64, end: f64, media: &Path, temporary: &Path) -> Result<(), String> {
         let name = self.recording(id).ok_or("enregistrement inconnu")?.folder_name.clone();
-        let media = self.folder.file(&name, Role::Media);
         let fail = |message: String| {
             remove_copy(temporary);
             Err(message)
@@ -761,30 +772,30 @@ impl Greffier {
         if (duration - (end - start)).abs() > DURATION_TOLERANCE {
             return fail(format!("le fichier recadré dure {duration:.1} s au lieu de {:.1} s", end - start));
         }
-        if let Some(date) = mp4::creation_date(&media)
+        if let Some(date) = mp4::creation_date(media)
             && let Err(e) = mp4::set_creation_date(temporary, date)
         {
             return fail(format!("{} : {e}", temporary.display()));
         }
         let Some(set_aside) = media.file_name().and_then(|n| temporary.parent().map(|s| s.join(n))) else { return fail("chemin illisible".into()) };
-        if let Err(e) = std::fs::rename(&media, &set_aside) {
+        if let Err(e) = std::fs::rename(media, &set_aside) {
             return fail(format!("{} : {e}", media.display()));
         }
-        if let Err(e) = std::fs::rename(temporary, &media) {
+        if let Err(e) = std::fs::rename(temporary, media) {
             // The original goes back; should even that fail, the copy stays, and the next
             // launch puts the original back ([`RecordingsFolder::recover_trim`]).
-            if std::fs::rename(&set_aside, &media).is_ok() {
+            if std::fs::rename(&set_aside, media).is_ok() {
                 remove_copy(temporary);
             }
             return Err(format!("{} : {e}", media.display()));
         }
         if let Err(e) = self.adapters.trash.trash(&set_aside) {
             // Undone: the copy aside again, the original back in its place.
-            if std::fs::rename(&media, temporary).is_ok() {
-                if std::fs::rename(&set_aside, &media).is_ok() {
+            if std::fs::rename(media, temporary).is_ok() {
+                if std::fs::rename(&set_aside, media).is_ok() {
                     remove_copy(temporary);
                 } else {
-                    let _ = std::fs::rename(temporary, &media);
+                    let _ = std::fs::rename(temporary, media);
                 }
             }
             return Err(format!("l'original n'a pas pu aller à la corbeille : {e}"));
@@ -809,7 +820,7 @@ impl Greffier {
     pub(crate) fn match_durations_to_media(&mut self, names: &[String]) {
         for name in names {
             let Some(id) = self.recordings.iter().find(|r| &r.folder_name == name).map(|r| r.id) else { continue };
-            let Some(duration) = mp4::duration(&self.folder.file(name, Role::Media)).map(hundredth) else { continue };
+            let Some(duration) = self.folder.mp4_media(name).and_then(|f| mp4::duration(&f)).map(hundredth) else { continue };
             let Ok(r) = self.recording_mut(id) else { continue };
             if (r.duration - duration).abs() < 0.05 {
                 continue;

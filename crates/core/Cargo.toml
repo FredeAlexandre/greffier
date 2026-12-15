@@ -9,6 +9,8 @@ description = "Greffier's core: the state of recordings, the processing queue an
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+# Renaming a file without ever replacing another (`folder::old_names`).
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 proptest = "1"

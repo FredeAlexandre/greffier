@@ -29,6 +29,7 @@ pub mod trim;
 mod recording;
 mod rejection;
 mod deletion;
+mod old_names;
 mod watch;
 mod time;
 mod title;
@@ -320,6 +321,8 @@ pub struct Greffier {
     index: search::Index,
     /// The recordings held while their trim is pending (see [`Greffier::trim`]).
     trims: Vec<trim::PendingTrim>,
+    /// The recording whose media the player has open ([`Greffier::media_to_play`]).
+    played: Option<RecordingId>,
 }
 
 impl Greffier {
@@ -333,10 +336,15 @@ impl Greffier {
     }
 
     /// The core of the process that works in the recordings folder (the app, at launch): what an
-    /// interrupted trim left behind is cleaned up first (ADR 0007), then the folder is opened.
+    /// interrupted trim left behind is cleaned up first (ADR 0007), the files that still bear their
+    /// old names are renamed (ADR 0008: nothing uses them yet), then the folder is opened.
     pub fn launch(folder: impl Into<PathBuf>, adapters: Adapters) -> Greffier {
         let folder = RecordingsFolder::new(folder);
-        let recovered: Vec<String> = folder.names().into_iter().filter(|name| folder.recover_trim(name)).collect();
+        let names = folder.names();
+        let recovered: Vec<String> = names.iter().filter(|name| folder.recover_trim(name)).cloned().collect();
+        for name in &names {
+            folder.convert(name, false);
+        }
         let mut greffier = Greffier::open(folder.root(), adapters);
         greffier.match_durations_to_media(&recovered);
         greffier
@@ -373,6 +381,7 @@ impl Greffier {
             fingerprints,
             index: search::Index::default(),
             trims: Vec::new(),
+            played: None,
         };
         greffier.indexer();
         greffier
@@ -419,9 +428,13 @@ impl Greffier {
     /// A recording's media file, ready for the player: a video imported before Greffier gave
     /// it a picture from 0 is repaired first, once, in place ([`folder::mp4::fill_leading_video_gap`]),
     /// and Greffier notes its own write so that the folder's next rescan does not take it for a
-    /// change made outside the app.
+    /// change made outside the app. From then on the player has the file open: it keeps its name
+    /// until [`Greffier::media_closed`], or until another recording's media is asked for.
     pub fn media_to_play(&mut self, id: RecordingId) -> Option<PathBuf> {
+        self.media_closed();
+        self.convert_unless_in_use(id, false);
         let file = self.media_file(id)?;
+        self.played = Some(id);
         if folder::mp4::fill_leading_video_gap(&file).unwrap_or(false) {
             let name = self.recording(id)?.folder_name.clone();
             self.note_end(&name, &[Role::Media]);
@@ -713,9 +726,10 @@ impl Greffier {
         let Some(r) = self.recording(id) else { return };
         let name = r.folder_name.clone();
         let result = self.folder.write_files(r);
-        let files = self.folder.present_roles(&name);
+        let (files, old_files) = (self.folder.present_roles(&name), self.folder.old_files(&name));
         if let Ok(r) = self.recording_mut(id) {
             r.files = files;
+            r.old_files = old_files;
         }
         self.note_end(&name, result.as_deref().unwrap_or_default());
         if let Err(message) = result {
@@ -881,6 +895,8 @@ impl Greffier {
     }
 
     fn start_stage(&mut self, id: RecordingId, stage: Stage, ev: &mut Vec<Event>) {
+        // Before the adapters get the files: they keep their names during the stage.
+        self.convert_unless_in_use(id, false);
         match self.prepare(id, stage) {
             Ok(job) => {
                 if let Ok(r) = self.recording_mut(id) {
@@ -895,7 +911,7 @@ impl Greffier {
 
     fn prepare(&mut self, id: RecordingId, stage: Stage) -> Result<Job, String> {
         let r = self.recording(id).ok_or("enregistrement inconnu")?.clone();
-        let audio = self.folder.media(&r.folder_name).unwrap_or_else(|| self.folder.file(&r.folder_name, Role::Media));
+        let audio = self.folder.on_disk(&r.folder_name, Role::Media);
         let a = &mut self.adapters;
         self.resources = a.resources.state();
         let missing: Vec<&str> = self.resources.iter().filter(|x| x.stages.contains(&stage) && x.state != ResourceState::Ready).map(|x| x.name.as_str()).collect();
@@ -931,7 +947,7 @@ impl Greffier {
                     recordings_folder: self.folder.root().to_path_buf(),
                     context_folders: self.settings.context_folders.clone(),
                     summary_file: self.folder.file(&r.folder_name, Role::Summary),
-                    sheet: self.folder.file(&r.folder_name, Role::Sheet),
+                    sheet: self.folder.on_disk(&r.folder_name, Role::Sheet),
                     transcription: self.folder.file(&r.folder_name, Role::ReadableTranscription),
                     title: r.title.clone(),
                     start: r.start,

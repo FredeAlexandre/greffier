@@ -20,6 +20,8 @@ impl Greffier {
     /// - The folder of the capture in progress and that of the recording being processed are
     ///   left aside: they will be read back later.
     /// - A known folder that is nobody's recording (unreadable at the last pass) is left aside.
+    /// - Files that bear their old names (ADR 0008), like those of a folder just added, are renamed
+    ///   unless something uses them, without an event: the recording does not change.
     pub fn rescan_folder(&mut self) -> Vec<Event> {
         let mut ev = Vec::new();
         let names = self.folder.names();
@@ -39,15 +41,23 @@ impl Greffier {
             if recorded.as_ref() == Some(&name) {
                 continue;
             }
-            let fingerprints = self.folder.fingerprints(&name);
-            let known = match self.fingerprints.get(&name) {
-                Some(e) if *e == fingerprints => continue,
-                Some(_) => true,
-                None => false,
-            };
+            let mut fingerprints = self.folder.fingerprints(&name);
+            let old_files = self.folder.old_files(&name);
             let id = self.id_for_folder(&name);
             if id.is_some() && id == processed {
                 continue;
+            }
+            let known = self.fingerprints.contains_key(&name);
+            let same_old_files = id.and_then(|id| self.recording(id)).is_none_or(|r| r.old_files == old_files);
+            if self.fingerprints.get(&name) == Some(&fingerprints) && same_old_files {
+                if let Some(id) = id.filter(|_| old_files.iter().any(|f| f.read)) {
+                    self.convert_unless_in_use(id, false);
+                }
+                continue;
+            }
+            // Converted, then read: what changed outside the app is in the files read below.
+            if id.is_none_or(|id| !self.in_use(id)) && self.folder.convert(&name, false) {
+                fingerprints = self.folder.fingerprints(&name);
             }
             match id {
                 Some(id) => {

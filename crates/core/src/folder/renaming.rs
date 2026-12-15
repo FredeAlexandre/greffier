@@ -2,7 +2,7 @@
 //! (`<name> - <role>`) take the new name, and the internal links of Markdown files that carried
 //! the old name are rewritten.
 
-use super::{RecordingsFolder, folder_name};
+use super::{RecordingsFolder, Role, folder_name};
 use crate::time::DateTime;
 
 impl RecordingsFolder {
@@ -33,28 +33,44 @@ impl RecordingsFolder {
         }
 
         let prefix = format!("{old} - ");
-        let entries = std::fs::read_dir(&source).map_err(|e| format!("{} : {e}", source.display()))?;
-        let to_rename: Vec<String> = entries.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|f| f.starts_with(&prefix)).collect();
         let mut done: Vec<(String, String)> = Vec::new();
         let undo = |done: &[(String, String)]| {
             for (before, after) in done.iter().rev() {
                 let _ = std::fs::rename(source.join(after), source.join(before));
             }
         };
-        for file in to_rename {
-            let target = format!("{new} - {}", &file[prefix.len()..]);
-            if let Err(e) = std::fs::rename(source.join(&file), source.join(&target)) {
-                undo(&done);
-                return Err(format!("{file} : {e}"));
+        let rename_all = |files: Vec<String>, done: &mut Vec<(String, String)>| {
+            for file in files {
+                let target = format!("{new} - {}", &file[prefix.len()..]);
+                if let Err(e) = std::fs::rename(source.join(&file), source.join(&target)) {
+                    undo(done);
+                    return Err(format!("{file} : {e}"));
+                }
+                done.push((file, target));
             }
-            done.push((file, target));
-        }
+            Ok(())
+        };
+        // Greffier's own files first, by path: the disk finds them even if a macOS tool decomposed
+        // the accents of their names. Then whatever else bears the recording's name, listed.
+        let own = Role::ALL.map(|role| self.on_disk(old, role)).into_iter().chain(self.old_files(old).into_iter().map(|f| self.suffixed(old, &f.suffix)));
+        let mut own: Vec<String> = own.filter(|f| f.is_file()).filter_map(|f| f.file_name()?.to_str().map(str::to_string)).collect();
+        own.sort();
+        own.dedup();
+        rename_all(own, &mut done)?;
+        let others = match std::fs::read_dir(&source) {
+            Ok(entries) => entries.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|f| f.starts_with(&prefix) && !done.iter().any(|(_, renamed)| renamed == f)).collect(),
+            Err(e) => {
+                undo(&done);
+                return Err(format!("{} : {e}", source.display()));
+            }
+        };
+        rename_all(others, &mut done)?;
         if let Err(e) = std::fs::rename(&source, self.folder(&new)) {
             undo(&done);
             return Err(format!("{} : {e}", source.display()));
         }
 
-        // Links to the renamed files (`[[<name> - réunion]]`, `<name> - transcription.md`).
+        // Links to the renamed files (`[[<name> - fiche]]`, `<name> - transcription.md`).
         let new_prefix = format!("{new} - ");
         for (_, file) in &done {
             let path = self.folder(&new).join(file);

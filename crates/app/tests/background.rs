@@ -90,7 +90,7 @@ fn deleting_the_open_recording_from_the_command_line_leaves_its_page() {
 fn files_to_import() -> Vec<PathBuf> {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder/2026-11-18 09h15 - Réunion");
     let folder = temp_folder();
-    ["enregistrement.mp4", "transcription.json"]
+    ["média.mp4", "transcription.json"]
         .map(|suffix| {
             let to = folder.join(format!("Point banc de test.{}", suffix.rsplit('.').next().expect("extension")));
             std::fs::copy(fixture.join(format!("2026-11-18 09h15 - Réunion - {suffix}")), &to).expect("copy");

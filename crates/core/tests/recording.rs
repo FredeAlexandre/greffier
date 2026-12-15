@@ -33,7 +33,7 @@ fn a_capture_creates_the_recording_folder_with_its_markers() {
     assert_eq!(r.markers.len(), 1);
     assert_eq!(r.markers[0].label, "Repère 1");
     assert!((r.markers[0].instant - 2.0).abs() < 1e-9);
-    let file = bench.folder.join("2026-11-21 14h02 - Réunion/2026-11-21 14h02 - Réunion - enregistrement.mp4");
+    let file = bench.folder.join("2026-11-21 14h02 - Réunion/2026-11-21 14h02 - Réunion - média.mp4");
     assert!(file.exists(), "{}", file.display());
     assert_eq!(bench.greffier.folder().file(&r.folder_name, Role::Media), file);
 }

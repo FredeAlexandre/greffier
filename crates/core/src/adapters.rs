@@ -454,7 +454,7 @@ pub trait Trash {
 // --- MP4 muxing -----------------------------------------------------------------------------
 
 /// Moves an imported media file of the MP4 family (QuickTime `.mov`, `.m4a`, `.m4v`) into an
-/// `.mp4` file, without re-encoding it: a recording's media is named `… - enregistrement.mp4`.
+/// `.mp4` file, without re-encoding it: a recording's media is named `… - média.mp4`.
 pub trait Mp4Muxer {
     /// Writes `to` (an `.mp4`) with the tracks of `from`, without touching `from`. The error is
     /// a message; the core then copies the media as is, with its extension.
