@@ -86,7 +86,7 @@ fn deleting_the_open_meeting_from_the_command_line_leaves_its_page() {
     assert!(!shown(&rt, &format!("m{id}")), "gone from the sidebar");
 }
 
-/// A sample meeting's recording and transcription, copied to a fresh folder.
+/// A sample meeting's media and transcription, copied to a fresh folder.
 fn files_to_import() -> Vec<PathBuf> {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder/2026-11-18 09h15 - Réunion");
     let folder = temp_folder();
@@ -136,11 +136,11 @@ fn an_import_processed_at_once_from_the_command_line_asks_nothing() {
     });
 }
 
-/// A 40-minute recording to import: Greffier looks for its meeting's end (the demo's call ends
+/// A 40-minute media to import: Greffier looks for its meeting's end (the demo's call ends
 /// at 70 %).
-fn long_recording() -> PathBuf {
+fn long_media() -> PathBuf {
     let file = temp_folder().join("Appel oublié.mp4");
-    greffier_core::fake::write_recording(&file, 2400.0).expect("recording");
+    greffier_core::fake::write_media(&file, 2400.0).expect("media");
     file
 }
 
@@ -149,7 +149,7 @@ fn a_long_recording_imported_from_the_command_line_without_processing_is_left_to
     let mut rt = app_on(demo_core());
     let before: Vec<MeetingId> = state(&mut rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
 
-    execute(&mut rt, Action::Import { files: vec![long_recording()], title: None, speakers: None, process: false });
+    execute(&mut rt, Action::Import { files: vec![long_media()], title: None, speakers: None, process: false });
     let id = new_meeting(&mut rt, &before);
     wait(&mut rt, 2.0);
 
@@ -168,14 +168,14 @@ fn a_long_recording_imported_and_processed_from_the_command_line_is_queued_whole
     let mut rt = app_on(demo_core());
     let before: Vec<MeetingId> = state(&mut rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
 
-    execute(&mut rt, Action::Import { files: vec![long_recording()], title: None, speakers: None, process: true });
+    execute(&mut rt, Action::Import { files: vec![long_media()], title: None, speakers: None, process: true });
     let id = new_meeting(&mut rt, &before);
     wait(&mut rt, 2.0);
 
     state(&mut rt, |s| {
         assert_eq!(s.core.trim(id), None, "no proposal held");
         assert!(s.core.meeting(id).expect("the meeting").status.in_queue());
-        assert_eq!(s.core.meeting(id).expect("the meeting").duration, 2400.0, "the whole recording");
+        assert_eq!(s.core.meeting(id).expect("the meeting").duration, 2400.0, "the whole media");
     });
 }
 

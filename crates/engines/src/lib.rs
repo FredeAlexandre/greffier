@@ -96,7 +96,7 @@ impl Transcriber for WhisperTranscriber {
     }
 }
 
-/// Relistening to the review's doubtful passages: the recording is decoded once, then each
+/// Relistening to the review's doubtful passages: the media is decoded once, then each
 /// excerpt is transcribed again by whisper.cpp with the transcription's settings (same models,
 /// VAD, vocabulary as prompt).
 pub struct WhisperRelisten {
@@ -112,8 +112,8 @@ impl WhisperRelisten {
 }
 
 impl greffier_tools::claude::review::Relisten for WhisperRelisten {
-    fn relisten(&self, recording: &std::path::Path, excerpts: &[(f64, f64)], vocabulary: &str, stop: &AtomicBool) -> Result<Vec<String>, String> {
-        let samples = audio::mixing(recording, stop, |_| {})?;
+    fn relisten(&self, media: &std::path::Path, excerpts: &[(f64, f64)], vocabulary: &str, stop: &AtomicBool) -> Result<Vec<String>, String> {
+        let samples = audio::mixing(media, stop, |_| {})?;
         let f = audio::SAMPLE_RATE as f64;
         let mut texts = Vec::with_capacity(excerpts.len());
         for &(from, a) in excerpts {

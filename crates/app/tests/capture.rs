@@ -1,4 +1,4 @@
-//! Recording a meeting: the button, ⇧⌘R, markers, a false start offered for deletion, and
+//! Capturing a meeting: the button, ⇧⌘R, markers, a false start offered for deletion, and
 //! processing on stop (cycle 1 QA, B1, B2, B4, B5, B9). The prototype's capture runs 20 times
 //! faster than the clock and lasts at least a minute; a real-time capture makes short recordings.
 
@@ -11,7 +11,7 @@ use greffier_menubar::{AppChoice, AppLine, app_menu};
 use rune::Runtime;
 use support::*;
 
-/// The meeting the last recording made: the most recent one.
+/// The meeting the last capture made: the most recent one.
 fn last_recorded(rt: &mut Runtime<App>) -> MeetingId {
     state(rt, |s| s.core.meetings()[0].id)
 }
@@ -23,20 +23,20 @@ fn the_record_button_records_while_time_passes_and_the_meeting_opens_at_stop() {
 
     tap(&mut rt, "record");
     state(&mut rt, |s| {
-        assert!(s.page == Page::Recording);
-        let r = s.core.recording().expect("recording");
+        assert!(s.page == Page::Capture);
+        let r = s.core.capture().expect("capture");
         assert_eq!(r.sources, s.core.settings().sources, "the sources of the settings are recorded");
     });
     wait(&mut rt, 0.5);
-    let early = state(&mut rt, |s| s.core.recording().expect("recording").duration);
+    let early = state(&mut rt, |s| s.core.capture().expect("capture").duration);
     wait(&mut rt, 0.5);
-    let recorded = state(&mut rt, |s| s.core.recording().expect("recording").duration);
+    let recorded = state(&mut rt, |s| s.core.capture().expect("capture").duration);
     assert!(early > 0.0 && recorded > early, "the duration runs: {early} then {recorded}");
     tap(&mut rt, "stop");
 
     let id = last_recorded(&mut rt);
     state(&mut rt, |s| {
-        assert!(s.core.recording().is_none());
+        assert!(s.core.capture().is_none());
         assert_eq!(s.core.meetings().len(), before + 1);
         assert!(s.core.meeting(id).expect("the new meeting").duration >= recorded);
         assert!(s.page == Page::Meeting(id), "the new meeting opens");
@@ -45,32 +45,32 @@ fn the_record_button_records_while_time_passes_and_the_meeting_opens_at_stop() {
 }
 
 #[test]
-fn during_a_recording_the_sidebar_button_brings_its_page_back_then_stops_it() {
+fn during_a_capture_the_sidebar_button_brings_its_page_back_then_stops_it() {
     let mut rt = app_on(demo_core());
     tap(&mut rt, "record");
     tap(&mut rt, "nav-home");
 
     tap(&mut rt, "record");
     state(&mut rt, |s| {
-        assert!(s.page == Page::Recording);
-        assert!(s.core.recording().is_some(), "away from its page, the button only shows the recording");
+        assert!(s.page == Page::Capture);
+        assert!(s.core.capture().is_some(), "away from its page, the button only shows the capture");
     });
     tap(&mut rt, "record");
-    assert!(state(&mut rt, |s| s.core.recording().is_none()), "on its page, the button stops it");
+    assert!(state(&mut rt, |s| s.core.capture().is_none()), "on its page, the button stops it");
 }
 
 #[test]
-fn shift_command_r_starts_and_stops_the_recording_when_the_global_shortcut_is_not_registered() {
+fn shift_command_r_starts_and_stops_the_capture_when_the_global_shortcut_is_not_registered() {
     let mut rt = app_on(demo_core());
     let before = state(&mut rt, |s| s.core.meetings().len());
 
     press(&mut rt, shift_cmd('r'));
-    assert!(state(&mut rt, |s| s.core.recording().is_some()));
+    assert!(state(&mut rt, |s| s.core.capture().is_some()));
     wait(&mut rt, 0.5);
     press(&mut rt, shift_cmd('r'));
 
     state(&mut rt, |s| {
-        assert!(s.core.recording().is_none());
+        assert!(s.core.capture().is_none());
         assert_eq!(s.core.meetings().len(), before + 1);
     });
 }
@@ -84,7 +84,7 @@ fn markers_placed_with_the_button_and_command_m_reach_the_meeting() {
     tap(&mut rt, "marker");
     wait(&mut rt, 0.5);
     press(&mut rt, cmd('m'));
-    let placed = state(&mut rt, |s| s.core.recording().expect("recording").markers.clone());
+    let placed = state(&mut rt, |s| s.core.capture().expect("capture").markers.clone());
     assert_eq!(placed.len(), 2, "one marker per gesture: {placed:?}");
     tap(&mut rt, "stop");
 
@@ -96,9 +96,9 @@ fn markers_placed_with_the_button_and_command_m_reach_the_meeting() {
     }
 }
 
-/// A capture in real time with no minimum duration, and this trash: a recording stopped within
+/// A capture in real time with no minimum duration, and this trash: a capture stopped within
 /// seconds is a false start.
-fn real_time_recording(trash: &FakeTrash) -> Runtime<App> {
+fn real_time_capture(trash: &FakeTrash) -> Runtime<App> {
     let trash = trash.clone();
     app_on(Greffier::with_meetings(
         temp_folder(),
@@ -113,7 +113,7 @@ fn real_time_recording(trash: &FakeTrash) -> Runtime<App> {
 #[test]
 fn a_recording_under_a_minute_is_offered_for_deletion_and_deleting_trashes_it() {
     let trash = FakeTrash::new();
-    let mut rt = real_time_recording(&trash);
+    let mut rt = real_time_capture(&trash);
     tap(&mut rt, "record");
     wait(&mut rt, 2.0);
     tap(&mut rt, "stop");
@@ -139,7 +139,7 @@ fn a_recording_under_a_minute_is_offered_for_deletion_and_deleting_trashes_it() 
 #[test]
 fn a_short_recording_kept_is_processed_like_any_other() {
     let trash = FakeTrash::new();
-    let mut rt = real_time_recording(&trash);
+    let mut rt = real_time_capture(&trash);
     tap(&mut rt, "record");
     wait(&mut rt, 2.0);
     tap(&mut rt, "stop");
@@ -179,17 +179,17 @@ fn pictures(rt: &mut Runtime<App>) -> u64 {
 }
 
 #[test]
-fn the_recording_page_shows_the_recorded_screen_a_few_times_a_second() {
+fn the_capture_page_shows_the_recorded_screen_a_few_times_a_second() {
     let mut rt = app_on(demo_core());
     tap(&mut rt, "record");
     wait(&mut rt, 0.1);
-    assert!(shown(&rt, "rec-preview"), "the preview is on the recording page");
+    assert!(shown(&rt, "rec-preview"), "the preview is on the capture page");
     state(&mut rt, |s| {
         assert!(s.preview.sequence > 0, "a picture from the start");
         assert_eq!(s.preview.size, Some(greffier_core::fake::DEMO_SCREEN));
         assert_eq!(s.preview.pixels.size(), greffier_core::fake::DEMO_SCREEN);
     });
-    // Inside the recording card, at the picture's aspect ratio.
+    // Inside the capture card, at the picture's aspect ratio.
     let [cx, cy, cw, ch] = rect(&rt, "rec-card");
     let [x, y, w, h] = rect(&rt, "rec-preview");
     assert!(x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch, "the preview {:?} is in the card {:?}", [x, y, w, h], [cx, cy, cw, ch]);
@@ -213,19 +213,19 @@ fn the_recording_page_shows_the_recorded_screen_a_few_times_a_second() {
     wait(&mut rt, 0.3);
     assert!(pictures(&mut rt) > away, "back on the page, the pictures come again");
 
-    // Stopped: the next recording starts with no picture of this one.
+    // Stopped: the next capture starts with no picture of this one.
     tap(&mut rt, "stop");
     wait(&mut rt, 0.1);
     state(&mut rt, |s| assert_eq!((s.preview.sequence, s.preview.size), (0, None)));
 }
 
 #[test]
-fn without_the_screen_source_the_recording_page_has_no_preview() {
+fn without_the_screen_source_the_capture_page_has_no_preview() {
     let mut rt = app_on(demo_core());
     rt.update(|s, _| s.toggle_source(0));
     tap(&mut rt, "record");
     wait(&mut rt, 1.0);
-    assert!(state(&mut rt, |s| s.core.recording().is_some_and(|r| !r.sources.screen)));
+    assert!(state(&mut rt, |s| s.core.capture().is_some_and(|r| !r.sources.screen)));
     assert!(shown(&rt, "rec-card"));
     assert!(!shown(&rt, "rec-preview"), "no preview without the screen");
     assert_eq!(pictures(&mut rt), 0);
@@ -237,11 +237,11 @@ fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[test]
-fn the_preview_never_covers_the_recording_card_from_the_smallest_window_up() {
+fn the_preview_never_covers_the_capture_card_from_the_smallest_window_up() {
     // The window's minimum size, the VM's opening size, the default, a wide screen.
     for size in [(980.0, 640.0), (1024.0, 678.0), (1360.0, 860.0), (1920.0, 1080.0)] {
         let mut rt = app_sized(demo_core(), size);
-        rt.update(|s, _| s.start_recording());
+        rt.update(|s, _| s.start_capture());
         wait(&mut rt, 0.3);
         let card = rect(&rt, "rec-card");
         let preview = rect(&rt, "rec-preview-card");
@@ -280,40 +280,40 @@ fn last_bar_end(rt: &Runtime<App>, key: &str) -> f32 {
     rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside)).map(|e| e.rect[0] + e.rect[2]).fold(f32::MIN, f32::max)
 }
 
-/// #48: ⌘Q, the Dock's Quit or a quit Apple event during a recording would cut it off. macOS asks
-/// the app first, and the answer reads what the app tells it of the recording, at once.
+/// #48: ⌘Q, the Dock's Quit or a quit Apple event during a capture would cut it off. macOS asks
+/// the app first, and the answer reads what the app tells it of the capture, at once.
 #[test]
-fn quitting_is_refused_during_a_recording_and_the_app_says_why() {
+fn quitting_is_refused_during_a_capture_and_the_app_says_why() {
     let mut rt = app_on(demo_core());
-    let recording = state(&mut rt, |s| s.recording_now.clone());
-    assert!(!recording.load(std::sync::atomic::Ordering::Acquire));
+    let capturing = state(&mut rt, |s| s.capturing_now.clone());
+    assert!(!capturing.load(std::sync::atomic::Ordering::Acquire));
     let toast = |rt: &mut Runtime<App>| state(rt, |s| s.toast.as_ref().map(|t| t.text.clone()));
 
     tap(&mut rt, "record");
-    assert!(recording.load(std::sync::atomic::Ordering::Acquire), "macOS's question finds the recording running");
+    assert!(capturing.load(std::sync::atomic::Ordering::Acquire), "macOS's question finds the capture running");
     // ⌘Q: the application menu's Quit stays active, or AppKit would swallow the key unanswered.
     let quit_active = state(&mut rt, |s| {
         app_menu(s.menu_bar_state()).into_iter().any(|l| matches!(l, AppLine::Choice { choice: AppChoice::Quit, active: true, .. }))
     });
-    assert!(quit_active, "⌘Q reaches Greffier during a recording");
+    assert!(quit_active, "⌘Q reaches Greffier during a capture");
     rt.update(|s, _| s.choose_in_app_menu(AppChoice::Quit));
     settle(&mut rt);
-    assert_eq!(toast(&mut rt).as_deref(), Some("Arrête l'enregistrement avant de quitter Greffier."), "a toast says to stop the recording first");
-    assert!(state(&mut rt, |s| s.recorded()), "the recording goes on");
+    assert_eq!(toast(&mut rt).as_deref(), Some("Arrête l'enregistrement avant de quitter Greffier."), "a toast says to stop the capture first");
+    assert!(state(&mut rt, |s| s.recorded()), "the capture goes on");
 
     wait_for_motion(&mut rt);
     tap(&mut rt, "stop");
-    assert!(!recording.load(std::sync::atomic::Ordering::Acquire), "stopped, Greffier quits again");
+    assert!(!capturing.load(std::sync::atomic::Ordering::Acquire), "stopped, Greffier quits again");
     rt.update(|s, _| s.toast = None);
     rt.update(|s, _| s.choose_in_app_menu(AppChoice::Quit));
     settle(&mut rt);
     assert_eq!(toast(&mut rt), None, "nothing to refuse");
 }
 
-/// #48: a logout, restart or shutdown isn't held up by a recording: the app stops it as it quits,
+/// #48: a logout, restart or shutdown isn't held up by a capture: the app stops it as it quits,
 /// so the meeting is kept whole instead of left « en cours ».
 #[test]
-fn quitting_with_the_session_stops_the_recording_and_keeps_the_meeting() {
+fn quitting_with_the_session_stops_the_capture_and_keeps_the_meeting() {
     let mut rt = app_on(demo_core());
     let before = state(&mut rt, |s| s.core.meetings().len());
     tap(&mut rt, "record");
@@ -322,7 +322,7 @@ fn quitting_with_the_session_stops_the_recording_and_keeps_the_meeting() {
     rt.update(|s, _| s.quitting());
 
     state(&mut rt, |s| {
-        assert!(s.core.recording().is_none(), "the recording stopped");
+        assert!(s.core.capture().is_none(), "the capture stopped");
         assert_eq!(s.core.meetings().len(), before + 1, "its meeting is kept");
     });
 }

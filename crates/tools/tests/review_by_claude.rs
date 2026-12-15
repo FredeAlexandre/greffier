@@ -36,7 +36,7 @@ impl Claude for FakeClaude {
     }
 }
 
-/// A relisten request: the recording, the excerpts, the vocabulary.
+/// A relisten request: the media, the excerpts, the vocabulary.
 type RelistenRequest = (PathBuf, Vec<(f64, f64)>, String);
 
 #[derive(Default)]
@@ -47,8 +47,8 @@ struct FakeRelisten {
 }
 
 impl Relisten for FakeRelisten {
-    fn relisten(&self, recording: &Path, excerpts: &[(f64, f64)], vocabulary: &str, _: &AtomicBool) -> Result<Vec<String>, String> {
-        self.requests.lock().unwrap().push((recording.to_path_buf(), excerpts.to_vec(), vocabulary.to_string()));
+    fn relisten(&self, media: &Path, excerpts: &[(f64, f64)], vocabulary: &str, _: &AtomicBool) -> Result<Vec<String>, String> {
+        self.requests.lock().unwrap().push((media.to_path_buf(), excerpts.to_vec(), vocabulary.to_string()));
         match &self.failure {
             Some(e) => Err(e.clone()),
             None => Ok(self.texts.iter().take(excerpts.len()).cloned().collect()),
@@ -62,7 +62,7 @@ fn utterance(number: usize, speaker: &str, start: f64, end: f64, text: &str) -> 
 
 fn request() -> ReviewRequest {
     ReviewRequest {
-        recording: "/reunions/2026-11-21 14h02 - Point/2026-11-21 14h02 - Point - enregistrement.mp4".into(),
+        media: "/reunions/2026-11-21 14h02 - Point/2026-11-21 14h02 - Point - enregistrement.mp4".into(),
         meetings_folder: "/reunions".into(),
         folder_name: "2026-11-21 14h02 - Point".into(),
         title: "Point".into(),
@@ -141,8 +141,8 @@ fn doubtful_passages_are_relistened_then_decided_in_the_same_session() {
     // ±1.5 s around the utterance, 28 s at most: utterance 3 (42 s) is centered on the excerpt.
     let requests = relisten.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 1);
-    let (recording, excerpts, vocabulary) = &requests[0];
-    assert_eq!(recording, &request().recording);
+    let (media, excerpts, vocabulary) = &requests[0];
+    assert_eq!(media, &request().media);
     assert_eq!(vocabulary, "Réunion sur Zorglub.");
     let center = 69.2 + 63.0 / 126.0 * 41.8;
     let expected = [(center - 12.0, center + 14.0), (0.0, 4.0)];

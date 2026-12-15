@@ -28,7 +28,7 @@
 //! reperes:
 //!   - instant: "0:05:12"
 //!     libelle: "Repère 1"
-//! sessions:                     # the agent's session ids
+//! sessions:                     # the agent sessions' ids
 //!   relecture: "…"
 //!   bilan: "…"
 //! nouvelle: true                # the summary has not been opened yet
@@ -52,7 +52,7 @@
 //! JSON): any YAML reader reads it, and this module reads back what it writes.
 
 use crate::folder::Role;
-use crate::meeting::{Stage, Marker, Meeting, Sessions, Status};
+use crate::meeting::{Stage, Marker, Meeting, AgentSessions, Status};
 use crate::time::{DateTime, playback_timestamp};
 
 /// What the summary agent proposes for a speaker.
@@ -89,7 +89,7 @@ pub struct Sheet {
     pub lent_names: Vec<(String, String)>,
     pub proposals: Vec<Proposal>,
     pub markers: Vec<Marker>,
-    pub sessions: Sessions,
+    pub agent_sessions: AgentSessions,
     pub is_new: bool,
     /// `epinglee: true`; absent, not pinned.
     pub pinned: bool,
@@ -123,7 +123,7 @@ impl Sheet {
                 })
                 .collect(),
             markers: r.markers.clone(),
-            sessions: r.sessions.clone(),
+            agent_sessions: r.agent_sessions.clone(),
             is_new: r.is_new,
             pinned: r.pinned,
             brief: r.brief.clone(),
@@ -169,17 +169,17 @@ impl Sheet {
             }
         }
         r.markers = self.markers.clone();
-        r.sessions = self.sessions.clone();
+        r.agent_sessions = self.agent_sessions.clone();
         r.is_new = self.is_new;
         r.pinned = self.pinned;
         r.brief = self.brief.clone();
         r.key_actions = self.key_actions.clone();
     }
 
-    /// The sheet's file, for the folder `folder_name`. `recording` is the recording's role and
+    /// The sheet's file, for the folder `folder_name`. `media` is the media's role and
     /// extension as on disk (`enregistrement.mp4`, or `enregistrement.wav` for an imported audio
     /// file that stayed as is), so that its link leads to a file that exists.
-    pub fn markdown(&self, folder_name: &str, recording: &str) -> String {
+    pub fn markdown(&self, folder_name: &str, media: &str) -> String {
         let mut y = String::from("---\n");
         let mut line = |key: &str, value: String| y.push_str(&format!("{key}: {value}\n"));
         line("titre", c_string(&self.title));
@@ -243,9 +243,9 @@ impl Sheet {
                 y.push_str(&format!("  - instant: {}\n    libelle: {}\n", c_string(&instant(r.instant)), c_string(&r.label)));
             }
         }
-        if self.sessions != Sessions::default() {
+        if self.agent_sessions != AgentSessions::default() {
             y.push_str("sessions:\n");
-            for (key, s) in [("relecture", &self.sessions.review), ("bilan", &self.sessions.summary)] {
+            for (key, s) in [("relecture", &self.agent_sessions.review), ("bilan", &self.agent_sessions.summary)] {
                 if let Some(s) = s {
                     y.push_str(&format!("  {key}: {}\n", c_string(s)));
                 }
@@ -274,9 +274,9 @@ impl Sheet {
             ("Bilan", Role::Summary),
             ("Transcription", Role::ReadableTranscription),
             ("Transcription structurée", Role::StructuredTranscription),
-            ("Enregistrement", Role::Recording),
+            ("Enregistrement", Role::Media),
         ] {
-            let suffix = if role == Role::Recording { recording } else { role.suffix() };
+            let suffix = if role == Role::Media { media } else { role.suffix() };
             y.push_str(&format!("- [{label}](<{folder_name} - {suffix}>)\n"));
         }
         y
@@ -296,8 +296,8 @@ impl Sheet {
         let (hour, minute) = text("debut").and_then(read_time).unwrap_or((0, 0));
         let stage = |key: &str| text(key).and_then(read_stage);
         let status = match text("statut").unwrap_or("a_traiter") {
-            "enregistrement_en_cours" => Status::Recording,
-            "enregistrement_interrompu" => Status::RecordingInterrupted,
+            "enregistrement_en_cours" => Status::Capturing,
+            "enregistrement_interrompu" => Status::CaptureInterrupted,
             "en_attente" => Status::Pending(stage("etape").unwrap_or(Stage::Transcription)),
             "en_cours" => Status::Running { stage: stage("etape").unwrap_or(Stage::Transcription), progress: 0.0 },
             "echec" => Status::Failed { stage: stage("etape").unwrap_or(Stage::Transcription), message: text("erreur").unwrap_or_default().to_string() },
@@ -350,7 +350,7 @@ impl Sheet {
             lent_names: pairs("noms_pretes"),
             proposals,
             markers,
-            sessions: Sessions { review: session("relecture"), summary: session("bilan") },
+            agent_sessions: AgentSessions { review: session("relecture"), summary: session("bilan") },
             is_new: text("nouvelle") == Some("true"),
             pinned: text("epinglee") == Some("true"),
             brief,
@@ -383,8 +383,8 @@ fn read_body(body: &str) -> (String, Vec<String>) {
 /// A status's name in the sheet's `statut`: `a_traiter`, `en_cours`, `terminee`…
 pub fn status_name(s: &Status) -> &'static str {
     match s {
-        Status::Recording => "enregistrement_en_cours",
-        Status::RecordingInterrupted => "enregistrement_interrompu",
+        Status::Capturing => "enregistrement_en_cours",
+        Status::CaptureInterrupted => "enregistrement_interrompu",
         Status::ToProcess => "a_traiter",
         Status::Pending(_) => "en_attente",
         Status::Running { .. } => "en_cours",

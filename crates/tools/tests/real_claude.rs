@@ -28,7 +28,7 @@ const UTTERANCES: [(&str, &str); 6] = [
     ("SPEAKER_01", "Oui, je les appelle jeudi. Et je fais la recète des badges lundi."),
 ];
 
-/// No relisten: there is no real recording to listen to again.
+/// No relisten: there is no real media to listen to again.
 struct NoRelisten;
 
 impl Relisten for NoRelisten {
@@ -59,7 +59,7 @@ fn claude_reviews_then_writes_the_summary_of_a_tiny_meeting() {
         t += 1.0;
     }
     let length = t;
-    // A recording shorter than a minute is a false start, which the core does not process.
+    // A capture shorter than a minute is a false start, which the core does not process.
     let recorded = length.max(greffier_core::MIN_DURATION + 1.0);
 
     let folder = std::env::temp_dir().join(format!("greffier-smoke-claude-{}", std::process::id()));
@@ -78,11 +78,11 @@ fn claude_reviews_then_writes_the_summary_of_a_tiny_meeting() {
         trimmer: Box::new(greffier_core::fake::FakeTrimmer::new(0.0)),
     };
     let mut g = Greffier::open(&folder, adapters);
-    g.execute(Command::StartRecording).expect("recording");
-    while g.recording().is_some_and(|r| r.duration < recorded) {
+    g.execute(Command::StartCapture).expect("capture");
+    while g.capture().is_some_and(|r| r.duration < recorded) {
         g.advance(0.1);
     }
-    let stopped = g.execute(Command::StopRecording).expect("stop");
+    let stopped = g.execute(Command::StopCapture).expect("stop");
     let id = stopped.iter().find_map(|e| if let Event::MeetingRecorded(id) = e { Some(*id) } else { None }).expect("meeting recorded");
 
     // Transcription (fake), review then summary (claude): the meeting ends up done.
@@ -102,8 +102,8 @@ fn claude_reviews_then_writes_the_summary_of_a_tiny_meeting() {
     eprintln!("review and summary in {:.0} s", start.elapsed().as_secs_f64());
 
     let r = g.meeting(id).expect("meeting");
-    assert!(r.sessions.review.is_some(), "the review's structured answer came back with its session");
-    assert!(r.sessions.summary.is_some(), "the summary's structured answer came back with its session");
+    assert!(r.agent_sessions.review.is_some(), "the review's structured answer came back with its session");
+    assert!(r.agent_sessions.summary.is_some(), "the summary's structured answer came back with its session");
     assert!(!r.title.trim().is_empty() && !r.brief.trim().is_empty(), "title « {} », brief « {} »", r.title, r.brief);
     assert!(r.key_actions.len() <= 3, "{:?}: 3 key actions at most", r.key_actions);
 

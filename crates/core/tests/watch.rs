@@ -123,14 +123,14 @@ fn a_meeting_deleted_in_the_app_does_not_come_back() {
 }
 
 #[test]
-fn running_recording_folder_does_not_appear_as_a_meeting() {
+fn running_capture_folder_does_not_appear_as_a_meeting() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(2.0);
     assert_eq!(bench.greffier.rescan_folder(), []);
     assert!(bench.greffier.meetings().is_empty());
-    bench.finish_recording();
-    assert_eq!(bench.greffier.rescan_folder(), [], "the stopped recording is already known");
+    bench.finish_capture();
+    assert_eq!(bench.greffier.rescan_folder(), [], "the stopped capture is already known");
     assert_eq!(bench.greffier.meetings().len(), 1);
 }
 

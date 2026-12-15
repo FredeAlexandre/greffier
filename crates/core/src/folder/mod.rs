@@ -2,7 +2,7 @@
 //! `YYYY-MM-DD HHhMM - Title`, whose files each repeat that name followed by their role.
 //!
 //! This module names the folders and files, and reads everything that exists, including
-//! incomplete meetings (a recording alone, a recording and its transcription…).
+//! incomplete meetings (a media alone, a media and its transcription…).
 //! File fingerprints (`watch`) tell what changed outside the app; `renaming` follows the
 //! title. A deleted meeting goes whole to the Mac's trash (`Trash` adapter, see
 //! `Greffier::delete`).
@@ -16,7 +16,7 @@ pub mod transcription;
 
 pub use mp4::{creation_date as mp4_creation_date, duration as mp4_duration, leading_video_gap as mp4_leading_video_gap};
 
-/// Whether a recording file has a picture to show: an MP4 or QuickTime file with a video
+/// Whether a media file has a picture to show: an MP4 or QuickTime file with a video
 /// track. An audio file (`.wav`, `.mp3`…) or an MP4 with sound only (an `.m4a` turned into
 /// `.mp4`) has none, and plays as audio. A file whose `moov` cannot be read is judged by its
 /// extension.
@@ -39,11 +39,11 @@ pub enum Role {
     Summary,
     ReadableTranscription,
     StructuredTranscription,
-    Recording,
+    Media,
 }
 
 impl Role {
-    pub const ALL: [Role; 5] = [Role::Sheet, Role::Summary, Role::ReadableTranscription, Role::StructuredTranscription, Role::Recording];
+    pub const ALL: [Role; 5] = [Role::Sheet, Role::Summary, Role::ReadableTranscription, Role::StructuredTranscription, Role::Media];
 
     pub fn suffix(self) -> &'static str {
         match self {
@@ -51,7 +51,7 @@ impl Role {
             Role::Summary => "bilan.md",
             Role::ReadableTranscription => "transcription.md",
             Role::StructuredTranscription => "transcription.json",
-            Role::Recording => "enregistrement.mp4",
+            Role::Media => "enregistrement.mp4",
         }
     }
 }
@@ -136,21 +136,21 @@ impl MeetingsFolder {
 
     /// The files present in a meeting's folder.
     pub fn present_roles(&self, name: &str) -> Vec<Role> {
-        Role::ALL.into_iter().filter(|r| if *r == Role::Recording { self.recording(name).is_some() } else { self.file(name, *r).is_file() }).collect()
+        Role::ALL.into_iter().filter(|r| if *r == Role::Media { self.media(name).is_some() } else { self.file(name, *r).is_file() }).collect()
     }
 
-    /// A meeting's recording as it is on disk: `… - enregistrement.mp4`, or another imported
+    /// A meeting's media as it is on disk: `… - enregistrement.mp4`, or another imported
     /// media file that keeps its extension (`… - enregistrement.m4a`).
-    pub fn recording(&self, name: &str) -> Option<PathBuf> {
-        let mp4 = self.file(name, Role::Recording);
+    pub fn media(&self, name: &str) -> Option<PathBuf> {
+        let mp4 = self.file(name, Role::Media);
         if mp4.is_file() {
             return Some(mp4);
         }
-        MEDIA_EXTENSIONS.iter().map(|e| self.recording_file(name, e)).find(|f| f.is_file())
+        MEDIA_EXTENSIONS.iter().map(|e| self.media_file(name, e)).find(|f| f.is_file())
     }
 
     /// `<name>/<name> - enregistrement.<extension>`.
-    pub fn recording_file(&self, name: &str, extension: &str) -> PathBuf {
+    pub fn media_file(&self, name: &str, extension: &str) -> PathBuf {
         self.folder(name).join(format!("{name} - enregistrement.{extension}"))
     }
 
@@ -166,8 +166,8 @@ impl MeetingsFolder {
     ///   summary, to process otherwise.
     /// - The last completed stage is inferred from the files (structured transcription, review
     ///   in its log, summary), capped by the sheet's and by the pending or failed stage.
-    /// - A recording in progress in the sheet is read back as interrupted (the app stopped).
-    /// - The duration: the sheet's, otherwise the recording's, otherwise the end of the last
+    /// - A capture in progress in the sheet is read back as interrupted (the app stopped).
+    /// - The duration: the sheet's, otherwise the media's, otherwise the end of the last
     ///   utterance.
     pub fn read(&self, name: &str, id: MeetingId) -> Option<Meeting> {
         let (start, title) = read_folder_name(name)?;
@@ -193,7 +193,7 @@ impl MeetingsFolder {
                     done = done.min(e.previous());
                 }
                 r.status = match r.status {
-                    Status::Recording => Status::RecordingInterrupted,
+                    Status::Capturing => Status::CaptureInterrupted,
                     Status::Done if done != Some(Stage::Summary) => Status::ToProcess,
                     s => s,
                 };
@@ -202,7 +202,7 @@ impl MeetingsFolder {
         }
         r.completed_stage = done;
         if r.duration <= 0.0 {
-            let video = self.recording(name).and_then(|f| mp4::duration(&f));
+            let video = self.media(name).and_then(|f| mp4::duration(&f));
             r.duration = video.or_else(|| r.utterances.iter().map(|x| x.end).reduce(f64::max)).unwrap_or(0.0);
         }
         r.files = files;
@@ -210,7 +210,7 @@ impl MeetingsFolder {
     }
 
     /// Writes the sheet and, if there is a transcription, the structured and readable
-    /// transcriptions. The summary (written by the agent) and the recording are not included.
+    /// transcriptions. The summary (written by the agent) and the media is not included.
     /// Each file is written alongside then renamed, so a reader never sees it half-written.
     pub fn write(&self, r: &Meeting) -> Result<(), String> {
         self.write_files(r).map(|_| ())
@@ -221,8 +221,8 @@ impl MeetingsFolder {
         let name = &r.folder_name;
         let folder = self.folder(name);
         std::fs::create_dir_all(&folder).map_err(|e| format!("{} : {e}", folder.display()))?;
-        let recording = self.recording(name).map_or_else(|| Role::Recording.suffix().to_string(), |f| format!("enregistrement.{}", import::extension(&f)));
-        write_atomically(&self.file(name, Role::Sheet), &Sheet::from_meeting(r).markdown(name, &recording))?;
+        let media = self.media(name).map_or_else(|| Role::Media.suffix().to_string(), |f| format!("enregistrement.{}", import::extension(&f)));
+        write_atomically(&self.file(name, Role::Sheet), &Sheet::from_meeting(r).markdown(name, &media))?;
         if r.completed_stage.is_some() || !r.utterances.is_empty() {
             write_atomically(&self.file(name, Role::StructuredTranscription), &StructuredTranscription::from_meeting(r).json())?;
             write_atomically(&self.file(name, Role::ReadableTranscription), &transcription::readable_transcription(r))?;

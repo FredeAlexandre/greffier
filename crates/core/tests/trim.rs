@@ -1,6 +1,6 @@
-//! Trimming a recording: finding the meeting's end on the Mac-audio track, the proposal held
+//! Trimming a media: finding the meeting's end on the Mac-audio track, the proposal held
 //! before processing, and the trim itself (the original to the Trash, the meeting following the
-//! trimmed recording).
+//! trimmed media).
 
 mod bench;
 
@@ -107,7 +107,7 @@ fn no_levels_or_only_silence_gives_no_proposal() {
 }
 
 #[test]
-fn the_proposed_end_never_passes_the_recording() {
+fn the_proposed_end_never_passes_the_media() {
     // A margin wider than the silence that follows: clamped to the end of the levels.
     let params = EndDetection { min_silence: 60.0, margin: 120.0, ..EndDetection::default() };
     let levels = concat(&[speech(300.0), level(SILENCE, 90.0)]);
@@ -225,7 +225,7 @@ fn an_in_person_meeting_with_a_clip_on_the_mac_is_not_cut_after_the_clip() {
 }
 
 #[test]
-fn a_user_still_talking_long_after_the_call_keeps_the_recording_whole() {
+fn a_user_still_talking_long_after_the_call_keeps_the_media_whole() {
     // The call ends at 25 min, the user goes on talking for 10 minutes (in person, on the phone).
     let mac_audio = concat(&[speech(1500.0), level(SILENCE, 3600.0)]);
     let microphone = concat(&[voice(1500.0), voice(600.0), level(ROOM, 3000.0)]);
@@ -615,7 +615,7 @@ fn typing_with_releases(room: f32, rise: f32, seconds: f64, seed: u64) -> Vec<f3
 
 #[test]
 fn known_limit_typing_close_to_the_voice_withholds_the_proposal() {
-    // Documents an accepted limit (ADR 0007), not a wish: QA measured real typing recordings
+    // Documents an accepted limit (ADR 0007), not a wish: QA measured real media of typing
     // with the same 100 ms windows, where 56 to 99 % of the active windows sit in runs of two
     // (press and release) and typing phrases reach 48 to 85 % density, over the 35 % bar. The
     // 24/11 case with such typing 5 dB under the user's voice: the keys pass for speech, through
@@ -663,10 +663,10 @@ use greffier_core::folder::{Import, mp4_creation_date, mp4_duration};
 use greffier_core::trim::{TrimOrigin, TrimState};
 use greffier_core::{Command, DateTime, Event, MeetingId, Reason, Rejection, Role, Settings, Stage, Status};
 
-/// The capture runs 20 times faster than time: a 25-minute recording takes 75 s of bench time.
+/// The capture runs 20 times faster than time: a 25-minute capture takes 75 s of bench time.
 const SPEED: f64 = 20.0;
 
-/// Mac-audio levels for a recording of `duration` seconds: conversation until `end`, then digital
+/// Mac-audio levels for a media of `duration` seconds: conversation until `end`, then digital
 /// silence.
 fn call_ending_at(duration: f64, end: f64) -> MeetingLevels {
     let mut levels = speech(end.min(duration));
@@ -675,7 +675,7 @@ fn call_ending_at(duration: f64, end: f64) -> MeetingLevels {
 }
 
 /// The bench's adapters, the capture sped up, the Mac audio holding a call that ends at `end`
-/// (the whole recording when `None`), analyzed in 1 s.
+/// (the whole media when `None`), analyzed in 1 s.
 fn adapters_with_call(end: Option<f64>) -> Adapters {
     Adapters {
         capture: Box::new(FakeCapture::new(SPEED, 0.0)),
@@ -701,8 +701,8 @@ fn proposal(bench: &mut Bench, id: MeetingId) -> f64 {
     end
 }
 
-fn recording_file(bench: &Bench, id: MeetingId) -> PathBuf {
-    bench.greffier.recording_file(id).expect("a recording")
+fn media_file(bench: &Bench, id: MeetingId) -> PathBuf {
+    bench.greffier.media_file(id).expect("a media")
 }
 
 /// Accepts the trim and lets it run.
@@ -716,7 +716,7 @@ fn processing_events(events: &[Event]) -> Vec<&Event> {
     events.iter().filter(|e| matches!(e, Event::StageDone { .. } | Event::StageFailed { .. } | Event::SummaryReady { .. })).collect()
 }
 
-/// The files other than the recording left in the meeting's folder (a temporary trim copy would
+/// The files other than the media left in the meeting's folder (a temporary trim copy would
 /// show here).
 fn stray_files(bench: &Bench, id: MeetingId) -> Vec<String> {
     let folder = bench.greffier.meeting_folder(id).expect("folder");
@@ -740,12 +740,12 @@ fn a_long_recording_followed_by_silence_is_held_with_a_proposed_end() {
 }
 
 #[test]
-fn trimming_replaces_the_recording_and_sends_the_original_to_the_trash() {
+fn trimming_replaces_the_media_and_sends_the_original_to_the_trash() {
     let trash = FakeTrash::new();
     let mut bench = Bench::with(Adapters { trash: Box::new(trash.clone()), ..adapters_with_call(Some(1500.0)) });
     let id = record_minutes(&mut bench, 40.0);
     let end = proposal(&mut bench, id);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let original = std::fs::read(&file).unwrap();
 
     let events = trim(&mut bench, id, 0.0, end);
@@ -753,7 +753,7 @@ fn trimming_replaces_the_recording_and_sends_the_original_to_the_trash() {
     assert!(events.contains(&Event::Trimmed(id)), "{events:?}");
     assert_eq!(trashed_names(&trash), [file_name(&file)], "the untrimmed original goes to the Trash, under its name");
     assert_eq!(std::fs::read(trash.folder().join(file.file_name().unwrap())).unwrap(), original, "untouched");
-    assert_eq!(recording_file(&bench, id), file, "the trimmed recording takes its place");
+    assert_eq!(media_file(&bench, id), file, "the trimmed media takes its place");
     assert_eq!(mp4_duration(&file), Some(end));
     assert_eq!(bench.meeting(id).duration, end);
     assert_eq!(bench.greffier.trim(id), None);
@@ -774,7 +774,7 @@ fn a_trimmed_recording_is_processed_as_it_would_have_been() {
 }
 
 #[test]
-fn declining_the_proposal_keeps_the_whole_recording_and_processes_it() {
+fn declining_the_proposal_keeps_the_whole_media_and_processes_it() {
     let trash = FakeTrash::new();
     let mut bench = Bench::with(Adapters { trash: Box::new(trash.clone()), ..adapters_with_call(Some(1500.0)) });
     let id = record_minutes(&mut bench, 40.0);
@@ -849,16 +849,16 @@ fn a_recording_without_the_mac_audio_source_is_not_analyzed() {
 }
 
 #[test]
-fn markers_follow_the_trimmed_recording() {
+fn markers_follow_the_trimmed_media() {
     let mut bench = Bench::with(adapters_with_call(Some(1500.0)));
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     for minute in [1.0, 10.0, 30.0] {
-        let now = bench.greffier.recording().unwrap().duration;
+        let now = bench.greffier.capture().unwrap().duration;
         bench.advance((minute * 60.0 - now) / SPEED);
         bench.execute(Command::AddMarker);
     }
     bench.advance(10.0 * 60.0 / SPEED);
-    let id = bench.finish_recording();
+    let id = bench.finish_capture();
     let markers = |bench: &Bench| bench.meeting(id).markers.iter().map(|m| (m.instant.round(), m.label.clone())).collect::<Vec<_>>();
     assert_eq!(markers(&bench).len(), 3);
     proposal(&mut bench, id);
@@ -880,7 +880,7 @@ fn a_failed_trim_leaves_the_original_in_place_and_the_proposal_open() {
     let mut bench = Bench::with(Adapters { trash: Box::new(trash.clone()), trimmer: Box::new(FakeTrimmer::new(1.0).failing("export impossible")), ..adapters_with_call(Some(1500.0)) });
     let id = record_minutes(&mut bench, 40.0);
     let end = proposal(&mut bench, id);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let original = std::fs::read(&file).unwrap();
 
     let events = trim(&mut bench, id, 0.0, end);
@@ -899,7 +899,7 @@ fn a_trimmed_file_of_the_wrong_length_is_discarded() {
     let mut bench = Bench::with(Adapters { trash: Box::new(trash.clone()), trimmer: Box::new(FakeTrimmer::new(1.0).wrong_length()), ..adapters_with_call(Some(1500.0)) });
     let id = record_minutes(&mut bench, 40.0);
     let end = proposal(&mut bench, id);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let original = std::fs::read(&file).unwrap();
 
     let events = trim(&mut bench, id, 0.0, end);
@@ -915,7 +915,7 @@ fn a_trash_that_refuses_the_original_leaves_it_in_place() {
     let mut bench = Bench::with(Adapters { trash: Box::new(FakeTrash::new().broken("corbeille pleine")), ..adapters_with_call(Some(1500.0)) });
     let id = record_minutes(&mut bench, 40.0);
     let end = proposal(&mut bench, id);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let original = std::fs::read(&file).unwrap();
 
     let events = trim(&mut bench, id, 0.0, end);
@@ -958,18 +958,18 @@ fn declining_during_the_analysis_stops_it_and_lets_the_meeting_go_on() {
 }
 
 #[test]
-fn the_range_must_fall_within_the_recording() {
+fn the_range_must_fall_within_the_media() {
     let mut bench = Bench::with(adapters_with_call(Some(1500.0)));
     let id = record_minutes(&mut bench, 40.0);
     proposal(&mut bench, id);
     for (start, end) in [(-1.0, 600.0), (600.0, 600.0), (700.0, 600.0), (0.0, 0.5)] {
         let r = bench.greffier.execute(Command::Trim { meeting: id, start, end });
-        assert_eq!(r, Err(Rejection::Impossible(Reason::OutsideRecording)), "{start}..{end}");
+        assert_eq!(r, Err(Rejection::Impossible(Reason::OutsideMedia)), "{start}..{end}");
     }
 }
 
 #[test]
-fn keeping_the_whole_recording_as_the_range_is_a_decline() {
+fn keeping_the_whole_media_as_the_range_is_a_decline() {
     let trash = FakeTrash::new();
     let mut bench = Bench::with(Adapters { trash: Box::new(trash.clone()), ..adapters_with_call(Some(1500.0)) });
     let id = record_minutes(&mut bench, 40.0);
@@ -1011,7 +1011,7 @@ fn outside(bench: &Bench) -> PathBuf {
 }
 
 fn import(bench: &mut Bench, media: &Path) -> MeetingId {
-    let import = Import { recording: media.to_path_buf(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Point client".into(), find_end: true };
+    let import = Import { media: media.to_path_buf(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Point client".into(), find_end: true };
     bench
         .execute(Command::Import(import))
         .iter()
@@ -1029,7 +1029,7 @@ fn an_import_told_not_to_look_for_the_end_is_left_to_process() {
     bench.execute(Command::DeclineTrim(recorded));
     let desktop = outside(&bench);
     let media = desktop.join("réunion.mp4");
-    std::fs::copy(recording_file(&bench, recorded), &media).unwrap();
+    std::fs::copy(media_file(&bench, recorded), &media).unwrap();
     let import = Import { find_end: false, ..Import::new(media, DateTime::new(2026, 11, 24, 13, 48), "Point client") };
     let id = bench.execute(Command::Import(import)).iter().find_map(|e| if let Event::MeetingImported(id) = e { Some(*id) } else { None }).expect("imported");
     assert_eq!(bench.greffier.trim(id), None, "no search for the end");
@@ -1041,18 +1041,18 @@ fn an_import_told_not_to_look_for_the_end_is_left_to_process() {
 fn an_imported_long_recording_gets_a_proposal_and_its_trim_leaves_the_users_original_alone() {
     let trash = FakeTrash::new();
     let mut bench = Bench::with(Adapters { trash: Box::new(trash.clone()), ..adapters_with_call(Some(1500.0)) });
-    // A 40-minute Greffier recording from elsewhere, on the desktop.
+    // A 40-minute Greffier media from elsewhere, on the desktop.
     let recorded = record_minutes(&mut bench, 40.0);
     bench.execute(Command::DeclineTrim(recorded));
     let desktop = outside(&bench);
     let media = desktop.join("réunion.mp4");
-    std::fs::copy(recording_file(&bench, recorded), &media).unwrap();
+    std::fs::copy(media_file(&bench, recorded), &media).unwrap();
     let before = std::fs::read(&media).unwrap();
 
     let id = import(&mut bench, &media);
     assert_eq!(bench.greffier.trim(id), Some(TrimState::Analyzing));
     let end = proposal(&mut bench, id);
-    let copy = recording_file(&bench, id);
+    let copy = media_file(&bench, id);
     trim(&mut bench, id, 0.0, end);
 
     assert_eq!(trashed_names(&trash), [file_name(&copy)], "the meeting's copy goes to the Trash");
@@ -1064,9 +1064,9 @@ fn an_imported_long_recording_gets_a_proposal_and_its_trim_leaves_the_users_orig
 }
 
 #[test]
-fn the_trimmed_recording_keeps_its_creation_date() {
+fn the_trimmed_media_keeps_its_creation_date() {
     let mut bench = Bench::new();
-    // A Greffier recording (video and three audio tracks) cut short, which states its creation date.
+    // A Greffier media (video and three audio tracks) cut short, which states its creation date.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mp4/avassetwriter-cut.mp4");
     let date = mp4_creation_date(&fixture).expect("the fixture states its creation date");
     let desktop = outside(&bench);
@@ -1078,7 +1078,7 @@ fn the_trimmed_recording_keeps_its_creation_date() {
     // Trimmed by hand.
     trim(&mut bench, id, 0.0, 3.0);
 
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     assert_eq!(mp4_duration(&file), Some(3.0));
     assert_eq!(mp4_creation_date(&file), Some(date));
     let _ = std::fs::remove_dir_all(desktop);
@@ -1204,7 +1204,7 @@ fn a_read_only_meeting_folder_refuses_the_trim_and_keeps_the_original() {
     let mut bench = Bench::with(adapters_with_call(Some(1500.0)));
     let id = record_minutes(&mut bench, 40.0);
     let end = proposal(&mut bench, id);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let original = std::fs::read(&file).unwrap();
     let folder = bench.greffier.meeting_folder(id).unwrap();
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -1221,7 +1221,7 @@ fn a_read_only_meeting_folder_refuses_the_trim_and_keeps_the_original() {
 #[test]
 fn a_trimmed_copy_left_by_an_interrupted_trim_is_removed_at_the_next_launch() {
     let (bench, id) = unprocessed_recording(None);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let original = std::fs::read(&file).unwrap();
     let staging = staging(&bench, id);
     std::fs::create_dir_all(&staging).unwrap();
@@ -1233,13 +1233,13 @@ fn a_trimmed_copy_left_by_an_interrupted_trim_is_removed_at_the_next_launch() {
 
     assert!(!staging.exists(), "the leftover is gone");
     assert_eq!(std::fs::read(&file).unwrap(), original);
-    assert_eq!(bench.greffier.recording_file(bench.named_meeting(&name).id), Some(file));
+    assert_eq!(bench.greffier.media_file(bench.named_meeting(&name).id), Some(file));
 }
 
 #[test]
 fn an_original_set_aside_by_an_interrupted_swap_is_put_back_at_the_next_launch() {
     let (bench, id) = unprocessed_recording(None);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let original = std::fs::read(&file).unwrap();
     let duration = bench.meeting(id).duration;
     let staging = staging(&bench, id);
@@ -1257,7 +1257,7 @@ fn an_original_set_aside_by_an_interrupted_swap_is_put_back_at_the_next_launch()
     assert!(!staging.exists());
     assert_eq!(bench.named_meeting(&name).duration, duration);
 
-    // The same with the trimmed copy not yet in place: the meeting gets its recording back.
+    // The same with the trimmed copy not yet in place: the meeting gets its media back.
     std::fs::create_dir_all(&staging).unwrap();
     std::fs::rename(&file, staging.join(file.file_name().unwrap())).unwrap();
     bench.reopen();
@@ -1270,7 +1270,7 @@ fn a_core_opened_to_read_leaves_a_trim_under_way_alone() {
     // The command line's search opens the folder while the app may be trimming: the original set
     // aside, the copy in place. Only the app's launch puts things back.
     let (bench, id) = unprocessed_recording(None);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let staging = staging(&bench, id);
     std::fs::create_dir_all(&staging).unwrap();
     std::fs::rename(&file, staging.join(file.file_name().unwrap())).unwrap();
@@ -1287,16 +1287,16 @@ fn a_core_opened_to_read_leaves_a_trim_under_way_alone() {
 }
 
 #[test]
-fn the_staging_folder_is_never_taken_for_the_recording() {
+fn the_staging_folder_is_never_taken_for_the_media() {
     let (mut bench, id) = unprocessed_recording(None);
-    let file = recording_file(&bench, id);
+    let file = media_file(&bench, id);
     let staging = staging(&bench, id);
     std::fs::create_dir_all(&staging).unwrap();
     std::fs::write(staging.join("recadrage.mp4"), b"half an export").unwrap();
     // Seen by the folder's watch while a trim runs: nothing changed for the meeting.
     let events = bench.greffier.rescan_folder();
     assert!(events.is_empty(), "{events:?}");
-    assert_eq!(bench.greffier.recording_file(id), Some(file));
+    assert_eq!(bench.greffier.media_file(id), Some(file));
     let _ = std::fs::remove_dir_all(staging);
 }
 
@@ -1312,7 +1312,7 @@ fn a_pending_trim_says_where_it_comes_from() {
     bench.execute(Command::DeclineTrim(id));
     let desktop = outside(&bench);
     let media = desktop.join("réunion.mp4");
-    std::fs::copy(recording_file(&bench, id), &media).unwrap();
+    std::fs::copy(media_file(&bench, id), &media).unwrap();
     let imported = import(&mut bench, &media);
     assert_eq!(bench.greffier.trim_origin(imported), Some(TrimOrigin::Imported));
     assert_eq!(bench.greffier.trim_origin(id), None);
@@ -1331,14 +1331,14 @@ fn the_trimmed_copy_being_written_reports_its_progress() {
 }
 
 #[test]
-fn a_crash_after_the_swap_but_before_the_sheet_leaves_a_sheet_that_matches_the_recording() {
-    // A 5-minute recording stands for the trimmed copy of a 40-minute one.
+fn a_crash_after_the_swap_but_before_the_sheet_leaves_a_sheet_that_matches_the_media() {
+    // A 5-minute media stands for the trimmed copy of a 40-minute one.
     let mut bench = Bench::with(adapters_with_call(Some(1500.0)));
     bench.execute(Command::ChangeSettings(Settings { process_on_stop: false, ..Settings::default() }));
     let short = record_minutes(&mut bench, 5.0);
     let long = record_minutes(&mut bench, 40.0);
     bench.execute(Command::DeclineTrim(long));
-    let (short_file, long_file) = (recording_file(&bench, short), recording_file(&bench, long));
+    let (short_file, long_file) = (media_file(&bench, short), media_file(&bench, long));
     let short_duration = bench.meeting(short).duration;
     let name = bench.meeting(long).folder_name.clone();
     let sheet = bench.greffier.folder().file(&name, Role::Sheet);
@@ -1351,7 +1351,7 @@ fn a_crash_after_the_swap_but_before_the_sheet_leaves_a_sheet_that_matches_the_r
 
     assert!(!staging(&bench, bench.named_meeting(&name).id).exists());
     let reread = bench.named_meeting(&name);
-    assert!((reread.duration - short_duration).abs() < 0.05, "the meeting says {} s, its recording {short_duration} s", reread.duration);
+    assert!((reread.duration - short_duration).abs() < 0.05, "the meeting says {} s, its media {short_duration} s", reread.duration);
     let id = reread.id;
     bench.reopen();
     assert!((bench.named_meeting(&name).duration - short_duration).abs() < 0.05, "the sheet was fixed: {}", bench.read(&sheet));

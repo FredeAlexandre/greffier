@@ -1,6 +1,6 @@
 //! Greffier's agent: the `claude` CLI installed on the Mac (ADR 0002), opus model, in
 //! non-interactive mode (`claude -p … --output-format json --json-schema …`), with resumable
-//! sessions.
+//! agent sessions.
 //!
 //! - [`Claude`]: a call to the CLI, which returns the structured output; [`MacClaude`] actually
 //!   runs it, the tests replace it.

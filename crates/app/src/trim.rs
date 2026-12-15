@@ -1,4 +1,4 @@
-//! Trimming a recording before processing: while the core looks for the meeting's end, then
+//! Trimming a media before processing: while the core looks for the meeting's end, then
 //! proposes it, the meeting's page shows it in place of the processing card, and the timeline
 //! shows the end as a handle (the part after it shaded), which the user drags to adjust before
 //! « Recadrer ». « Recadrer… » on a meeting not processed yet looks for the end again; when none
@@ -14,7 +14,7 @@ use crate::ui::{self, card, glyph, heading, muted};
 use crate::{App, Toast};
 
 impl App {
-    /// The end the meeting's recording would be trimmed at: the proposed one (the recording's
+    /// The end the meeting's media would be trimmed at: the proposed one (the media's
     /// end when none was found), or where the user moved it; during the trim, the one chosen.
     /// `None` without an end to show.
     pub fn trim_end(&self, id: MeetingId) -> Option<f64> {
@@ -27,13 +27,13 @@ impl App {
         }
     }
 
-    /// Moves the end to trim at (dragging the timeline's handle), within the recording.
+    /// Moves the end to trim at (dragging the timeline's handle), within the media.
     pub fn move_trim_end(&mut self, id: MeetingId, t: f64) {
         let Some(m) = self.core.meeting(id) else { return };
         self.moved_trim_ends.insert(id, t.clamp(MIN_KEPT, m.duration));
     }
 
-    /// « Recadrer »: trims the recording at the end shown. The end moved stays until the trim
+    /// « Recadrer »: trims the media at the end shown. The end moved stays until the trim
     /// succeeds: if it fails, the handle stays where the user put it.
     pub fn accept_trim(&mut self, id: MeetingId) {
         let Some(end) = self.trim_end(id) else { return };
@@ -44,7 +44,7 @@ impl App {
         }
     }
 
-    /// « Ignorer » / « Annuler »: the recording stays whole, the meeting goes on.
+    /// « Ignorer » / « Annuler »: the media stays whole, the meeting goes on.
     pub fn decline_trim(&mut self, id: MeetingId) {
         self.moved_trim_ends.remove(&id);
         self.command(Command::DeclineTrim(id));
@@ -66,7 +66,7 @@ impl App {
         }
     }
 
-    /// An end is proposed. Found on its own (a recording stopped, an import) while Greffier is
+    /// An end is proposed. Found on its own (a capture stopped, an import) while Greffier is
     /// not in front (stopped from the shortcut or the menu bar, the window closed), a
     /// notification says so: else processing would wait for an answer nobody sees. Clicked, it
     /// opens the meeting.
@@ -83,7 +83,7 @@ impl App {
         self.notify(rune_notify::Notification::new(format!("trim:{}", m.folder_name), format!("Fin de réunion détectée à {}", clock(end))).body(body).info("folder", m.folder_name.clone()));
     }
 
-    /// The recording was trimmed: the player opens the trimmed file.
+    /// The media was trimmed: the player opens the trimmed file.
     pub(crate) fn trimmed(&mut self, id: MeetingId) {
         self.moved_trim_ends.remove(&id);
         if self.page == crate::Page::Meeting(id) {
@@ -126,12 +126,12 @@ fn sentence(message: &str) -> &str {
 }
 
 /// Whether « Recadrer… » applies: a meeting not processed yet (no stage done, not in the queue),
-/// with an MP4 recording, and no trim pending.
+/// with an MP4 media, and no trim pending.
 pub fn can_trim(s: &App, m: &Meeting) -> bool {
     m.completed_stage.is_none()
-        && matches!(m.status, Status::ToProcess | Status::RecordingInterrupted | Status::Failed { .. })
-        && m.files.contains(&Role::Recording)
-        && s.core.recording_file(m.id).is_some_and(|f| f.extension().is_some_and(|e| e == "mp4"))
+        && matches!(m.status, Status::ToProcess | Status::CaptureInterrupted | Status::Failed { .. })
+        && m.files.contains(&Role::Media)
+        && s.core.media_file(m.id).is_some_and(|f| f.extension().is_some_and(|e| e == "mp4"))
         && s.core.trim(m.id).is_none()
 }
 
@@ -148,7 +148,7 @@ pub fn find_button(m: &Meeting, k: &Kit) -> El {
 }
 
 /// « 0:25:13 »: hours, minutes and seconds, as the player and the timeline say it, seconds cut
-/// as the player cuts them (a recording trimmed at 575.5 s plays to 0:09:35).
+/// as the player cuts them (a media trimmed at 575.5 s plays to 0:09:35).
 pub fn clock(t: f64) -> String {
     ui::ts(t)
 }

@@ -1,5 +1,5 @@
 //! The processing queue: one meeting at a time, Transcription → Review → Summary, stopping,
-//! pausing during a recording.
+//! pausing during a capture.
 
 mod bench;
 
@@ -60,7 +60,7 @@ fn queue_processes_one_meeting_at_a_time_in_order() {
 }
 
 #[test]
-fn meeting_enters_the_queue_when_the_recording_stops() {
+fn meeting_enters_the_queue_when_the_capture_stops() {
     let mut bench = Bench::new();
     assert!(bench.greffier.settings().process_on_stop);
     let id = bench.record(60.0);
@@ -69,33 +69,33 @@ fn meeting_enters_the_queue_when_the_recording_stops() {
 }
 
 #[test]
-fn queue_waits_for_the_recording_to_end() {
+fn queue_waits_for_the_capture_to_end() {
     let mut bench = Bench::new();
     let id = bench.meeting_to_process();
     bench.execute(Command::Process(id));
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(5.0);
     assert_eq!(bench.meeting(id).status, Status::Pending(Stage::Transcription));
 
-    bench.execute(Command::StopRecording);
+    bench.execute(Command::StopCapture);
     bench.advance(0.1);
     assert!(bench.meeting(id).status.is_processing());
 }
 
 #[test]
-fn started_stage_runs_to_completion_during_a_recording() {
+fn started_stage_runs_to_completion_during_a_capture() {
     let mut bench = Bench::new();
     let id = bench.meeting_to_process();
     bench.execute(Command::Process(id));
     bench.advance(0.5);
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(3.0);
 
     let r = bench.meeting(id);
     assert_eq!(r.status, Status::Pending(Stage::Review));
     assert_eq!(r.utterances.len(), 2);
 
-    bench.execute(Command::StopRecording);
+    bench.execute(Command::StopCapture);
     let stages = bench.advance_until(id, |s| *s == Status::Done);
     assert_eq!(stages, [Stage::Review, Stage::Summary]);
 }
@@ -121,7 +121,7 @@ fn a_summary_without_timestamped_topics_fails_the_stage_and_processing_retries_i
     bench.advance_until(id, |s| matches!(s, Status::Failed { .. }));
     assert_eq!(bench.meeting(id).status, Status::Failed { stage: Stage::Summary, message: "Le bilan n'a pas de sujets horodatés.".into() });
     // The agent's session is kept anyway, to resume the conversation.
-    assert_eq!(bench.meeting(id).sessions.summary.as_deref(), Some("session-bilan"));
+    assert_eq!(bench.meeting(id).agent_sessions.summary.as_deref(), Some("session-bilan"));
     let name = bench.meeting(id).folder_name.clone();
     let sheet = bench.read(&bench.greffier.folder().file(&name, greffier_core::Role::Sheet));
     assert!(sheet.contains("bilan: \"session-bilan\""), "{sheet}");
@@ -162,17 +162,17 @@ fn without_resources_transcription_fails_until_they_are_installed() {
 }
 
 #[test]
-fn queue_also_resumes_when_the_recording_is_interrupted() {
+fn queue_also_resumes_when_the_capture_is_interrupted() {
     let mut a = bench::adapters();
     a.capture = Box::new(FakeCapture::new(1.0, 0.0).broken_at(20.0, "Flux coupé."));
     let mut bench = Bench::with(a);
     let id = bench.meeting_to_process();
     bench.execute(Command::Process(id));
-    bench.execute(Command::StartRecording);
+    bench.execute(Command::StartCapture);
     bench.advance(15.0);
     assert_eq!(bench.meeting(id).status, Status::Pending(Stage::Transcription));
 
     bench.advance(5.5);
-    assert!(bench.greffier.recording().is_none());
+    assert!(bench.greffier.capture().is_none());
     assert!(bench.meeting(id).status.is_processing(), "{:?}", bench.meeting(id).status);
 }

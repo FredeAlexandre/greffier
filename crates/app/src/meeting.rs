@@ -1,6 +1,6 @@
 //! A meeting's page: header, full-width video and its controls, timeline, then the tabs Bilan /
 //! Transcription / À vérifier / Locuteurs / Infos. Before the summary, the page shows the
-//! processing, and below it what already exists (recording, transcription).
+//! processing, and below it what already exists (media, transcription).
 
 use std::rc::Rc;
 
@@ -13,9 +13,9 @@ use crate::ui::{self, card, dot, glyph, heading, muted, spk_color, title_style, 
 use crate::check::{self, Target};
 use crate::{App, TABS, Tab, speakers, redo, settings, timeline, trim};
 
-/// There is something to review: a recording, a transcription, or a finished meeting.
+/// There is something to review: a media, a transcription, or a finished meeting.
 pub fn playable(m: &Meeting) -> bool {
-    m.status == Status::Done || m.files.contains(&Role::Recording) || !m.utterances.is_empty()
+    m.status == Status::Done || m.files.contains(&Role::Media) || !m.utterances.is_empty()
 }
 
 pub fn page(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
@@ -395,13 +395,13 @@ fn info(s: &App, m: &Meeting, k: &Kit) -> El {
     let mut meeting = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Réunion"))
         .child(line("Date", format!("{} à {}", m.start.long_day(), m.start.short_time())))
         .child(line("Durée", ui::dur(m.duration)));
-    // The agent's sessions, to pick up its conversation with `claude --resume` from the meetings
+    // The agent sessions, to pick up its conversation with `claude --resume` from the meetings
     // folder, where the agent ran.
-    let sessions = [("Relecture", &m.sessions.review), ("Bilan", &m.sessions.summary)];
-    if sessions.iter().all(|(_, id)| id.is_none()) {
+    let agent_sessions = [("Relecture", &m.agent_sessions.review), ("Bilan", &m.agent_sessions.summary)];
+    if agent_sessions.iter().all(|(_, id)| id.is_none()) {
         meeting = meeting.child(line("Claude", "Aucune session pour l'instant".into()));
     }
-    for (i, (label, id)) in sessions.into_iter().enumerate() {
+    for (i, (label, id)) in agent_sessions.into_iter().enumerate() {
         let Some(id) = id.clone() else { continue };
         let command = match &s.folder {
             Some(dir) => format!("cd '{}' && claude --resume {id}", dir.display().to_string().replace('\'', "'\\''")),
@@ -423,7 +423,7 @@ fn info(s: &App, m: &Meeting, k: &Kit) -> El {
     }
     let mut processing = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Traitement"));
     for (ok, label, detail) in [
-        (m.files.contains(&Role::Recording), "Enregistrement", ui::dur(m.duration)),
+        (m.files.contains(&Role::Media), "Enregistrement", ui::dur(m.duration)),
         (done(Stage::Transcription), "Transcription", format!("{} répliques · {} locuteurs", m.utterances.len(), m.active_speakers().count())),
         (done(Stage::Review), "Relecture IA", format!("{} corrections · {} à vérifier", m.corrections, m.pending_passages())),
         (done(Stage::Summary), "Bilan IA", format!("{} sujets · {} décisions", m.topics.len(), m.decisions.len())),
@@ -464,9 +464,9 @@ fn pending(s: &App, m: &Meeting, k: &Kit) -> El {
                 .child(Button::new("Relire et faire le bilan").icon(&ui::SPARK).variant(ButtonVariant::Submit)
                     .on_press(move |s: &mut App| s.process(id)).build(k).key("process")));
     }
-    // A recording cut by a crash or a write failure is processed like any other: what was
+    // A capture cut by a crash or a write failure is processed like any other: what was
     // captured is kept.
-    let interrupted = m.status == Status::RecordingInterrupted;
+    let interrupted = m.status == Status::CaptureInterrupted;
     if m.status == Status::ToProcess || interrupted {
         let people = m.speaker_count;
         let stepper = row().gap(6.0).center_y()

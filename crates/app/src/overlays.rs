@@ -159,7 +159,7 @@ pub fn confirm_delete(s: &App, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("delete", "Supprimer la réunion ?").open(true).width(440.0).fit().on_close(|s: &mut App| s.confirm_delete = None).child(body).build(k, layer);
 }
 
-/// When a recording shorter than a minute stops: probably a false start. It is not processed until
+/// When a capture shorter than a minute stops: probably a false start. It is not processed until
 /// the user answers. Several in a row are asked about one after the other, oldest first. A click outside does not close it (the click that brings the window to the
 /// front would dismiss the question unseen); Escape and the close button keep the recording, like
 /// « Garder ».

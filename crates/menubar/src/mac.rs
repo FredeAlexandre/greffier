@@ -17,15 +17,15 @@ use crate::{AppChoice, AppLine, Choice, Key, Standard, State, Icon, Line, app_me
 
 const CHOICES: [Choice; 4] = [Choice::Start, Choice::Stop, Choice::Open, Choice::Quit];
 
-/// The cat's head (assets/brand/menubar), at 1x and 2x: eyes closed when idle, open while
-/// recording. Built into the executable so that it shows outside the bundle too.
+/// The cat's head (assets/brand/menubar), at 1x and 2x: eyes closed when idle, open during a
+/// capture. Built into the executable so that it shows outside the bundle too.
 const IDLE: [&[u8]; 2] = [
     include_bytes!("../../../assets/brand/menubar/MenubarIdleTemplate.png"),
     include_bytes!("../../../assets/brand/menubar/MenubarIdleTemplate@2x.png"),
 ];
-const RECORDING: [&[u8]; 2] = [
-    include_bytes!("../../../assets/brand/menubar/MenubarRecordingTemplate.png"),
-    include_bytes!("../../../assets/brand/menubar/MenubarRecordingTemplate@2x.png"),
+const CAPTURING: [&[u8]; 2] = [
+    include_bytes!("../../../assets/brand/menubar/MenubarCapturingTemplate.png"),
+    include_bytes!("../../../assets/brand/menubar/MenubarCapturingTemplate@2x.png"),
 ];
 /// The menu bar icon's size, in points.
 const ICON_SIZE: NSSize = NSSize { width: 18.0, height: 18.0 };
@@ -33,7 +33,7 @@ const ICON_SIZE: NSSize = NSSize { width: 18.0, height: 18.0 };
 /// The target of the menu lines and of the duration timer.
 struct Target {
     choose: Box<dyn Fn(Choice)>,
-    /// The duration line and the time the recording started, while it is running.
+    /// The duration line and the time the capture started, while it is running.
     duration: RefCell<Option<(Retained<NSMenuItem>, Instant)>>,
 }
 
@@ -93,16 +93,16 @@ impl MenubarIcon {
     pub fn show(&mut self, state: State) {
         let shape = match state {
             State::Ready { possible, .. } => (Some(possible), state.waiting()),
-            State::Recording { .. } => (None, state.waiting()),
+            State::Capturing { .. } => (None, state.waiting()),
         };
         let m = menu(state);
         if self.shape != Some(shape) {
             self.shape = Some(shape);
             self.draw_icon(m.icon);
             self.fill(&m.lines);
-            self.schedule_timer(m.icon == Icon::Recording);
+            self.schedule_timer(m.icon == Icon::Capturing);
         }
-        if let State::Recording { duration, .. } = state
+        if let State::Capturing { duration, .. } = state
             && let Some((line, start)) = &mut *self.target.ivars().duration.borrow_mut()
         {
             *start = Instant::now() - Duration::from_secs_f64(duration.max(0.0));
@@ -114,7 +114,7 @@ impl MenubarIcon {
         let Some(button) = self.item.button(self.mtm) else { return };
         let (pngs, description, tint) = match icon {
             Icon::Idle => (IDLE, "Greffier", None),
-            Icon::Recording => (RECORDING, "Greffier : enregistrement en cours", Some(NSColor::systemRedColor())),
+            Icon::Capturing => (CAPTURING, "Greffier : enregistrement en cours", Some(NSColor::systemRedColor())),
         };
         match template_image(&pngs, description) {
             Some(image) => {
@@ -170,9 +170,9 @@ impl MenubarIcon {
     }
 
     /// A timer, in all run loop modes (also while the menu is open), for the length of the
-    /// recording.
-    fn schedule_timer(&mut self, recording: bool) {
-        match (recording, &self.timer) {
+    /// capture.
+    fn schedule_timer(&mut self, capturing: bool) {
+        match (capturing, &self.timer) {
             (true, None) => {
                 // SAFETY: `heartbeat:` exists on the target and takes the timer; it runs on the
                 // main thread's run loop, the target's.

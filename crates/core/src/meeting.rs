@@ -48,8 +48,8 @@ impl Stage {
 /// Where a meeting stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
-    Recording,
-    RecordingInterrupted,
+    Capturing,
+    CaptureInterrupted,
     /// Recorded (or imported), processing has not started.
     ToProcess,
     /// In the queue, waiting for its turn; processing will start at this stage.
@@ -242,7 +242,8 @@ pub struct ManualCorrection {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Sessions {
+/// The agent sessions of the meeting's review and summary, kept to resume them.
+pub struct AgentSessions {
     pub review: Option<String>,
     pub summary: Option<String>,
 }
@@ -279,7 +280,7 @@ pub struct Meeting {
     pub decisions: Vec<Decision>,
     pub brief: String,
     pub key_actions: Vec<String>,
-    pub sessions: Sessions,
+    pub agent_sessions: AgentSessions,
     /// The summary is ready and the meeting has not been opened yet.
     pub is_new: bool,
     /// Pinned by the user: listed first in the sidebar (« Épinglées »). The sheet's
@@ -316,7 +317,7 @@ impl Meeting {
             decisions: vec![],
             brief: String::new(),
             key_actions: vec![],
-            sessions: Sessions::default(),
+            agent_sessions: AgentSessions::default(),
             is_new: false,
             pinned: false,
             files: vec![],
@@ -337,9 +338,9 @@ impl Meeting {
     }
 
     /// Whether `stage` can be redone ([`crate::Command::Redo`]): the meeting is neither in the
-    /// queue nor recording, and the previous stages are done.
+    /// queue nor capturing, and the previous stages are done.
     pub fn can_redo(&self, stage: Stage) -> bool {
-        !self.status.in_queue() && self.status != Status::Recording && stage.previous().is_none_or(|p| self.completed_stage >= Some(p))
+        !self.status.in_queue() && self.status != Status::Capturing && stage.previous().is_none_or(|p| self.completed_stage >= Some(p))
     }
 
     /// The start and end of the excerpt to listen to in order to decide this passage: the same

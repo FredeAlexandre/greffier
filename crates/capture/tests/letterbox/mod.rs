@@ -1,6 +1,6 @@
 //! Black bars: what a screen fitted in a picture of another aspect ratio leaves black, on two
 //! sides. The smoke tests tell which screen a picture shows by them, in the recorded file and in
-//! the recording page's preview. Pure computation, tested here by `cargo test` (the smoke tests
+//! the capture page's preview. Pure computation, tested here by `cargo test` (the smoke tests
 //! themselves are ignored).
 
 /// Under this, a screen has no bars to tell it by (the scaler blurs their inner edge).

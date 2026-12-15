@@ -40,11 +40,11 @@ impl StatusJson {
 /// The order of the meetings not done: what is moving first, then what needs the user.
 fn order(s: &Status) -> u8 {
     match s {
-        Status::Recording => 0,
+        Status::Capturing => 0,
         Status::Running { .. } => 1,
         Status::Pending(_) => 2,
         Status::Failed { .. } => 3,
-        Status::RecordingInterrupted => 4,
+        Status::CaptureInterrupted => 4,
         Status::ToProcess => 5,
         Status::Done => 6,
     }

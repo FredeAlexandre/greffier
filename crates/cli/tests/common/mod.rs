@@ -48,11 +48,11 @@ pub fn media() -> (Temp, PathBuf) {
     (t, file)
 }
 
-/// A 40-minute recording to import, long enough for Greffier to look for the meeting's end.
+/// A 40-minute media to import, long enough for Greffier to look for the meeting's end.
 pub fn long_media() -> (Temp, PathBuf) {
     let t = Temp::new();
     let file = t.0.join("Appel oublié.mp4");
-    greffier_core::fake::write_recording(&file, 2400.0).expect("media");
+    greffier_core::fake::write_media(&file, 2400.0).expect("media");
     (t, file)
 }
 

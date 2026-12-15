@@ -1,4 +1,4 @@
-//! The other pages: first launch (meetings folder, resources), overview, recording, settings,
+//! The other pages: first launch (meetings folder, resources), overview, capture, settings,
 //! and the notification toast.
 
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -253,19 +253,19 @@ fn permissions_summary(s: &App, k: &Kit) -> El {
     check_row(k, missing.is_empty(), "Autorisations macOS", &detail)
 }
 
-/// The keys of the global recording shortcut ("⇧⌘R").
+/// The keys of the global capture shortcut ("⇧⌘R").
 pub fn shortcut_caps(s: &App) -> Vec<String> {
     s.shortcut.shortcut().map(|sc| sc.keycaps()).unwrap_or_default()
 }
 
-pub fn recording(s: &App, k: &Kit) -> El {
-    let Some(r) = s.core.recording() else {
+pub fn capture(s: &App, k: &Kit) -> El {
+    let Some(r) = s.core.capture() else {
         let caps = shortcut_caps(s);
         let mut start = card(k).gap(14.0).items_center().padding(32.0)
             .child(glyph(&ui::RECORD, 34.0, red()))
             .child(heading(k, "Prêt à enregistrer"))
             .child(muted(k, "L'écran, le son du Mac (la visio) et ton micro."))
-            .child(Button::new("Démarrer l'enregistrement").icon(&ui::RECORD).variant(ButtonVariant::Danger).on_press(|s: &mut App| s.start_recording()).build(k).key("start"));
+            .child(Button::new("Démarrer l'enregistrement").icon(&ui::RECORD).variant(ButtonVariant::Danger).on_press(|s: &mut App| s.start_capture()).build(k).key("start"));
         if !caps.is_empty() {
             start = start.child(Keybind::new(&caps).build(k));
         }
@@ -302,7 +302,7 @@ pub fn recording(s: &App, k: &Kit) -> El {
         .child(meter(k, "lvl-sys", &ui::SOUND, "Son du Mac", phase, 2.1, r.sources.mac_audio.then_some(r.levels.mac_audio)))
         .child(
             row().w_full().gap(10.0).pt(4.0)
-                .child(Button::new("Arrêter l'enregistrement").icon(&ui::STOP).variant(ButtonVariant::Danger).on_press(|s: &mut App| s.stop_recording()).build(k).key("stop"))
+                .child(Button::new("Arrêter l'enregistrement").icon(&ui::STOP).variant(ButtonVariant::Danger).on_press(|s: &mut App| s.stop_capture()).build(k).key("stop"))
                 .child(Button::new("Poser un repère").icon(&ui::FLAG).variant(ButtonVariant::Outline).shortcut("⌘M").on_press(|s: &mut App| s.add_marker()).build(k).key("marker")),
         );
     let mut inside = row().w_full().flex_wrap().gap(24.0).items_start().child(status);
@@ -329,10 +329,10 @@ pub fn recording(s: &App, k: &Kit) -> El {
             row().w_full().gap(10.0).center_y().pt(6.0)
                 .child(text("Nombre de locuteurs").font(k.ty.small_medium).color(k.c.text_muted).grow(1.0))
                 .child(Button::new("−").variant(ButtonVariant::Outline).control_size(ControlSize::Small)
-                    .on_press(move |s: &mut App| s.command(Command::RecordingSpeakerCount(match people { Some(n) if n > 2 => Some(n - 1), _ => None }))).build(k))
+                    .on_press(move |s: &mut App| s.command(Command::CaptureSpeakerCount(match people { Some(n) if n > 2 => Some(n - 1), _ => None }))).build(k))
                 .child(text(people.map_or("Détecté".to_string(), |n| format!("{n}"))).font(k.ty.ui_medium).color(k.c.text_base).w(64.0).align(rune::Align::Center))
                 .child(Button::new("+").variant(ButtonVariant::Outline).control_size(ControlSize::Small)
-                    .on_press(move |s: &mut App| s.command(Command::RecordingSpeakerCount(Some(people.map_or(2, |n| (n + 1).min(12)))))).build(k)),
+                    .on_press(move |s: &mut App| s.command(Command::CaptureSpeakerCount(Some(people.map_or(2, |n| (n + 1).min(12)))))).build(k)),
         )
         .child(Switch::new(s.core.settings().process_on_stop).label("Transcrire et faire le bilan à l'arrêt").on_toggle(|s: &mut App| s.toggle_auto_process()).build(k).key("process-on-stop"));
 
@@ -341,7 +341,7 @@ pub fn recording(s: &App, k: &Kit) -> El {
 }
 
 /// The screen as it is being recorded, a few pictures a second: the user sees which screen the
-/// recording follows. Greffier's own windows are left out of the recording, this one included.
+/// capture follows. Greffier's own windows are left out of the media, this one included.
 fn screen_preview(s: &App, k: &Kit) -> El {
     let picture = el()
         .key("rec-preview")
@@ -358,7 +358,7 @@ fn screen_preview(s: &App, k: &Kit) -> El {
     col().key("rec-preview-card").grow(1.0).min_w(210.0).max_w(360.0).gap(8.0).child(picture).child(caption)
 }
 
-/// The recording shortcut's field. rune-kit words its empty field in English ("Record
+/// The capture shortcut's field. rune-kit words its empty field in English ("Record
 /// shortcut", "Press shortcut") with no option to change it: French words cover them, drawn as
 /// rune-kit draws its own (inset by the field's border, 8 pt from its edge), and inert so the
 /// field still takes the press. The cover stays mounted and shows or hides at once: mounted only

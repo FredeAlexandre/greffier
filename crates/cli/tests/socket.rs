@@ -80,6 +80,15 @@ fn the_wire_format_is_one_json_object_per_line() {
 }
 
 #[test]
+fn a_capture_keeps_its_live_statuses_on_the_wire() {
+    use greffier_cli::protocol::LiveStatus;
+    assert_eq!(encode(&LiveStatus::Capturing), "\"recording\"\n");
+    assert_eq!(encode(&LiveStatus::CaptureInterrupted), "\"recording_interrupted\"\n");
+    assert_eq!(serde_json::from_str::<LiveStatus>("\"recording\"").unwrap(), LiveStatus::Capturing);
+    assert_eq!(serde_json::from_str::<LiveStatus>("\"recording_interrupted\"").unwrap(), LiveStatus::CaptureInterrupted);
+}
+
+#[test]
 fn a_malformed_line_gets_an_error_and_the_connection_goes_on() {
     let t = Temp::new();
     let socket = server::socket_path(&t.0);

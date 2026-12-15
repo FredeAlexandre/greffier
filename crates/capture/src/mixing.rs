@@ -2,7 +2,7 @@
 //!
 //! ScreenCaptureKit delivers the microphone and the Mac audio in separate packets, each with its
 //! own timestamp. The mixer puts each packet in its place (in samples since the start of the
-//! recording), then renders aligned blocks of the three tracks. A source that goes quiet (no
+//! capture), then renders aligned blocks of the three tracks. A source that goes quiet (no
 //! packets) holds the others back by at most [`MAX_DELAY`] samples: its gap becomes silence.
 //! Everything is interleaved stereo, 32-bit floats, at [`SAMPLE_RATE`] Hz.
 
@@ -65,7 +65,7 @@ impl Mixer {
     }
 
     /// Stores a packet of interleaved stereo frames that starts at frame `start` (negative if the
-    /// packet starts before the recording).
+    /// packet starts before the capture).
     pub fn push(&mut self, source: Source, start: i64, frames: &[f32]) {
         let rendered = self.rendered;
         let p = &mut self.tracks[source as usize];

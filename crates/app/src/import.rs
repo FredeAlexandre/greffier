@@ -37,7 +37,7 @@ impl App {
             let i = &d.import;
             let kinds = |p: &PathBuf| kind(p);
             let new_kinds: Vec<u8> = files.iter().map(kinds).collect();
-            for old in [Some(i.recording.clone()), i.transcription.clone(), i.summary.clone()].into_iter().flatten() {
+            for old in [Some(i.media.clone()), i.transcription.clone(), i.summary.clone()].into_iter().flatten() {
                 if !new_kinds.contains(&kind(&old)) {
                     all.push(old);
                 }
@@ -247,7 +247,7 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .px(16.0)
         .pb(16.0)
         .gap(12.0)
-        .child(file_row(k, "import-media", "Média", Some(&i.recording), None))
+        .child(file_row(k, "import-media", "Média", Some(&i.media), None))
         .child(file_row(k, "import-transcription", "Transcription", i.transcription.as_ref(), Some(transcription)))
         .child(file_row(k, "import-summary", "Bilan", i.summary.as_ref(), Some(summary)))
         .child(field(k, "Date", row().gap(8.0).child(input(&d.date, "import-date", Some(120.0), |s| &mut s.import.as_mut().expect("import open").date)).child(input(&d.hour, "import-time", Some(72.0), |s| &mut s.import.as_mut().expect("import open").hour))))

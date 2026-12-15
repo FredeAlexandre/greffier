@@ -71,19 +71,19 @@ use greffier_menubar::presence::{QuitAsked, quit_allowed};
 const QUIT_APPLICATION: u32 = u32::from_be_bytes(*b"quit");
 
 #[test]
-fn greffier_quits_when_no_recording_runs() {
+fn greffier_quits_when_no_capture_runs() {
     for asked in [QuitAsked::ByUser, QuitAsked::SessionEnds] {
         assert!(quit_allowed(asked, false), "{asked:?}");
     }
 }
 
 #[test]
-fn the_user_cannot_quit_greffier_during_a_recording() {
+fn the_user_cannot_quit_greffier_during_a_capture() {
     assert!(!quit_allowed(QuitAsked::ByUser, true));
 }
 
 #[test]
-fn a_logout_restart_or_shutdown_is_never_held_up_by_a_recording() {
+fn a_logout_restart_or_shutdown_is_never_held_up_by_a_capture() {
     assert!(quit_allowed(QuitAsked::SessionEnds, true));
 }
 

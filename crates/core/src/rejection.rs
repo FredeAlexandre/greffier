@@ -47,8 +47,8 @@ impl From<Reason> for Rejection {
 /// command line's English.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reason {
-    NoRecording,
-    AlreadyRecording,
+    NoCapture,
+    AlreadyCapturing,
     /// No source is enabled in the settings.
     NoSource,
     /// macOS is asking the user for this permission.
@@ -87,13 +87,13 @@ pub enum Reason {
     Import(ImportError),
     /// The file system or an adapter failed; `detail`: its message, as it gave it.
     Failed { what: Operation, detail: String },
-    /// The meeting is being recorded or processed: its recording is not trimmed.
+    /// The meeting is being recorded or processed: its media is not trimmed.
     BeingProcessed,
     /// The meeting's trim (its end sought, proposed or to place) is already under way.
     TrimUnderWay,
-    /// A stage is done: the transcription would no longer match a trimmed recording.
+    /// A stage is done: the transcription would no longer match a trimmed media.
     AlreadyTranscribed,
-    /// Only an MP4 recording is trimmed.
+    /// Only an MP4 media is trimmed.
     NotTrimmable,
     /// Processing waits for the trim's proposal: Greffier is still seeking the meeting's end.
     EndBeingSought,
@@ -101,11 +101,11 @@ pub enum Reason {
     EndToConfirm,
     /// Processing waits for the user to place the end, no end having been found.
     EndToPlace,
-    /// The recording is being trimmed.
+    /// The media is being trimmed.
     BeingTrimmed,
-    /// The part to keep does not lie within the recording, or is shorter than
+    /// The part to keep does not lie within the media, or is shorter than
     /// [`crate::trim::MIN_KEPT`].
-    OutsideRecording,
+    OutsideMedia,
     /// The title changes once the trim ends.
     TitleWhileTrimming,
 }
@@ -127,8 +127,8 @@ impl Reason {
     /// The reason in English, for the command line.
     pub fn english(&self) -> String {
         match self {
-            Reason::NoRecording => "no recording in progress".into(),
-            Reason::AlreadyRecording => "a recording is already in progress".into(),
+            Reason::NoCapture => "no recording in progress".into(),
+            Reason::AlreadyCapturing => "a recording is already in progress".into(),
             Reason::NoSource => "Nothing to record: turn on the screen, the Mac's sound or the microphone in the settings.".into(),
             Reason::PermissionRequested(p) => format!("Greffier is asking for the \"{}\" permission: accept macOS's request, then start the recording again.", english_name(*p).to_lowercase()),
             Reason::PermissionDenied(p) => {
@@ -136,7 +136,7 @@ impl Reason {
             }
             Reason::AlreadyProcessed => "the meeting is already processed".into(),
             Reason::CannotProcess(s) => match s {
-                Status::Recording => "the meeting is being recorded".into(),
+                Status::Capturing => "the meeting is being recorded".into(),
                 Status::Pending(_) | Status::Running { .. } => "the meeting is already in the queue".into(),
                 Status::Done => "the meeting is already processed".into(),
                 _ => "the meeting cannot be processed".into(),
@@ -176,7 +176,7 @@ impl Reason {
             Reason::EndToConfirm => "Greffier proposes an end for this meeting's recording: the user trims it or keeps it whole in Greffier's window before processing".into(),
             Reason::EndToPlace => "the meeting's end is to be placed and the recording trimmed (\"Recadrer\"), or the trim cancelled (\"Annuler\"), in Greffier's window before processing".into(),
             Reason::BeingTrimmed => "the meeting's recording is being trimmed".into(),
-            Reason::OutsideRecording => format!("the part to keep must lie within the recording and last at least {} s", crate::trim::MIN_KEPT),
+            Reason::OutsideMedia => format!("the part to keep must lie within the recording and last at least {} s", crate::trim::MIN_KEPT),
             Reason::TitleWhileTrimming => "the title can change once the trim ends".into(),
         }
     }
@@ -186,8 +186,8 @@ impl fmt::Display for Reason {
     /// The UI's French.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Reason::NoRecording => f.write_str("aucun enregistrement en cours"),
-            Reason::AlreadyRecording => f.write_str("un enregistrement est déjà en cours"),
+            Reason::NoCapture => f.write_str("aucun enregistrement en cours"),
+            Reason::AlreadyCapturing => f.write_str("un enregistrement est déjà en cours"),
             Reason::NoSource => f.write_str("Aucune source à enregistrer : active l'écran, le son du Mac ou le micro dans les réglages."),
             Reason::PermissionRequested(p) => write!(f, "Greffier demande l'autorisation pour « {} » : accepte la demande de macOS, puis relance l'enregistrement.", p.name().to_lowercase()),
             Reason::PermissionDenied(p) => write!(f, "Greffier n'a pas l'autorisation pour « {} » : Réglages Système › Confidentialité et sécurité › {}, active Greffier.", p.name(), p.section()),
@@ -227,7 +227,7 @@ impl fmt::Display for Reason {
             Reason::EndToConfirm => f.write_str("la fin de la réunion est à confirmer avant le traitement : recadre l'enregistrement, ou garde-le entier"),
             Reason::EndToPlace => f.write_str("place la fin de la réunion et recadre, ou annule le recadrage"),
             Reason::BeingTrimmed => f.write_str("l'enregistrement est en cours de recadrage"),
-            Reason::OutsideRecording => write!(f, "le passage à garder doit tenir dans l'enregistrement et durer au moins {} s", crate::trim::MIN_KEPT),
+            Reason::OutsideMedia => write!(f, "le passage à garder doit tenir dans l'enregistrement et durer au moins {} s", crate::trim::MIN_KEPT),
             Reason::TitleWhileTrimming => f.write_str("le titre pourra changer à la fin du recadrage"),
         }
     }

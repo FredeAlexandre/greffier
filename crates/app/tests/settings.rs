@@ -28,7 +28,7 @@ fn a_source_turned_off_in_the_settings_is_not_recorded() {
     assert!(!sources.micro && sources.screen && sources.mac_audio, "only the microphone is off: {sources:?}");
     tap(&mut rt, "record");
 
-    assert_eq!(state(&mut rt, |s| s.core.recording().expect("recording").sources), sources);
+    assert_eq!(state(&mut rt, |s| s.core.capture().expect("capture").sources), sources);
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn a_context_folder_picked_is_opened_to_the_agent_once_and_removed_with_its_butt
 }
 
 #[test]
-fn the_meetings_folder_cannot_be_changed_during_a_recording() {
+fn the_meetings_folder_cannot_be_changed_during_a_capture() {
     let mut rt = settings_page();
     scroll_to(&mut rt, "settings", "change-folder");
     tap(&mut rt, "change-folder");
@@ -77,8 +77,8 @@ fn the_meetings_folder_cannot_be_changed_during_a_recording() {
     scroll_to(&mut rt, "settings", "change-folder");
     tap(&mut rt, "change-folder");
 
-    assert!(rt.file_dialog().is_none(), "recording, the button does nothing");
-    assert!(state(&mut rt, |s| s.folder.is_none() && s.core.recording().is_some()));
+    assert!(rt.file_dialog().is_none(), "capturing, the button does nothing");
+    assert!(state(&mut rt, |s| s.folder.is_none() && s.core.capture().is_some()));
 }
 
 /// The settings page, macOS's login item standing in `item`.

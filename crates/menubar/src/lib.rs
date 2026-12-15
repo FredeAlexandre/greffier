@@ -17,18 +17,18 @@ pub mod presence;
 /// the user's answer in the window (Trim).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
-    /// No recording. `possible` is false as long as a recording can't start (meetings folder not
+    /// No capture. `possible` is false as long as a capture can't start (meetings folder not
     /// chosen yet).
     Ready { possible: bool, waiting: usize },
-    /// A recording has been running for `duration` seconds.
-    Recording { duration: f64, waiting: usize },
+    /// A capture has been running for `duration` seconds.
+    Capturing { duration: f64, waiting: usize },
 }
 
 impl State {
     /// The meetings whose proposed end waits for the user's answer.
     pub fn waiting(self) -> usize {
         match self {
-            State::Ready { waiting, .. } | State::Recording { waiting, .. } => waiting,
+            State::Ready { waiting, .. } | State::Capturing { waiting, .. } => waiting,
         }
     }
 }
@@ -46,14 +46,14 @@ pub enum Choice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Idle,
-    Recording,
+    Capturing,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
     /// A line that can be picked (greyed out if `active` is false).
     Choice { text: String, choice: Choice, active: bool },
-    /// The recording's information line, never picked: it follows the clock.
+    /// The capture's information line, never picked: it follows the clock.
     Info(String),
     /// A note, never picked, that stays as it is.
     Note(String),
@@ -71,7 +71,7 @@ pub fn menu(state: State) -> Menu {
     let line = |text: &str, choice, active| Line::Choice { text: text.into(), choice, active };
     let (icon, mut lines) = match state {
         State::Ready { possible, .. } => (Icon::Idle, vec![line("Démarrer l'enregistrement", Choice::Start, possible)]),
-        State::Recording { duration, .. } => (Icon::Recording, vec![Line::Info(duration_text(duration)), line("Arrêter l'enregistrement", Choice::Stop, true)]),
+        State::Capturing { duration, .. } => (Icon::Capturing, vec![Line::Info(duration_text(duration)), line("Arrêter l'enregistrement", Choice::Stop, true)]),
     };
     lines.push(Line::Separator);
     // What waits for the user, just above the way to them.
@@ -84,7 +84,7 @@ pub fn menu(state: State) -> Menu {
     Menu { icon, lines }
 }
 
-/// Whether Greffier can be quit: quitting during a recording would cut it off, stop it first.
+/// Whether Greffier can be quit: quitting during a capture would cut it off, stop it first.
 fn can_quit(state: State) -> bool {
     matches!(state, State::Ready { .. })
 }
@@ -129,10 +129,10 @@ pub enum AppLine {
 /// The application menu for a state of the app: the items of every Mac app's, in French, with
 /// « Réglages… ».
 ///
-/// Quit stays active during a recording, unlike in the menu bar icon's menu: ⌘Q is its key
+/// Quit stays active during a capture, unlike in the menu bar icon's menu: ⌘Q is its key
 /// equivalent, and AppKit swallows the key of a greyed out item without a word. Chosen, Greffier
 /// refuses it and says why in the window (`presence::quit_allowed`). The icon's menu shows the
-/// recording itself, with « Arrêter l'enregistrement » right above its greyed out Quit.
+/// capture itself, with « Arrêter l'enregistrement » right above its greyed out Quit.
 pub fn app_menu(_state: State) -> Vec<AppLine> {
     let cmd = |key| Some(Key { key, option: false });
     let choice = |text: &str, choice, key, active| AppLine::Choice { text: text.into(), choice, key, active };
@@ -152,7 +152,7 @@ pub fn app_menu(_state: State) -> Vec<AppLine> {
     ]
 }
 
-/// The recording's information line: "Enregistrement en cours · 0:12:34".
+/// The capture's information line: "Enregistrement en cours · 0:12:34".
 pub fn duration_text(duration: f64) -> String {
     let t = duration.max(0.0) as u64;
     format!("Enregistrement en cours · {}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)

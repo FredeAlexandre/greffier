@@ -1,4 +1,4 @@
-//! Importing a past meeting (glossary: Import): a recording (video or audio only), with or
+//! Importing a past meeting (glossary: Import): a media (video or audio only), with or
 //! without its transcription, with or without its summary.
 //!
 //! [`Import`] says which files to take, with the date and title chosen in the import window;
@@ -22,7 +22,7 @@ use crate::time::DateTime;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Import {
     /// The media: video, or audio only.
-    pub recording: PathBuf,
+    pub media: PathBuf,
     /// Greffier's structured file (`.json`), WebVTT (`.vtt`) or SRT (`.srt`).
     pub transcription: Option<PathBuf>,
     /// Any Markdown, copied as is.
@@ -37,8 +37,8 @@ pub struct Import {
 
 impl Import {
     /// The media alone, with its start and title; its end looked for.
-    pub fn new(recording: impl Into<PathBuf>, start: DateTime, title: &str) -> Import {
-        Import { recording: recording.into(), transcription: None, summary: None, start, title: title.into(), find_end: true }
+    pub fn new(media: impl Into<PathBuf>, start: DateTime, title: &str) -> Import {
+        Import { media: media.into(), transcription: None, summary: None, start, title: title.into(), find_end: true }
     }
 }
 
@@ -149,11 +149,11 @@ impl MeetingsFolder {
     /// On error, nothing is left in the meetings folder.
     pub fn import(&self, import: &Import, id: MeetingId, mp4_muxing: &dyn Mp4Muxer) -> Result<Meeting, ImportError> {
         let read = |p: &Path| std::fs::read_to_string(p).map_err(io(p));
-        if !MEDIA_EXTENSIONS.contains(&extension(&import.recording).as_str()) {
-            return Err(ImportError::NotMedia(import.recording.clone()));
+        if !MEDIA_EXTENSIONS.contains(&extension(&import.media).as_str()) {
+            return Err(ImportError::NotMedia(import.media.clone()));
         }
-        if !import.recording.is_file() {
-            return Err(ImportError::NotFound(import.recording.clone()));
+        if !import.media.is_file() {
+            return Err(ImportError::NotFound(import.media.clone()));
         }
         let title = match import.title.trim() {
             "" => "Réunion",
@@ -182,17 +182,17 @@ impl MeetingsFolder {
                     r.status = Status::Done;
                 }
             }
-            self.copy_recording(&import.recording, &name, mp4_muxing)?;
-            if let Some(f) = self.recording(&name) {
+            self.copy_media(&import.media, &name, mp4_muxing)?;
+            if let Some(f) = self.media(&name) {
                 // A video that starts after a gap would not play. Should the repair fail, the
-                // meeting is still worth importing: the player tries again (`recording_to_play`).
+                // meeting is still worth importing: the player tries again (`media_to_play`).
                 let _ = mp4::fill_leading_video_gap(&f);
             }
             // An MP4 states its duration in its boxes; another medium (`.wav`, `.mp3`…) is
             // asked of AVFoundation.
-            let recording = self.recording(&name);
-            let media = recording.as_deref().and_then(|f| mp4::duration(f).or_else(|| mp4_muxing.duration(f)));
-            r.duration = media.or_else(|| r.utterances.iter().map(|x| x.end).reduce(f64::max)).unwrap_or(0.0);
+            let media = self.media(&name);
+            let duration = media.as_deref().and_then(|f| mp4::duration(f).or_else(|| mp4_muxing.duration(f)));
+            r.duration = duration.or_else(|| r.utterances.iter().map(|x| x.end).reduce(f64::max)).unwrap_or(0.0);
             Ok(r)
         })();
         if result.is_err() {
@@ -205,10 +205,10 @@ impl MeetingsFolder {
 impl MeetingsFolder {
     /// Copies the media as `… - enregistrement.mp4`: as is for an `.mp4`, muxed to MP4 for the
     /// MP4 family; otherwise (or if muxing to MP4 fails), copied with its extension.
-    fn copy_recording(&self, media: &Path, name: &str, mp4_muxing: &dyn Mp4Muxer) -> Result<(), ImportError> {
+    fn copy_media(&self, media: &Path, name: &str, mp4_muxing: &dyn Mp4Muxer) -> Result<(), ImportError> {
         let copy_to = |to: PathBuf| std::fs::copy(media, &to).map(|_| ()).map_err(io(media));
         let ext = extension(media);
-        let mp4 = self.file(name, Role::Recording);
+        let mp4 = self.file(name, Role::Media);
         if ext == "mp4" {
             return copy_to(mp4);
         }
@@ -220,7 +220,7 @@ impl MeetingsFolder {
                 }
             }
         }
-        copy_to(self.recording_file(name, &ext))
+        copy_to(self.media_file(name, &ext))
     }
 }
 
@@ -430,14 +430,14 @@ pub(crate) fn propose(paths: &[PathBuf], to_local_time: impl Fn(SystemTime) -> D
         0 | 1 => Ok(v.into_iter().next()),
         _ => Err(ImportError::Several(kind)),
     };
-    let recording = single(media, FileKind::Media)?.ok_or(ImportError::NoMedia)?;
+    let media = single(media, FileKind::Media)?.ok_or(ImportError::NoMedia)?;
     let transcription = single(transcriptions, FileKind::Transcription)?;
     let summary = single(summaries, FileKind::Summary)?;
-    let instant = mp4::creation_date(&recording).or_else(|| std::fs::metadata(&recording).and_then(|m| m.modified()).ok());
-    let start = instant.map(to_local_time).ok_or_else(|| ImportError::NotFound(recording.clone()))?;
+    let instant = mp4::creation_date(&media).or_else(|| std::fs::metadata(&media).and_then(|m| m.modified()).ok());
+    let start = instant.map(to_local_time).ok_or_else(|| ImportError::NotFound(media.clone()))?;
     let title = summary.as_ref().and_then(|b| std::fs::read_to_string(b).ok()).and_then(|md| summary_title(&md));
-    let title = title.unwrap_or_else(|| title_from_file_name(&recording.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()));
-    Ok(Import { recording, transcription, summary, start, title, find_end: true })
+    let title = title.unwrap_or_else(|| title_from_file_name(&media.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()));
+    Ok(Import { media, transcription, summary, start, title, find_end: true })
 }
 
 /// A title from a media file's name, without what a meetings folder adds to it: the leading

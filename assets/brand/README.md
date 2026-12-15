@@ -16,7 +16,7 @@ round, from a few geometric primitives, so that it stays friendly and readable d
 | `logo/greffier-mark-{blue,ink,cream,white,black}.svg` | The mark alone, one colour, transparent | Documents, website, any size |
 | `logo/greffier-mark-{blue,ink,cream,white,black}-1024.png` | The same at 1024 px | Where SVG is not accepted |
 | `menubar/MenubarIdleTemplate.png`, `@2x` | Menu bar icon, eyes closed (18 pt) | Menu bar, app ready |
-| `menubar/MenubarRecordingTemplate.png`, `@2x` | Menu bar icon, eyes open (18 pt) | Menu bar, while recording |
+| `menubar/MenubarCapturingTemplate.png`, `@2x` | Menu bar icon, eyes open (18 pt) | Menu bar, while recording |
 | `sources/greffier-mark*.svg` | The masters: the mark in black, eyes closed or open, regular or small-size cut | Input of `tools/render.swift` |
 | `tools/marks.py` | Builds the masters from their geometry | `python3 assets/brand/tools/marks.py` |
 | `tools/render.swift` | Renders everything else from the masters | `swift assets/brand/tools/render.swift` |

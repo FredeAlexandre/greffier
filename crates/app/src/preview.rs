@@ -1,4 +1,4 @@
-//! The recording page's preview: the screen the recording follows, as it is being recorded, so
+//! The capture page's preview: the screen the capture follows, as it is being recorded, so
 //! that the user sees which screen goes into the file. While the page shows, the app asks the core
 //! for a newer picture every [`PREVIEW_INTERVAL`] (the capture scales it down then, on this thread)
 //! and hands it to Rune only when it is new: no picture is converted or uploaded twice.
@@ -46,7 +46,7 @@ impl Preview {
         resized
     }
 
-    /// Forgets the recording's pictures (it stopped): the next one starts from nothing, not from
+    /// Forgets the capture's pictures (it stopped): the next one starts from nothing, not from
     /// the last picture of this one.
     pub fn clear(&mut self) {
         if self.sequence != 0 || self.size.is_some() {

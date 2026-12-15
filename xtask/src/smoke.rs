@@ -20,7 +20,7 @@ struct Suite {
 }
 
 const SUITES: [Suite; 4] = [
-    // One recording at a time; the child process of the cut-recording test does nothing alone.
+    // One capture at a time; the child process of the cut-capture test does nothing alone.
     Suite { name: "capture", package: "greffier-capture", test: "real_capture", harness: &["--test-threads=1", "--skip", "child_process_"] },
     Suite { name: "trim", package: "greffier-capture", test: "real_trim", harness: &[] },
     Suite { name: "engines", package: "greffier-engines", test: "real_engines", harness: &[] },

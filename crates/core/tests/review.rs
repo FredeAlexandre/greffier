@@ -78,7 +78,7 @@ fn agent_receives_utterances_lexicon_and_context() {
     assert_eq!(d.meetings_folder, bench.folder);
     assert_eq!(d.folder_name, bench.meeting(id).folder_name);
     assert_eq!(d.start, bench.meeting(id).start);
-    assert!(d.recording.ends_with("2026-11-21 14h02 - Réunion - enregistrement.mp4"), "{}", d.recording.display());
+    assert!(d.media.ends_with("2026-11-21 14h02 - Réunion - enregistrement.mp4"), "{}", d.media.display());
 }
 
 fn correction(utterance: usize, before: &str, after: &str) -> ConfidentCorrection {
@@ -111,7 +111,7 @@ fn sure_corrections_and_proven_speaker_changes_are_applied() {
     assert_eq!(r.corrections, 2);
     let raw: Vec<(usize, &str)> = r.raw.iter().map(|x| (x.speaker, x.text.as_str())).collect();
     assert_eq!(raw, [(0, "Bonjour, on parle de Zorglube."), (1, "La recète est prête ?"), (1, "Pas encore, jeudi peut-être.")]);
-    assert_eq!(r.sessions.review.as_deref(), Some("relecture-1"));
+    assert_eq!(r.agent_sessions.review.as_deref(), Some("relecture-1"));
 }
 
 fn addition(heard: &str, correct: &str) -> LexiconAddition {
@@ -211,7 +211,7 @@ fn review_writes_the_raw_transcript_log_passages_and_session() {
     bench.reopen();
     let r = bench.named_meeting(&name);
     assert_eq!((&r.utterances, &r.raw, &r.passages, &r.review, r.corrections), (&before.utterances, &before.raw, &before.passages, &before.review, before.corrections));
-    assert_eq!(r.sessions.review.as_deref(), Some("relecture-2"));
+    assert_eq!(r.agent_sessions.review.as_deref(), Some("relecture-2"));
 }
 
 #[test]

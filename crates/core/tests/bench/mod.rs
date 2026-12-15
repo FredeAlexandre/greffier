@@ -145,14 +145,14 @@ impl Bench {
 
     /// Records a meeting of `duration` seconds (fake capture in real time), without processing it.
     pub fn record(&mut self, duration: f64) -> MeetingId {
-        self.execute(Command::StartRecording);
+        self.execute(Command::StartCapture);
         self.advance(duration);
-        self.finish_recording()
+        self.finish_capture()
     }
 
-    /// Stops the running recording; returns the recorded meeting.
-    pub fn finish_recording(&mut self) -> MeetingId {
-        let events = self.execute(Command::StopRecording);
+    /// Stops the running capture; returns the recorded meeting.
+    pub fn finish_capture(&mut self) -> MeetingId {
+        let events = self.execute(Command::StopCapture);
         events
             .iter()
             .find_map(|e| match e {

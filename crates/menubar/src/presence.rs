@@ -63,7 +63,7 @@ pub enum Event {
     /// The window closed (red button, ⌘W).
     WindowClosed,
     /// Something asks for the window: « Ouvrir Greffier » in the menu bar, a click on the
-    /// « Bilan prêt » notification, a recording that could not start or was interrupted.
+    /// « Bilan prêt » notification, a capture that could not start or was interrupted.
     OpenAsked,
     /// Greffier was opened again while it runs (Finder, Spotlight, Raycast, `open`, its Dock
     /// icon), with whether its window shows.
@@ -157,11 +157,11 @@ impl QuitAsked {
     }
 }
 
-/// Whether Greffier quits when asked. Quitting during a recording would cut it off: the user
+/// Whether Greffier quits when asked. Quitting during a capture would cut it off: the user
 /// stops it first (the menu bar's « Quitter Greffier » is greyed out then too). A logout, restart
-/// or shutdown is never held up: the app stops the recording as it quits.
-pub fn quit_allowed(asked: QuitAsked, recording: bool) -> bool {
-    !recording || asked == QuitAsked::SessionEnds
+/// or shutdown is never held up: the app stops the capture as it quits.
+pub fn quit_allowed(asked: QuitAsked, capturing: bool) -> bool {
+    !capturing || asked == QuitAsked::SessionEnds
 }
 
 #[cfg(target_os = "macos")]

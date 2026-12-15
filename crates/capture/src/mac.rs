@@ -1,7 +1,7 @@
 //! [`MacCapture`]: capture through ScreenCaptureKit, a single stream for the screen, the Mac audio
 //! (all system audio except Greffier's own) and the default microphone (macOS 15 and later).
 //! Samples arrive on a serial dispatch queue; the writer and the mixer live behind a Mutex that
-//! only this queue touches during the recording.
+//! only this queue touches during the capture.
 //!
 //! The screen recorded is the active one, the screen with the focus (see [`crate::following`]): the
 //! stream starts on it (the main screen if it cannot be told), and a watcher thread reads it and
@@ -10,7 +10,7 @@
 //! The active screen comes from the frontmost app (NSWorkspace), macOS's list of windows on screen
 //! (CoreGraphics: front to back, with their owner, layer and frame) and, when that app has no
 //! window in front, the pointer; none of them needs a permission (the window list's titles would, but they
-//! are not read). The frame size is fixed for the whole recording ([`frame_size`]: the largest
+//! are not read). The frame size is fixed for the whole capture ([`frame_size`]: the largest
 //! screen's at the start); ScreenCaptureKit scales every screen to fit in it, with black bars,
 //! aspect ratio kept. Without the screen (audio only), the stream is on the main screen, as its
 //! filter needs one, and follows nothing.
@@ -21,12 +21,12 @@
 //! the main one ([`Follower::fallback`]), for up to [`RESTART_TIMEOUT`]. The writer
 //! stays: it repeats the last frame across the gap and the mixer places the new stream's audio by
 //! its timestamps (the same host clock), so the file goes on, in sync, after a short silence. Any
-//! other stop of the stream (permission revoked…) ends the recording, as before.
+//! other stop of the stream (permission revoked…) ends the capture, as before.
 //!
-//! Greffier's own windows are left out of the recording (its preview of the recording, above all):
+//! Greffier's own windows are left out of the media (its preview of the capture, above all):
 //! every filter the stream gets, at its start, on a switch to another screen and on a restart,
 //! excludes Greffier's application, as the Mac audio already leaves out Greffier's sound. The
-//! recording page's preview reads the latest frame the stream delivered ([`Capture::preview`]):
+//! capture page's preview reads the latest frame the stream delivered ([`Capture::preview`]):
 //! the capture queue only keeps a reference to it; the app thread scales it down to RGBA, a few
 //! times a second, while the page shows ([`crate::preview`]).
 //!
@@ -85,9 +85,9 @@ pub fn image_size(width: usize, height: usize) -> (usize, usize) {
     (l.min(MAX_WIDTH) & !1, h.min(MAX_HEIGHT) & !1)
 }
 
-/// The frame size of a recording, fixed for its whole length: the [`image_size`] of the largest
+/// The frame size of a capture, fixed for its whole length: the [`image_size`] of the largest
 /// screen connected at the start (by frame area; the main screen on a tie). The screens are given
-/// in pixels as CoreGraphics counts them, the main one apart. Every other screen the recording
+/// in pixels as CoreGraphics counts them, the main one apart. Every other screen the capture
 /// follows is fitted in it, with black bars.
 pub fn frame_size(main: (usize, usize), others: &[(usize, usize)]) -> (usize, usize) {
     let mut largest = image_size(main.0, main.1);
@@ -309,7 +309,7 @@ impl Output {
     }
 }
 
-/// A recording in progress, as the app thread sees it.
+/// A capture in progress, as the app thread sees it.
 struct Running {
     shared: Arc<Shared>,
     queue: DispatchRetained<DispatchQueue>,
@@ -323,13 +323,13 @@ struct Running {
 pub const FOCUS_POLL: Duration = Duration::from_millis(200);
 
 /// How long the watcher tries to restart the stream on another screen after losing its own,
-/// before the recording stops.
+/// before the capture stops.
 pub const RESTART_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The pause between two attempts to restart the stream.
 const RESTART_INTERVAL: Duration = Duration::from_millis(250);
 
-/// What every stream of a recording is made of (a new one replaces it if its screen is lost).
+/// What every stream of a capture is made of (a new one replaces it if its screen is lost).
 struct StreamParts {
     config: Retained<SCStreamConfiguration>,
     output: Retained<Output>,
@@ -547,7 +547,7 @@ impl Watch {
     fn show_screen(&mut self, id: CGDirectDisplayID) -> Result<(), String> {
         let shared = self.shared.clone();
         let interrupted = || shared.quit.load(Ordering::Relaxed) || shared.source_lost.load(Ordering::Relaxed);
-        // Fetched again on each switch: a screen plugged in during the recording is there.
+        // Fetched again on each switch: a screen plugged in during the capture is there.
         let content = shareable_content(Some(&interrupted))?;
         self.parts.find_greffier(&content);
         self.shareable = unsafe { content.displays() }.iter().collect();
@@ -813,8 +813,8 @@ impl Capture for MacCapture {
             }
             // NV12 in video range, BT.709: what the preview's conversion assumes ([`crate::preview`]).
             // Left unset (the configuration's matrix is then null), ScreenCaptureKit already gave
-            // BT.709: the recordings made before it was set are tagged BT.709, video range. Set, so
-            // that the assumption cannot drift; the recording's colours are unchanged.
+            // BT.709: the media made before it was set are tagged BT.709, video range. Set, so
+            // that the assumption cannot drift; the media's colours are unchanged.
             config.setPixelFormat(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
             config.setColorMatrix(kCGDisplayStreamYCbCrMatrix_ITU_R_709_2);
             config.setShowsCursor(true);
@@ -946,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_is_the_largest_screens_whatever_screen_the_recording_starts_on() {
+    fn the_frame_is_the_largest_screens_whatever_screen_the_capture_starts_on() {
         // A single screen: its own size, as before.
         assert_eq!(frame_size((2880, 1864), &[]), (1668, 1080));
         assert_eq!(frame_size((1512, 982), &[]), (1512, 982));

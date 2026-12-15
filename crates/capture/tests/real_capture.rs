@@ -8,7 +8,7 @@
 //! ffmpeg (`brew install ffmpeg`): without ffprobe they are skipped, without a permission they
 //! fail and say which one to grant. They record the active screen and the microphone, one of them
 //! plays a short tone on the Mac's output, and with two screens or more one opens a window on each
-//! screen, one after the other, to check that the recording follows the focus. Run them in the VM
+//! screen, one after the other, to check that the capture follows the focus. Run them in the VM
 //! (`docs/agents/isolation.md`): they take the screen, the sound and the focus.
 #![cfg(target_os = "macos")]
 
@@ -30,14 +30,14 @@ use letterbox::brightest_in_bars;
 use objc2_core_graphics::{CGDirectDisplayID, CGDisplayBounds, CGDisplayPixelsHigh, CGDisplayPixelsWide, CGError, CGGetActiveDisplayList, CGMainDisplayID};
 use serde_json::Value;
 
-/// How long each recording lasts.
+/// How long each capture lasts.
 const SECONDS: f64 = 5.0;
 /// ffmpeg's volumedetect gives -91 dB for digital silence (all samples at zero).
 const SILENCE_DB: f64 = -90.0;
-/// A crash loses at most this much of the recording: the fragment being written (2 s) and the
+/// A crash loses at most this much of the media: the fragment being written (2 s) and the
 /// encoder's latency.
 const MAX_LOST: f64 = 3.0;
-/// The child process of [`a_recording_cut_without_stopping_stays_readable`] records into this file.
+/// The child process of [`a_capture_cut_without_stopping_stays_readable`] records into this file.
 const CUT_FILE: &str = "GREFFIER_SMOKE_CUT_FILE";
 
 /// One ScreenCaptureKit stream at a time, even if the tests run in parallel.
@@ -45,11 +45,11 @@ static CAPTURE: Mutex<()> = Mutex::new(());
 
 #[test]
 #[ignore = "real Mac: records the screen and the microphone (cargo xtask smoke)"]
-fn a_recording_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
+fn a_captured_media_is_h264_within_1080p_at_30_fps_with_three_aac_tracks() {
     let Some(ffprobe) = program("ffprobe") else { return skip("ffprobe not found (brew install ffmpeg)") };
     let _one = one_capture();
     let temp = TempDir::new("format");
-    let file = temp.0.join("recording.mp4");
+    let file = temp.0.join("media.mp4");
     let returned = record(&file, Sources::default(), || ());
     let probe = probe(&ffprobe, &file);
 
@@ -100,7 +100,7 @@ fn the_microphone_goes_to_the_mix_and_to_its_own_track_only() {
     let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
     let _one = one_capture();
     let temp = TempDir::new("micro");
-    let file = temp.0.join("recording.mp4");
+    let file = temp.0.join("media.mp4");
     record(&file, Sources { screen: true, micro: true, mac_audio: false }, || ());
 
     // A microphone always hears something (its noise floor); a track without a source is zeros.
@@ -117,7 +117,7 @@ fn the_mac_audio_goes_to_the_mix_and_to_its_own_track_only() {
     let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
     let _one = one_capture();
     let temp = TempDir::new("mac-audio");
-    let (file, tone) = (temp.0.join("recording.mp4"), temp.0.join("tone.wav"));
+    let (file, tone) = (temp.0.join("media.mp4"), temp.0.join("tone.wav"));
     write_tone(&tone, SECONDS - 1.0);
     let mut player = None;
     record(&file, Sources { screen: true, micro: false, mac_audio: true }, || {
@@ -143,7 +143,7 @@ fn the_mac_audio_goes_to_the_mix_and_to_its_own_track_only() {
 
 #[test]
 #[ignore = "real Mac: records the screen and the microphone, opens windows that take the focus (cargo xtask smoke)"]
-fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() {
+fn the_capture_follows_the_focus_to_another_screen_at_a_constant_frame_size() {
     let Some(ffprobe) = program("ffprobe") else { return skip("ffprobe not found (brew install ffmpeg)") };
     let Some(ffmpeg) = program("ffmpeg") else { return skip("ffmpeg not found (brew install ffmpeg)") };
     let screens = connected_screens();
@@ -152,9 +152,9 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
     let _one = one_capture();
     require_permissions(Sources::default());
     let temp = TempDir::new("following");
-    let file = temp.0.join("recording.mp4");
+    let file = temp.0.join("media.mp4");
 
-    // A window takes the focus on the main screen, the recording starts there; then a window
+    // A window takes the focus on the main screen, the capture starts there; then a window
     // takes it on the other screen and keeps it well past the debounce (the helper takes up to a
     // second to show its window).
     let (on_main, on_other) = (1.5, FOCUS_DEBOUNCE.as_secs_f64() + 4.0);
@@ -165,7 +165,7 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
     let start = Instant::now();
     let mut other_window = None;
     let mut moved_at = 0.0;
-    // The preview, read as the app reads it: the screen changes (a window opens, the recording
+    // The preview, read as the app reads it: the screen changes (a window opens, the capture
     // switches screen), so new pictures come. The last one before the focus moves shows the main
     // screen, the last one of all the other screen (checked by their bars below).
     let (mut before_move, mut last, mut pictures) = (None::<PreviewFrame>, None::<PreviewFrame>, 0);
@@ -217,7 +217,7 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
         return skip("the screens have the frame's aspect ratio: no bars to see the switch by");
     }
     let end = video_duration - 0.5;
-    assert!(end > moved_at + FOCUS_DEBOUNCE.as_secs_f64() + 2.0, "the recording ends too early to show the other screen");
+    assert!(end > moved_at + FOCUS_DEBOUNCE.as_secs_f64() + 2.0, "the capture ends too early to show the other screen");
     let before = gray_frame(&ffmpeg, &file, (moved_at - 0.5).max(0.2), expected);
     let after = gray_frame(&ffmpeg, &file, end, expected);
     for (name, frame, own, theirs) in [("before the move (main screen)", &before, main_bars, other_bars), ("at the end (other screen)", &after, other_bars, main_bars)] {
@@ -243,13 +243,13 @@ fn the_recording_follows_the_focus_to_another_screen_at_a_constant_frame_size() 
 
 #[test]
 #[ignore = "real Mac: records the screen and the microphone in a child process (cargo xtask smoke)"]
-fn a_recording_cut_without_stopping_stays_readable() {
+fn a_capture_cut_without_stopping_stays_readable() {
     let Some(ffprobe) = program("ffprobe") else { return skip("ffprobe not found (brew install ffmpeg)") };
     let _one = one_capture();
     require_permissions(Sources::default());
     let temp = TempDir::new("cut");
-    let file = temp.0.join("recording.mp4");
-    // The app dies in the middle of a recording: a child process records, then quits without
+    let file = temp.0.join("media.mp4");
+    // The app dies in the middle of a capture: a child process records, then quits without
     // stopping the capture or finishing the file.
     let status = Command::new(std::env::current_exe().expect("test binary"))
         .args(["--ignored", "--exact", "child_process_records_then_quits_without_stopping", "--nocapture", "--test-threads=1"])
@@ -270,7 +270,7 @@ fn a_recording_cut_without_stopping_stays_readable() {
 }
 
 #[test]
-#[ignore = "child process of a_recording_cut_without_stopping_stays_readable: does nothing on its own"]
+#[ignore = "child process of a_capture_cut_without_stopping_stays_readable: does nothing on its own"]
 fn child_process_records_then_quits_without_stopping() {
     let Some(file) = std::env::var_os(CUT_FILE).map(PathBuf::from) else { return };
     let mut capture = MacCapture::new();
@@ -287,19 +287,19 @@ fn child_process_records_then_quits_without_stopping() {
 
 #[test]
 #[ignore = "real Mac: takes the sleep assertions and reads pmset (cargo xtask smoke)"]
-fn the_mac_stays_awake_while_recording_and_processing_then_no_longer() {
+fn the_mac_stays_awake_while_capturing_and_processing_then_no_longer() {
     // What the core asks for, on fake adapters; the real assertion, read back from pmset.
     let temp = TempDir::new("awake");
     let mut greffier = Greffier::open(&temp.0, greffier_core::demo::adapters());
-    greffier.execute(CoreCommand::StartRecording).expect("recording");
-    let recording = greffier.keep_mac_awake().expect("the Mac stays awake during a recording");
-    assert!(recording.screen, "the display stays on during a recording: ScreenCaptureKit captures nothing once it is off");
-    let held = KeepAwake::new(recording.reason, recording.screen).expect("assertion");
-    assert_eq!(assertions(recording.reason), ["PreventUserIdleDisplaySleep"], "pmset -g assertions:\n{}", pmset());
+    greffier.execute(CoreCommand::StartCapture).expect("capture");
+    let capturing = greffier.keep_mac_awake().expect("the Mac stays awake during a capture");
+    assert!(capturing.screen, "the display stays on during a capture: ScreenCaptureKit captures nothing once it is off");
+    let held = KeepAwake::new(capturing.reason, capturing.screen).expect("assertion");
+    assert_eq!(assertions(capturing.reason), ["PreventUserIdleDisplaySleep"], "pmset -g assertions:\n{}", pmset());
     drop(held);
-    assert_released(recording.reason);
+    assert_released(capturing.reason);
 
-    greffier.execute(CoreCommand::StopRecording).expect("stop");
+    greffier.execute(CoreCommand::StopCapture).expect("stop");
     let processing = greffier.keep_mac_awake().expect("the Mac stays awake while the meeting is processed");
     assert!(!processing.screen, "the display may turn off while processing");
     let held = KeepAwake::new(processing.reason, processing.screen).expect("assertion");
@@ -308,14 +308,14 @@ fn the_mac_stays_awake_while_recording_and_processing_then_no_longer() {
     assert_released(processing.reason);
 }
 
-// --- Recording ---
+// --- Capture ---
 
 fn one_capture() -> std::sync::MutexGuard<'static, ()> {
     CAPTURE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Records [`SECONDS`] with the real capture; `started` runs once the capture has started.
-/// Meanwhile, the recording page's preview is read as the app reads it: a picture of the frame
+/// Meanwhile, the capture page's preview is read as the app reads it: a picture of the frame
 /// scaled down, not all black, when the screen is recorded; none otherwise. (A still screen sends
 /// only idle frames, without pixels: it may give a single picture. The focus test checks that the
 /// pictures change.)

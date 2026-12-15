@@ -14,8 +14,8 @@ use crate::{summary, folder};
 /// Today, for the fake data: Saturday 21 November 2026, 14:02.
 pub const TODAY: DateTime = DateTime::new(2026, 11, 21, 14, 2);
 
-/// Recording time runs 20 times faster than the clock, for the demo.
-pub const RECORDING_SPEED: f64 = 20.0;
+/// Capture time runs 20 times faster than the clock, for the demo.
+pub const CAPTURE_SPEED: f64 = 20.0;
 
 /// Simulated duration of a stage, in seconds: its weight (6 s of transcription, 4.5 s of review
 /// and of summary), so the remaining-time estimate comes out right in the demo.
@@ -204,7 +204,7 @@ pub fn release_review(id: u32) -> Meeting {
         passages: doubts,
         markers: vec![Marker { instant: hms(1, 58, 45), label: "Ma démo bookmarks".into() }],
         corrections: 147,
-        sessions: crate::meeting::Sessions { review: Some("5f0c2a7e-1b9d-4c3e-9a51-2d8e7f60b4c1".into()), summary: Some("a83d91c4-6e2f-4b7a-8c05-f1e94d27a6b3".into()) },
+        agent_sessions: crate::meeting::AgentSessions { review: Some("5f0c2a7e-1b9d-4c3e-9a51-2d8e7f60b4c1".into()), summary: Some("a83d91c4-6e2f-4b7a-8c05-f1e94d27a6b3".into()) },
         ..done_meeting(id, DateTime::new(2026, 11, 20, 9, 39), duration, "Revue de release : permissions, fiscal year, bookmarks")
     }
     .with_summary(RELEASE_SUMMARY)
@@ -482,7 +482,7 @@ pub fn adapters() -> Adapters {
     // The transcriber and the diarizer invent the same meeting: same seed, call after call.
     let (mut seed_t, mut seed_s) = (100, 100);
     Adapters {
-        capture: Box::new(FakeCapture::new(RECORDING_SPEED, 60.0)),
+        capture: Box::new(FakeCapture::new(CAPTURE_SPEED, 60.0)),
         transcriber: Box::new(FakeTranscriber::new(simulated_duration(Stage::Transcription), move |d| {
             seed_t += 1;
             Ok(new_transcription(d.duration, seed_t - 1).0)
@@ -496,14 +496,14 @@ pub fn adapters() -> Adapters {
         clock: Box::new(FakeClock(TODAY)),
         trash: Box::new(FakeTrash::new()),
         mp4_muxing: Box::new(FakeMp4Muxer),
-        // A recording's call ends at 70 % of it: past half an hour, the silence after it is long
+        // A media's call ends at 70 % of it: past half an hour, the silence after it is long
         // enough for a proposal.
         audio_levels: Box::new(FakeAudioLevels::new(1.5, |r| Ok(Some(mac_audio_levels(r.duration, r.duration * 0.7))))),
         trimmer: Box::new(FakeTrimmer::new(1.0)),
     }
 }
 
-/// The Mac-audio levels of a recording of `duration` seconds whose call ends at `end`: a
+/// The Mac-audio levels of a media of `duration` seconds whose call ends at `end`: a
 /// conversation (1.5 s of voice, 0.5 s of pause), then digital silence.
 pub fn mac_audio_levels(duration: f64, end: f64) -> MeetingLevels {
     let window = crate::trim::LEVEL_WINDOW;

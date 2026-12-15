@@ -1,4 +1,4 @@
-//! Commands on a meeting: recording, markers, speakers, passages to check, summary actions,
+//! Commands on a meeting: capture, markers, speakers, passages to check, summary actions,
 //! deletion.
 
 mod bench;
@@ -16,15 +16,15 @@ fn done_meeting(bench: &mut Bench) -> MeetingId {
 }
 
 #[test]
-fn a_recording_creates_the_meeting_folder_with_its_markers() {
+fn a_capture_creates_the_meeting_folder_with_its_markers() {
     let mut bench = Bench::new();
-    bench.execute(Command::StartRecording);
-    bench.execute(Command::RecordingSpeakerCount(Some(3)));
+    bench.execute(Command::StartCapture);
+    bench.execute(Command::CaptureSpeakerCount(Some(3)));
     bench.advance(2.0);
     bench.execute(Command::AddMarker);
     bench.advance(1.0);
-    assert!((bench.greffier.recording().expect("in progress").duration - 3.0).abs() < 1e-9);
-    let id = bench.finish_recording();
+    assert!((bench.greffier.capture().expect("in progress").duration - 3.0).abs() < 1e-9);
+    let id = bench.finish_capture();
 
     let r = bench.meeting(id);
     assert_eq!(r.folder_name, "2026-11-21 14h02 - Réunion");
@@ -35,7 +35,7 @@ fn a_recording_creates_the_meeting_folder_with_its_markers() {
     assert!((r.markers[0].instant - 2.0).abs() < 1e-9);
     let file = bench.folder.join("2026-11-21 14h02 - Réunion/2026-11-21 14h02 - Réunion - enregistrement.mp4");
     assert!(file.exists(), "{}", file.display());
-    assert_eq!(bench.greffier.folder().file(&r.folder_name, Role::Recording), file);
+    assert_eq!(bench.greffier.folder().file(&r.folder_name, Role::Media), file);
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn summary_writes_its_file_and_proposes_a_name_per_speaker() {
     assert_eq!(bench.read(&file), bench::SUMMARY);
     assert_eq!(r.brief, "Alexandre salue l'équipe.");
     assert_eq!(r.key_actions, ["Alexandre — préparer la démo — lundi", "Khalid — relire la PR"]);
-    assert_eq!(r.sessions.summary.as_deref(), Some("session-bilan"));
+    assert_eq!(r.agent_sessions.summary.as_deref(), Some("session-bilan"));
     assert_eq!(r.decisions[0].instant, 3.0);
     let names: Vec<String> = r.speakers.iter().map(|l| l.display_name()).collect();
     assert_eq!(names, ["Alexandre ?", "Khalid ?"]);
@@ -103,7 +103,7 @@ fn review_corrects_and_flags_passages_to_decide() {
     let r = bench.meeting(id);
     assert_eq!(r.utterances[0].text, "Bonjour à toutes et tous.");
     assert_eq!(r.corrections, 1);
-    assert_eq!(r.sessions.review.as_deref(), Some("session-relecture"));
+    assert_eq!(r.agent_sessions.review.as_deref(), Some("session-relecture"));
     assert_eq!(r.pending_passages(), 1);
     assert_eq!(r.utterances[1].passages, [0]);
 

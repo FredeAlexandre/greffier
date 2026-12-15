@@ -23,9 +23,9 @@ fn when_idle_the_menu_offers_to_start_and_open_greffier() {
 }
 
 #[test]
-fn while_recording_the_icon_changes_and_the_menu_shows_the_duration() {
-    let m = menu(State::Recording { duration: 754.6, waiting: 0 });
-    assert_eq!(m.icon, Icon::Recording);
+fn while_capturing_the_icon_changes_and_the_menu_shows_the_duration() {
+    let m = menu(State::Capturing { duration: 754.6, waiting: 0 });
+    assert_eq!(m.icon, Icon::Capturing);
     assert_eq!(m.lines[0], Line::Info("Enregistrement en cours · 0:12:34".into()));
     assert_eq!(m.lines[1], choice("Arrêter l'enregistrement", Choice::Stop));
     assert!(m.lines.contains(&choice("Ouvrir Greffier", Choice::Open)));
@@ -34,7 +34,7 @@ fn while_recording_the_icon_changes_and_the_menu_shows_the_duration() {
 
 #[test]
 fn duration_switches_to_hours() {
-    let m = menu(State::Recording { duration: 2.0 * 3600.0 + 5.0 * 60.0 + 9.99, waiting: 0 });
+    let m = menu(State::Capturing { duration: 2.0 * 3600.0 + 5.0 * 60.0 + 9.99, waiting: 0 });
     assert_eq!(m.lines[0], Line::Info("Enregistrement en cours · 2:05:09".into()));
 }
 
@@ -46,8 +46,8 @@ fn without_meetings_folder_start_is_greyed_out() {
 }
 
 #[test]
-fn cannot_quit_from_the_menu_during_a_recording() {
-    let m = menu(State::Recording { duration: 3.0, waiting: 0 });
+fn cannot_quit_from_the_menu_during_a_capture() {
+    let m = menu(State::Capturing { duration: 3.0, waiting: 0 });
     assert!(m.lines.contains(&Line::Choice { text: "Quitter Greffier".into(), choice: Choice::Quit, active: false }));
 }
 
@@ -67,6 +67,6 @@ fn meetings_waiting_for_their_trim_are_noted_above_open_greffier() {
             choice("Quitter Greffier", Choice::Quit),
         ]
     );
-    let m = menu(State::Recording { duration: 3.0, waiting: 2 });
+    let m = menu(State::Capturing { duration: 3.0, waiting: 2 });
     assert!(m.lines.contains(&Line::Note("2 fins de réunion à confirmer".into())), "{:?}", m.lines);
 }

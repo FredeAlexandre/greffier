@@ -71,7 +71,7 @@ pub enum Page {
     /// First launch: choose the meetings folder.
     Welcome,
     Overview,
-    Recording,
+    Capture,
     Meeting(MeetingId),
     Settings,
     /// First launch: download and check the resources.
@@ -98,7 +98,7 @@ pub struct Toast {
 }
 
 pub struct App {
-    /// The core: meetings, recording, processing queue. Only changed through commands.
+    /// The core: meetings, capture, processing queue. Only changed through commands.
     pub core: Greffier,
     pub sidebar: PaneState,
     pub page: Page,
@@ -120,9 +120,9 @@ pub struct App {
     pub timeline_swipe: viewport::Swipe,
     /// Frames since the Transcript tab opened (the list must exist before it can scroll).
     pub transcript_frames: u32,
-    /// Phase of the recording animation (pulse, levels).
+    /// Phase of the capture animation (pulse, levels).
     pub rec_phase: f64,
-    /// The recording page's preview of the recorded screen.
+    /// The capture page's preview of the recorded screen.
     pub preview: preview::Preview,
     /// Correcting a speaker's name or merging a speaker, in the Speakers tab.
     pub picking: Option<speakers::Picking>,
@@ -141,30 +141,30 @@ pub struct App {
     pub confirm_delete: Option<MeetingId>,
     /// Full-screen video (the window also goes macOS full screen).
     pub fullscreen: bool,
-    /// The open meeting's recording, when its folder has one. Without it (fake data), playback
+    /// The open meeting's media, when its folder has one. Without it (fake data), playback
     /// is simulated.
     pub video: Option<(MeetingId, Player)>,
     /// Wakes the UI when the video loads, ends or fails.
     pub waker: Option<Waker>,
     /// The chosen meetings folder (`None` for the prototype's fake data).
     pub folder: Option<PathBuf>,
-    /// First launch: nothing but choosing the meetings folder until it is done (no recording
+    /// First launch: nothing but choosing the meetings folder until it is done (no capture
     /// may go into a folder that was not chosen).
     pub needs_folder: bool,
     /// The last problem with the meetings folder, shown in the settings.
     pub folder_error: Option<String>,
     /// To register (and unregister) the global shortcuts once the app is running.
     pub handle: Option<AppHandle<App>>,
-    /// The global shortcut that starts and stops recording (configurable): the settings field,
+    /// The global shortcut that starts and stops the capture (configurable): the settings field,
     /// and what is registered of it.
     pub shortcut: ShortcutRecorderState,
     pub record_shortcut: RecordShortcut<Registration>,
-    /// Registers the recording shortcut system-wide: the app handle once the app runs; a fake in
+    /// Registers the capture shortcut system-wide: the app handle once the app runs; a fake in
     /// the tests.
     pub shortcuts: Option<Box<dyn Registrar<Id = Registration>>>,
-    /// ⌘M adds a marker from anywhere, for the duration of the recording.
+    /// ⌘M adds a marker from anywhere, for the duration of the capture.
     pub marker_id: Option<ShortcutId>,
-    /// Why the recording did not start (permission, source…).
+    /// Why the capture did not start (permission, source…).
     pub record_error: Option<String>,
     /// The recordings shorter than a minute offered for deletion, oldest first: the question is
     /// asked about each in turn. The core does not process one until it is kept
@@ -197,7 +197,7 @@ pub struct App {
     pub redo_transcription: Option<redo::RedoTranscription>,
     /// The Transcript tab's « Refaire… » menu, open.
     pub redo_menu: bool,
-    /// The keep-awake assertion, held during a recording or processing (window only).
+    /// The keep-awake assertion, held during a capture or processing (window only).
     pub awake: Option<KeepAwake>,
     /// The passage to check selected with the keyboard (see `check::selected`).
     pub doubt: usize,
@@ -230,9 +230,9 @@ pub struct App {
     login_read_at: f64,
     /// Why the login item could not be changed.
     pub login_error: Option<String>,
-    /// Whether a recording runs, for macOS's « may Greffier quit? », which can't wait for the UI
+    /// Whether a capture runs, for macOS's « may Greffier quit? », which can't wait for the UI
     /// thread (`presence::guard_quit`). Follows the core ([`App::follow_core`]).
-    pub recording_now: Arc<AtomicBool>,
+    pub capturing_now: Arc<AtomicBool>,
 }
 
 /// macOS's notifications: their permission, and posting « Bilan prêt » or « Fin de réunion
@@ -318,7 +318,7 @@ impl App {
         for e in events {
             match e {
                 Event::MeetingRecorded(id) => self.open(id),
-                Event::RecordingInterrupted { meeting, message } => {
+                Event::CaptureInterrupted { meeting, message } => {
                     eprintln!("greffier: {message}");
                     self.register_marker_shortcut(false);
                     self.open(meeting);
@@ -422,15 +422,15 @@ impl App {
         self.open(id);
         self.seek(t);
     }
-    /// Opens the meeting's recording, sound on, if there is one. A recording without a picture
+    /// Opens the meeting's media, sound on, if there is one. A media without a picture
     /// (an imported `.wav`, `.mp3`, `.m4a`…) plays as audio: the video player would fail on it.
     fn load_video(&mut self, id: MeetingId) {
         self.video = None;
         let Some(m) = self.core.meeting(id) else { return };
-        if !m.files.contains(&Role::Recording) {
+        if !m.files.contains(&Role::Media) {
             return;
         }
-        let Some(file) = self.core.recording_to_play(id) else { return };
+        let Some(file) = self.core.media_to_play(id) else { return };
         let player = if greffier_core::folder::has_picture(&file) { Player::file(file) } else { Player::audio(file) };
         player.set_muted(false);
         player.set_rate(SPEEDS[self.speed] as f32);
@@ -537,14 +537,14 @@ impl App {
         });
     }
     pub fn recorded(&self) -> bool {
-        self.core.recording().is_some()
+        self.core.capture().is_some()
     }
-    /// The recording page shows the recorded screen: a recording of the screen, its page open, the
+    /// The capture page shows the recorded screen: a capture of the screen, its page open, the
     /// window seen (always, headless): not hidden or closed (Rune), not minimized or wholly
     /// covered (AppKit's occlusion, which Rune does not tell).
     pub fn preview_shown(&self) -> bool {
-        self.page == Page::Recording
-            && self.core.recording().is_some_and(|r| r.sources.screen)
+        self.page == Page::Capture
+            && self.core.capture().is_some_and(|r| r.sources.screen)
             && (!self.live || self.handle.as_ref().is_none_or(rune::AppHandle::is_visible) && greffier_menubar::window_seen())
     }
     /// Greffier lives in the menu bar and has a window and a Dock icon only when asked for
@@ -569,7 +569,7 @@ impl App {
         step
     }
     /// Whether Greffier may quit now, as the user asks ([`presence::quit_allowed`]); if not, says
-    /// why. The menu bar icon's « Quitter Greffier » is greyed out during a recording; the
+    /// why. The menu bar icon's « Quitter Greffier » is greyed out during a capture; the
     /// application menu's stays active so that ⌘Q gets here and is answered.
     fn may_quit(&mut self) -> bool {
         let allowed = presence::quit_allowed(presence::QuitAsked::ByUser, self.recorded());
@@ -578,17 +578,17 @@ impl App {
         }
         allowed
     }
-    /// A quit refused during a recording ([`presence::quit_allowed`]): says why, in the window if
+    /// A quit refused during a capture ([`presence::quit_allowed`]): says why, in the window if
     /// it shows (⌘Q).
     pub fn quit_refused(&mut self) {
         self.toast = Some(Toast { text: "Arrête l'enregistrement avant de quitter Greffier.".into(), meeting: None, until: self.clock + 5.0, error: true });
     }
-    /// Greffier quits ([`presence::quit_allowed`] let it: no recording, or the session ends): the
-    /// socket goes, and a recording still running stops, so that its meeting is kept whole.
+    /// Greffier quits ([`presence::quit_allowed`] let it: no capture, or the session ends): the
+    /// socket goes, and a capture still running stops, so that its meeting is kept whole.
     pub fn quitting(&mut self) {
         self.listener = None;
         if self.recorded() {
-            self.stop_recording();
+            self.stop_capture();
         }
     }
     /// « Ouvrir Greffier au démarrage du Mac »: registers or unregisters the login item, or opens
@@ -621,8 +621,8 @@ impl App {
     fn install_menu_bar(&mut self) {
         let Some(h) = self.handle.clone() else { return };
         self.menu_bar = MenubarIcon::new(move |choice| match choice {
-            Choice::Start => h.update(|s: &mut App, _| if !s.recorded() { s.toggle_recording() }),
-            Choice::Stop => h.update(|s: &mut App, _| if s.recorded() { s.toggle_recording() }),
+            Choice::Start => h.update(|s: &mut App, _| if !s.recorded() { s.toggle_capture() }),
+            Choice::Stop => h.update(|s: &mut App, _| if s.recorded() { s.toggle_capture() }),
             Choice::Open => h.update(|s: &mut App, _| s.show_window()),
             Choice::Quit => h.update(|s: &mut App, tx| s.quit(tx)),
         });
@@ -637,7 +637,7 @@ impl App {
     /// A choice in the application menu. « Réglages… » opens the settings page, as the sidebar's
     /// « Réglages », and shows the window if it was closed (`show_window`, as the click on « Bilan
     /// prêt »). « Quitter Greffier » (⌘Q) quits as the menu bar icon's does, except during a
-    /// recording: it then stays and says why ([`App::may_quit`]).
+    /// capture: it then stays and says why ([`App::may_quit`]).
     pub fn choose_in_app_menu(&mut self, choice: AppChoice) {
         match choice {
             AppChoice::Settings => {
@@ -656,18 +656,18 @@ impl App {
     /// What follows the core's state, after each command and each step of its time: the menu
     /// bar icon, the keep-awake assertion and the open meeting's player.
     fn follow_core(&mut self) {
-        self.recording_now.store(self.recorded(), Ordering::Release);
+        self.capturing_now.store(self.recorded(), Ordering::Release);
         self.show_menu_bar();
         self.keep_awake();
-        self.follow_recording();
+        self.follow_media();
     }
-    /// The open meeting's player follows its recording when the meeting's folder is renamed
+    /// The open meeting's player follows its media when the meeting's folder is renamed
     /// (its title, from the summary or by hand, #42): the player opens its file by path when it
     /// needs it, so left on the old path it fails at the next « Lire ». Checked without touching
-    /// the disk: the recording is always in the meeting's folder. Playback picks up where it was,
+    /// the disk: the media is always in the meeting's folder. Playback picks up where it was,
     /// playing or paused; after the end, from the beginning, as an ended player's next « Lire »
     /// does (put at the end without having ended, the new player would end again at once).
-    fn follow_recording(&mut self) {
+    fn follow_media(&mut self) {
         let Page::Meeting(id) = self.page else { return };
         let Some(player) = self.player() else { return };
         let Some(folder) = self.core.meeting_folder(id) else { return };
@@ -684,7 +684,7 @@ impl App {
             }
         }
     }
-    /// The Mac does not sleep during a recording (nor does the screen) or a processing: the
+    /// The Mac does not sleep during a capture (nor does the screen) or a processing: the
     /// assertion follows [`Greffier::keep_mac_awake`] (taken again when the reason changes).
     fn keep_awake(&mut self) {
         let keep_awake = if self.live { self.core.keep_mac_awake() } else { None };
@@ -699,7 +699,7 @@ impl App {
             }
         }
     }
-    /// Shows the recording state in the menu bar: its icon and the application menu.
+    /// Shows the capture state in the menu bar: its icon and the application menu.
     fn show_menu_bar(&mut self) {
         let state = self.menu_bar_state();
         if let Some(b) = &mut self.menu_bar {
@@ -709,22 +709,22 @@ impl App {
             m.show(state);
         }
     }
-    /// What the menu bar icon and the application menu show: the recording, or none; and the
+    /// What the menu bar icon and the application menu show: the capture, or none; and the
     /// meetings whose proposed end waits for an answer.
     pub fn menu_bar_state(&self) -> greffier_menubar::State {
         let waiting = self.core.meetings().iter().filter(|m| matches!(self.core.trim(m.id), Some(greffier_core::trim::TrimState::Proposed { .. }))).count();
-        match self.core.recording() {
-            Some(r) => greffier_menubar::State::Recording { duration: r.duration, waiting },
+        match self.core.capture() {
+            Some(r) => greffier_menubar::State::Capturing { duration: r.duration, waiting },
             None => greffier_menubar::State::Ready { possible: !self.needs_folder, waiting },
         }
     }
-    pub fn start_recording(&mut self) {
+    pub fn start_capture(&mut self) {
         if self.needs_folder {
             return;
         }
         if !self.recorded() {
             self.rec_phase = 0.0;
-            self.record_error = self.try_command(Command::StartRecording).err().map(|r| r.to_string());
+            self.record_error = self.try_command(Command::StartCapture).err().map(|r| r.to_string());
             if self.recorded() {
                 self.register_marker_shortcut(true);
             } else {
@@ -736,18 +736,18 @@ impl App {
             p.pause();
         }
         self.playing = false;
-        self.page = Page::Recording;
+        self.page = Page::Capture;
     }
-    pub fn stop_recording(&mut self) {
+    pub fn stop_capture(&mut self) {
         if self.recorded() {
-            self.command(Command::StopRecording);
+            self.command(Command::StopCapture);
         }
         self.register_marker_shortcut(false);
     }
-    pub fn toggle_recording(&mut self) {
-        if self.recorded() { self.stop_recording() } else { self.start_recording() }
+    pub fn toggle_capture(&mut self) {
+        if self.recorded() { self.stop_capture() } else { self.start_capture() }
     }
-    /// ⌘M from anywhere during the recording (given back to other apps when it stops).
+    /// ⌘M from anywhere during the capture (given back to other apps when it stops).
     fn register_marker_shortcut(&mut self, on: bool) {
         let Some(h) = &self.handle else { return };
         match (on, self.marker_id) {
@@ -762,7 +762,7 @@ impl App {
             _ => {}
         }
     }
-    /// Registers the remembered global recording shortcut, at launch.
+    /// Registers the remembered global capture shortcut, at launch.
     pub fn register_record_shortcut(&mut self) {
         let shortcut = self.shortcut.shortcut().cloned();
         if let Err(e) = self.change_shortcut(shortcut.as_ref()) {
@@ -770,7 +770,7 @@ impl App {
             self.shortcut.mark_unregistered();
         }
     }
-    /// Replaces the global recording shortcut and remembers it; keeps the old one (and
+    /// Replaces the global capture shortcut and remembers it; keeps the old one (and
     /// remembers nothing) if the new one is refused.
     pub fn change_shortcut(&mut self, next: Option<&Shortcut>) -> Result<(), ShortcutError> {
         let r = self.shortcuts.as_deref().ok_or(ShortcutError::NotRunning)?;
@@ -779,7 +779,7 @@ impl App {
         self.save_settings_with(next);
         Ok(())
     }
-    /// The settings field of the recording shortcut. Each press or key it handles may start or
+    /// The settings field of the capture shortcut. Each press or key it handles may start or
     /// end a capture: the registration follows right after (`follow_shortcut_capture`).
     pub fn shortcut_field(&mut self) -> &mut ShortcutRecorderState {
         if let Some(h) = &self.handle {
@@ -790,8 +790,8 @@ impl App {
         }
         &mut self.shortcut
     }
-    /// Releases the global recording shortcut while the settings field captures one (its keys
-    /// reach the field instead of starting a recording), and registers the field's value after.
+    /// Releases the global capture shortcut while the settings field captures one (its keys
+    /// reach the field instead of starting a capture), and registers the field's value after.
     /// `shortcut_field` has the app handle run it after each press or key the field handles; the
     /// tests, without a handle, call it themselves.
     pub fn follow_shortcut_capture(&mut self) {
@@ -807,13 +807,13 @@ impl App {
         let shortcut = self.shortcut.shortcut().cloned();
         self.save_settings_with(shortcut.as_ref());
     }
-    /// [`App::save_settings`] with `shortcut` as the recording shortcut (`None`: none).
+    /// [`App::save_settings`] with `shortcut` as the capture shortcut (`None`: none).
     fn save_settings_with(&self, shortcut: Option<&Shortcut>) {
         if !self.live || self.folder.is_none() && !self.needs_folder {
             return;
         }
         let shortcut = shortcut.map(|s| s.to_string()).unwrap_or_default();
-        if let Err(e) = settings::remember_recording_settings(self.core.settings(), &shortcut) {
+        if let Err(e) = settings::remember_core_settings(self.core.settings(), &shortcut) {
             eprintln!("greffier: settings: {e}");
         }
     }
@@ -1130,7 +1130,7 @@ impl App {
             login_shown: None,
             login_read_at: f64::NEG_INFINITY,
             login_error: None,
-            recording_now: Arc::default(),
+            capturing_now: Arc::default(),
         }
     }
 }
@@ -1143,11 +1143,11 @@ fn setup(s: &mut App, waker: Waker) {
     s.watch_folder();
 }
 
-/// The app registers the recording shortcut system-wide; it starts or stops the recording.
+/// The app registers the capture shortcut system-wide; it starts or stops the capture.
 impl Registrar for AppHandle<App> {
     type Id = Registration;
     fn register(&self, shortcut: &Shortcut) -> Result<Registration, ShortcutError> {
-        let id = self.register_shortcut(shortcut.clone(), |s: &mut App, _| s.toggle_recording())?;
+        let id = self.register_shortcut(shortcut.clone(), |s: &mut App, _| s.toggle_capture())?;
         Ok(Box::new(id))
     }
     fn unregister(&self, id: Registration) {
@@ -1157,7 +1157,7 @@ impl Registrar for AppHandle<App> {
     }
 }
 
-/// Advances playback and moves the core's time forward (recording, processing queue).
+/// Advances playback and moves the core's time forward (capture, processing queue).
 fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let dt = s.last.map_or(0.0, |l| (clock - l).clamp(0.0, 0.25));
     s.clock = clock;
@@ -1168,7 +1168,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     // now on moves on its springs again, until the view moves next. No commit is needed for that.
     s.timeline_drawn = s.timeline;
 
-    // The shortcut field left the screen while capturing (a recording started from the menu bar
+    // The shortcut field left the screen while capturing (a capture started from the menu bar
     // opens its page): the capture ends there, and the global shortcut comes back.
     if s.page != Page::Settings && s.shortcut.is_recording() {
         s.shortcut.cancel();
@@ -1236,7 +1236,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
     // The permissions card follows macOS: the answer to its prompt (« Allow », « Don't Allow »)
     // or a change in System Settings shows within a second, without a click.
-    if matches!(s.page, Page::Recording | Page::Settings) {
+    if matches!(s.page, Page::Capture | Page::Settings) {
         let notifications = s.notifications.as_ref().and_then(|n| n.state());
         let now = (s.core.permissions(), notifications);
         if s.permissions_shown != Some(now) {
@@ -1331,7 +1331,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // The global shortcut takes ⇧⌘R when registered; otherwise (headless, refused), the app keeps it.
     if ev.is_command('r') && ev.mods.shift && !s.record_shortcut.is_registered() {
-        s.toggle_recording();
+        s.toggle_capture();
         return true;
     }
     // ⌘⌫: delete the open meeting (after confirmation).
@@ -1388,7 +1388,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         _ if s.needs_folder => pages::welcome(s, &k),
         Page::Welcome => pages::welcome(s, &k),
         Page::Overview => pages::overview(s, &k),
-        Page::Recording => pages::recording(s, &k),
+        Page::Capture => pages::capture(s, &k),
         Page::Settings => pages::settings(s, &k),
         Page::Installation => pages::installation(s, &k),
         Page::Meeting(_) => match s.meeting() {
@@ -1468,35 +1468,35 @@ fn scene_info(s: &mut App) {
     scene_meeting(s);
     s.tab = Tab::Info;
 }
-/// 12 min 34 of recording (time sped up ×20), a marker at 5 min 12, the preview showing the
+/// 12 min 34 of capture (time sped up ×20), a marker at 5 min 12, the preview showing the
 /// recorded screen.
-fn scene_recording(s: &mut App) {
-    s.start_recording();
-    s.core.advance(312.0 / demo::RECORDING_SPEED);
+fn scene_capture(s: &mut App) {
+    s.start_capture();
+    s.core.advance(312.0 / demo::CAPTURE_SPEED);
     s.add_marker();
-    s.core.advance(442.0 / demo::RECORDING_SPEED);
+    s.core.advance(442.0 / demo::CAPTURE_SPEED);
     s.rec_phase = 1.3;
     s.preview.refresh(&mut s.core, 0.0);
 }
-/// The recording page before starting: sources and permissions.
+/// The capture page before starting: sources and permissions.
 fn scene_record_ready(s: &mut App) {
-    s.page = Page::Recording;
+    s.page = Page::Capture;
 }
-/// When a 12 s recording stops (real-time capture): offered for deletion.
+/// When a 12 s capture stops (real-time capture): offered for deletion.
 fn scene_short_recording(s: &mut App) {
     let adapters = greffier_core::adapters::Adapters { capture: Box::new(greffier_core::fake::FakeCapture::new(1.0, 0.0)), ..demo::adapters() };
     s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
-    s.start_recording();
+    s.start_capture();
     s.core.advance(12.0);
-    s.stop_recording();
+    s.stop_capture();
 }
 /// Two short recordings stopped one after the other, the first one kept: the question is now about
 /// the second (8 s).
 fn scene_short_recordings(s: &mut App) {
     scene_short_recording(s);
-    s.start_recording();
+    s.start_capture();
     s.core.advance(8.0);
-    s.stop_recording();
+    s.stop_capture();
     s.keep_short_recording();
 }
 /// The meeting to process, transcribed, 40 % into the review.
@@ -1539,11 +1539,11 @@ fn scene_redo_transcription(s: &mut App) {
         r.number = Some(4);
     }
 }
-/// A recording left running: 40 min, the call ended at 28 min; the proposed end on the timeline.
+/// A capture left running: 40 min, the call ended at 28 min; the proposed end on the timeline.
 fn scene_trim(s: &mut App) {
-    s.start_recording();
-    s.core.advance(2400.0 / demo::RECORDING_SPEED);
-    s.stop_recording();
+    s.start_capture();
+    s.core.advance(2400.0 / demo::CAPTURE_SPEED);
+    s.stop_capture();
     s.core.advance(2.0);
     s.seek(greffier_core::hms(0, 27, 40));
 }
@@ -1566,7 +1566,7 @@ fn scene_trim_zoomed(s: &mut App) {
     }
 }
 /// « Recadrer… » on a meeting whose call goes on to the end: no end found, placed by hand at
-/// 1:02:13 of a 1 h 30 recording.
+/// 1:02:13 of a 1 h 30 media.
 fn scene_trim_by_hand(s: &mut App) {
     let audio = greffier_core::fake::FakeAudioLevels::new(1.5, |r| Ok(Some(demo::mac_audio_levels(r.duration, r.duration))));
     let adapters = greffier_core::adapters::Adapters { audio_levels: Box::new(audio), ..demo::adapters() };
@@ -1574,9 +1574,9 @@ fn scene_trim_by_hand(s: &mut App) {
     let mut settings = s.core.settings().clone();
     settings.process_on_stop = false;
     s.command(Command::ChangeSettings(settings));
-    s.start_recording();
-    s.core.advance(5400.0 / demo::RECORDING_SPEED);
-    s.stop_recording();
+    s.start_capture();
+    s.core.advance(5400.0 / demo::CAPTURE_SPEED);
+    s.stop_capture();
     s.core.advance(2.0);
     if let Page::Meeting(id) = s.page {
         s.find_trim_end(id);
@@ -1674,7 +1674,7 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
-/// The sample meetings: the one that only has its recording.
+/// The sample meetings: the one that only has its media.
 fn scene_video_only(s: &mut App) {
     scene_folder(s);
     if let Some(id) = s.core.meetings().get(1).map(|m| m.id) {
@@ -1724,7 +1724,7 @@ pub fn spec() -> AppSpec<App> {
             ("people-naming", scene_people_naming),
             ("people-merged", scene_people_merged),
             ("info", scene_info),
-            ("recording", scene_recording),
+            ("recording", scene_capture),
             ("record-ready", scene_record_ready),
             ("short-recording", scene_short_recording),
             ("short-recordings", scene_short_recordings),
@@ -1836,11 +1836,11 @@ pub fn app(launch: Launch) -> rune::App<App> {
         s.register_record_shortcut();
         if s.live {
             s.install_menu_bar();
-            // ⌘Q, the Dock's Quit and quit Apple events: never during a recording, unless the
+            // ⌘Q, the Dock's Quit and quit Apple events: never during a capture, unless the
             // session ends (`presence::quit_allowed`).
-            let (recording, h) = (s.recording_now.clone(), shared_for_clicks.clone());
+            let (capturing, h) = (s.capturing_now.clone(), shared_for_clicks.clone());
             presence::guard_quit(move |asked| {
-                let refused = !presence::quit_allowed(asked, recording.load(Ordering::Acquire));
+                let refused = !presence::quit_allowed(asked, capturing.load(Ordering::Acquire));
                 if refused {
                     h.update(|s: &mut App, _| s.quit_refused());
                 }
