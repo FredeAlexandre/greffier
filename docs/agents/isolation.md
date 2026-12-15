@@ -21,9 +21,9 @@ Classify each acceptance criterion by level before checking it; most land on 1 o
 | Resource | How it is isolated | What you use |
 |---|---|---|
 | Home folder, app folder, `settings.json`, search cache, lexicon | Automatic: every build except the installed app (`cargo run`, `cargo test`, `target/debug/…`, a copied binary or bundle) lives in `<worktree>/.sandbox/home` (`greffier_core::settings::sandbox`). Revisions older than this rule use the real home: run them headless only. | Nothing. `cargo xtask sandbox` shows it; `--reset` starts it over. |
-| Meetings folder | A copy in the sandbox, made by APFS clone (instant on the same volume). `GREFFIER_FOLDER` is honoured only inside the sandbox. | `cargo xtask sandbox --seed fixtures`, or `--seed <folder>`. |
+| Recordings folder | A copy in the sandbox, made by APFS clone (instant on the same volume). `GREFFIER_FOLDER` is honoured only inside the sandbox. | `cargo xtask sandbox --seed fixtures`, or `--seed <folder>`. |
 | Models and private Python | Links from the sandbox to the user's real ones, shared by every agent. Installing resources from the sandbox is refused. | Use them as they are. Missing resources are the user's to install, from the installed app: report it. |
-| Headless runs' fake meetings | One temporary folder per process (`$TMPDIR/greffier-prototype-<pid>`). | Nothing. |
+| Headless runs' fake recordings | One temporary folder per process (`$TMPDIR/greffier-prototype-<pid>`). | Nothing. |
 | Builds | One `target/` per worktree, one shared sccache. | Nothing. |
 | Screenshots, videos, generated audio, throwaway scripts | Your scratchpad. | The scratchpad, never the repository. |
 | Window, clicks, keys, scrolls, gestures, animations | Rune's headless runtime, on a virtual clock. | Tests driven by `crates/app/tests/support/mod.rs`; `target/debug/greffier --scene NAME --snap <scratchpad>/out.png`; `--script FILE.json` with `--snap`, `--video` (`--keys --pointer` draw the input) or `--tree` (element keys and positions); `target/debug/greffier --help` lists it all. |

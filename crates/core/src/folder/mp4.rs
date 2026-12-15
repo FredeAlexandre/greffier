@@ -200,7 +200,7 @@ pub fn set_creation_date(path: &Path, date: std::time::SystemTime) -> std::io::R
 
 /// Seconds without a picture at the start of the video: the empty edit (media time -1) that
 /// leads the video track's edit list (`moov/trak/edts/elst`), as ffmpeg writes it when the first
-/// frame comes after 0 (33 ms in exports from a meeting tool). `None` without one, or if the
+/// frame comes after 0 (33 ms in exports from a recording tool). `None` without one, or if the
 /// file is not a readable MP4.
 pub fn leading_video_gap(path: &Path) -> Option<f64> {
     gaps(path).first().map(|g| g.seconds)

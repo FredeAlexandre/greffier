@@ -1,11 +1,11 @@
 //! Greffier — the UI (Rune). It reads the core's state (`greffier_core`) and sends it commands.
-//! The core reads the meetings of the meetings folder chosen at first launch and processes them
+//! The core reads the recordings of the recordings folder chosen at first launch and processes them
 //! with the real adapters (whisper.cpp, the `claude` CLI…). The resources (models, private
 //! Python, `claude` CLI) live in `~/Library/Application Support/Greffier`.
 //!
 //! `cargo run` opens the window. `cargo run -- --snap out.png --scene meeting` renders a scene
 //! headless (`--list-scenes` for the list): headless, the app starts from the prototype's fake
-//! data, never from the meetings folder. `GREFFIER_FOLDER=… cargo run` opens another meetings
+//! data, never from the recordings folder. `GREFFIER_FOLDER=… cargo run` opens another recordings
 //! folder for a single launch (`GREFFIER_APP_FOLDER=…` another app folder). `cargo run -- list`
 //! and the other commands never reach this library: `main.rs` hands them to `greffier-cli`.
 //!
@@ -22,7 +22,7 @@
 mod command_line;
 mod import;
 mod speakers;
-mod meeting;
+mod recording;
 mod overlays;
 mod pages;
 pub mod preview;
@@ -54,7 +54,7 @@ use greffier_menubar::{AppMenu, Choice, MenubarIcon};
 use greffier_capture::sleep::KeepAwake;
 use greffier_core::adapters::{PermissionState, Permissions, ResourceState};
 use greffier_core::fake::FakeResources;
-use greffier_core::{Command, Stage, Event, Greffier, MeetingId, Rejection, Meeting, Role, demo, lexicon};
+use greffier_core::{Command, Stage, Event, Greffier, RecordingId, Rejection, Recording, Role, demo, lexicon};
 
 use record_shortcut::RecordShortcut;
 pub use record_shortcut::{Registrar, Registration};
@@ -68,11 +68,11 @@ pub const SPEEDS: [f64; 3] = [1.0, 1.5, 2.0];
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Page {
-    /// First launch: choose the meetings folder.
+    /// First launch: choose the recordings folder.
     Welcome,
     Overview,
     Capture,
-    Meeting(MeetingId),
+    Recording(RecordingId),
     Settings,
     /// First launch: download and check the resources.
     Installation,
@@ -91,14 +91,14 @@ pub const TABS: [Tab; 5] = [Tab::Summary, Tab::Transcript, Tab::Doubts, Tab::Spe
 
 pub struct Toast {
     pub text: String,
-    pub meeting: Option<MeetingId>,
+    pub recording: Option<RecordingId>,
     pub until: f64,
     /// Something failed: shown as an error, not as a success.
     pub error: bool,
 }
 
 pub struct App {
-    /// The core: meetings, capture, processing queue. Only changed through commands.
+    /// The core: recordings, capture, processing queue. Only changed through commands.
     pub core: Greffier,
     pub sidebar: PaneState,
     pub page: Page,
@@ -109,7 +109,7 @@ pub struct App {
     pub follow: bool,
     pub current: Option<usize>,
     pub followed: Option<usize>,
-    /// The stretch of the open meeting the timeline shows (zoom and pan).
+    /// The stretch of the open recording the timeline shows (zoom and pan).
     pub timeline: Viewport,
     /// The timeline's view as of the last `poll`: the view differs from it in the frame that
     /// moves it, whose timeline then lands at once (`timeline::view`).
@@ -131,27 +131,27 @@ pub struct App {
     pub last: Option<f64>,
     /// Which of the sidebar's sections and months are collapsed (remembered across launches).
     pub folds: sidebar::Folds,
-    /// How many meetings each expanded month of « Plus tôt » lists, beyond the first
+    /// How many recordings each expanded month of « Plus tôt » lists, beyond the first
     /// [`sidebar::MONTH_PAGE`] (« Afficher plus »), by (year, month).
     pub shown: std::collections::HashMap<(i32, u8), usize>,
     /// ⌘K search: open when `Some`.
     pub search: Option<TextEdit>,
-    /// Right-click menu on a meeting in the sidebar.
-    pub menu: Option<(MeetingId, PointerPress)>,
-    pub confirm_delete: Option<MeetingId>,
+    /// Right-click menu on a recording in the sidebar.
+    pub menu: Option<(RecordingId, PointerPress)>,
+    pub confirm_delete: Option<RecordingId>,
     /// Full-screen video (the window also goes macOS full screen).
     pub fullscreen: bool,
-    /// The open meeting's media, when its folder has one. Without it (fake data), playback
+    /// The open recording's media, when its folder has one. Without it (fake data), playback
     /// is simulated.
-    pub video: Option<(MeetingId, Player)>,
+    pub video: Option<(RecordingId, Player)>,
     /// Wakes the UI when the video loads, ends or fails.
     pub waker: Option<Waker>,
-    /// The chosen meetings folder (`None` for the prototype's fake data).
+    /// The chosen recordings folder (`None` for the prototype's fake data).
     pub folder: Option<PathBuf>,
-    /// First launch: nothing but choosing the meetings folder until it is done (no capture
+    /// First launch: nothing but choosing the recordings folder until it is done (no capture
     /// may go into a folder that was not chosen).
     pub needs_folder: bool,
-    /// The last problem with the meetings folder, shown in the settings.
+    /// The last problem with the recordings folder, shown in the settings.
     pub folder_error: Option<String>,
     /// To register (and unregister) the global shortcuts once the app is running.
     pub handle: Option<AppHandle<App>>,
@@ -169,24 +169,24 @@ pub struct App {
     /// The recordings shorter than a minute offered for deletion, oldest first: the question is
     /// asked about each in turn. The core does not process one until it is kept
     /// ([`App::keep_short_recording`]).
-    pub short_recordings: Vec<MeetingId>,
+    pub short_recordings: Vec<RecordingId>,
     /// What the lexicon contains, for the settings.
     pub lexicon: lexicon::Overview,
     /// The lexicon's people: the names offered in one click to name a speaker.
     pub people: Vec<String>,
-    /// Reports changes made in the meetings folder outside the app.
+    /// Reports changes made in the recordings folder outside the app.
     pub watch: Option<watch::FolderWatch>,
     /// The import window, open when `Some`.
     pub import: Option<import::Draft>,
-    /// The meeting just imported: we ask when to start its processing, once its trim is settled
+    /// The recording just imported: we ask when to start its processing, once its trim is settled
     /// (see [`App::process_question`]).
-    pub process_imported: Vec<MeetingId>,
-    /// Where the user moved the end of a meeting's trim (the timeline's handle), by meeting,
+    pub process_imported: Vec<RecordingId>,
+    /// Where the user moved the end of a recording's trim (the timeline's handle), by recording,
     /// until the trim succeeds or is declined.
-    pub moved_trim_ends: std::collections::HashMap<MeetingId, f64>,
-    /// While the trim's handle is dragged: its meeting, and the end moved before the drag (to
+    pub moved_trim_ends: std::collections::HashMap<RecordingId, f64>,
+    /// While the trim's handle is dragged: its recording, and the end moved before the drag (to
     /// put back if the drag is cancelled).
-    pub trim_grab: Option<(MeetingId, Option<f64>)>,
+    pub trim_grab: Option<(RecordingId, Option<f64>)>,
     /// The menu bar icon (window only, installed at launch).
     pub menu_bar: Option<MenubarIcon>,
     /// The application menu, the menu bar's « Greffier » menu (window only, installed at launch).
@@ -267,9 +267,9 @@ impl NotificationPermission for MacNotifications {
 }
 
 impl App {
-    pub fn meeting(&self) -> Option<&Meeting> {
+    pub fn recording(&self) -> Option<&Recording> {
         match self.page {
-            Page::Meeting(id) => self.core.meeting(id),
+            Page::Recording(id) => self.core.recording(id),
             _ => None,
         }
     }
@@ -290,16 +290,16 @@ impl App {
     pub fn text_field_open(&self) -> bool {
         self.search.is_some() || self.rename.is_some() || self.import.is_some() || self.correction.is_some() || speakers::naming_shown(self)
     }
-    /// The open meeting's video.
+    /// The open recording's video.
     pub fn player(&self) -> Option<&Player> {
         match (self.page, &self.video) {
-            (Page::Meeting(id), Some((vid, p))) if id == *vid => Some(p),
+            (Page::Recording(id), Some((vid, p))) if id == *vid => Some(p),
             _ => None,
         }
     }
-    /// The open meeting's duration: that of its files, otherwise that of the video.
+    /// The open recording's duration: that of its files, otherwise that of the video.
     pub fn duration(&self) -> f64 {
-        let d = self.meeting().map_or(0.0, |m| m.duration);
+        let d = self.recording().map_or(0.0, |m| m.duration);
         if d > 0.0 { d } else { self.player().and_then(Player::duration).unwrap_or(0.0) }
     }
     /// Sends a command to the core and acts on its events.
@@ -317,27 +317,27 @@ impl App {
     fn handle(&mut self, events: Vec<Event>) {
         for e in events {
             match e {
-                Event::MeetingRecorded(id) => self.open(id),
-                Event::CaptureInterrupted { meeting, message } => {
+                Event::RecordingCaptured(id) => self.open(id),
+                Event::CaptureInterrupted { recording, message } => {
                     eprintln!("greffier: {message}");
                     self.register_marker_shortcut(false);
-                    self.open(meeting);
-                    self.toast = Some(Toast { text: "Enregistrement interrompu : ce qui a été capturé est gardé.".into(), meeting: Some(meeting), until: self.clock + 8.0, error: false });
+                    self.open(recording);
+                    self.toast = Some(Toast { text: "Enregistrement interrompu : ce qui a été capturé est gardé.".into(), recording: Some(recording), until: self.clock + 8.0, error: false });
                     self.show_window();
                 }
                 Event::DeletionProposed(id) => self.short_recordings.push(id),
-                Event::MeetingImported(id) => self.imported(id),
-                Event::TrimProposed { meeting, end } => self.trim_proposed(meeting, end),
+                Event::RecordingImported(id) => self.imported(id),
+                Event::TrimProposed { recording, end } => self.trim_proposed(recording, end),
                 Event::Trimmed(id) => self.trimmed(id),
-                Event::TrimFailed { meeting, message } => self.trim_failed(meeting, &message),
+                Event::TrimFailed { recording, message } => self.trim_failed(recording, &message),
                 Event::NoEndFound(id) => self.no_end_found(id, None),
-                Event::EndSearchFailed { meeting, message } => self.no_end_found(meeting, Some(&message)),
-                Event::SummaryReady { meeting, title } => {
-                    if self.page == Page::Meeting(meeting) {
-                        self.command(Command::MarkRead(meeting));
+                Event::EndSearchFailed { recording, message } => self.no_end_found(recording, Some(&message)),
+                Event::SummaryReady { recording, title } => {
+                    if self.page == Page::Recording(recording) {
+                        self.command(Command::MarkRead(recording));
                     }
-                    self.toast = Some(Toast { text: format!("Bilan prêt : {title}"), meeting: Some(meeting), until: self.clock + 6.0, error: false });
-                    self.notify_summary(meeting);
+                    self.toast = Some(Toast { text: format!("Bilan prêt : {title}"), recording: Some(recording), until: self.clock + 6.0, error: false });
+                    self.notify_summary(recording);
                 }
                 Event::StageDone { stage: Stage::Review, .. } if self.live => {
                     // The review may have added to the lexicon.
@@ -346,14 +346,14 @@ impl App {
                 }
                 Event::StageFailed { message, .. } | Event::WriteFailed { message, .. } => eprintln!("greffier: {message}"),
                 Event::ResourcesInstalled => {
-                    self.toast = Some(Toast { text: "Ressources installées : Greffier est prêt.".into(), meeting: None, until: self.clock + 6.0, error: false });
+                    self.toast = Some(Toast { text: "Ressources installées : Greffier est prêt.".into(), recording: None, until: self.clock + 6.0, error: false });
                 }
                 Event::InstallationFailed(message) => eprintln!("greffier: resource installation: {message}"),
-                Event::MeetingDisappeared(id) => self.forget(id),
-                Event::MeetingReviewed(id) if self.page == Page::Meeting(id) => {
+                Event::RecordingDisappeared(id) => self.forget(id),
+                Event::RecordingReread(id) if self.page == Page::Recording(id) => {
                     // The utterances and speakers may have changed.
                     self.picking = None;
-                    self.current = self.meeting().and_then(|m| m.utterance_at(self.pos));
+                    self.current = self.recording().and_then(|m| m.utterance_at(self.pos));
                     if self.video.is_none() {
                         self.load_video(id);
                     }
@@ -372,15 +372,15 @@ impl App {
             eprintln!("greffier: opening the lexicon: {e}");
         }
     }
-    pub fn open(&mut self, id: MeetingId) {
-        if self.page != Page::Meeting(id) {
-            self.page = Page::Meeting(id);
+    pub fn open(&mut self, id: RecordingId) {
+        if self.page != Page::Recording(id) {
+            self.page = Page::Recording(id);
             self.redo_menu = false;
             self.pos = 0.0;
             self.playing = false;
             self.current = None;
             self.followed = None;
-            // `timeline_drawn` stays as drawn: a zoomed view giving way to the new meeting's whole
+            // `timeline_drawn` stays as drawn: a zoomed view giving way to the new recording's whole
             // one is a view move, so the timeline lands at once rather than morphing.
             self.timeline = Viewport::FULL;
             self.scrubbing = false;
@@ -392,19 +392,19 @@ impl App {
             self.fullscreen = false;
             self.load_video(id);
         }
-        if self.core.meeting(id).is_some_and(|m| m.is_new) {
+        if self.core.recording(id).is_some_and(|m| m.is_new) {
             self.command(Command::MarkRead(id));
         }
     }
     /// The macOS « Bilan prêt » notification, when the app is not in front (otherwise it already
-    /// has its toast). A click opens the meeting (`open_folder_named`), found by its folder: the
+    /// has its toast). A click opens the recording (`open_folder_named`), found by its folder: the
     /// id does not survive an app restart. Only the installed app can post.
-    fn notify_summary(&self, id: MeetingId) {
-        let Some(m) = self.core.meeting(id) else { return };
-        self.notify(rune_notify::Notification::new(format!("summary:{}", m.folder_name), "Bilan prêt").body(meeting::display_title(m, true)).info("folder", m.folder_name.clone()));
+    fn notify_summary(&self, id: RecordingId) {
+        let Some(m) = self.core.recording(id) else { return };
+        self.notify(rune_notify::Notification::new(format!("summary:{}", m.folder_name), "Bilan prêt").body(recording::display_title(m, true)).info("folder", m.folder_name.clone()));
     }
     /// Posts `notification` when Greffier is not in front: its window would show it already.
-    /// Clicked, a notification carrying a `folder` opens that meeting.
+    /// Clicked, a notification carrying a `folder` opens that recording.
     pub(crate) fn notify(&self, notification: rune_notify::Notification) {
         if let Some(n) = &self.notifications
             && !n.app_focused()
@@ -412,21 +412,21 @@ impl App {
             n.post(&notification);
         }
     }
-    /// Opens the meeting whose folder has this name (click on a notification).
+    /// Opens the recording whose folder has this name (click on a notification).
     pub fn open_folder_named(&mut self, name: &str) {
-        if let Some(id) = self.core.meetings().iter().find(|r| r.folder_name == name).map(|r| r.id) {
+        if let Some(id) = self.core.recordings().iter().find(|r| r.folder_name == name).map(|r| r.id) {
             self.open(id);
         }
     }
-    pub fn open_at(&mut self, id: MeetingId, t: f64) {
+    pub fn open_at(&mut self, id: RecordingId, t: f64) {
         self.open(id);
         self.seek(t);
     }
-    /// Opens the meeting's media, sound on, if there is one. A media without a picture
+    /// Opens the recording's media, sound on, if there is one. A media without a picture
     /// (an imported `.wav`, `.mp3`, `.m4a`…) plays as audio: the video player would fail on it.
-    fn load_video(&mut self, id: MeetingId) {
+    fn load_video(&mut self, id: RecordingId) {
         self.video = None;
-        let Some(m) = self.core.meeting(id) else { return };
+        let Some(m) = self.core.recording(id) else { return };
         if !m.files.contains(&Role::Media) {
             return;
         }
@@ -445,7 +445,7 @@ impl App {
         if let Some(p) = self.player() {
             p.seek(self.pos);
         }
-        self.current = self.meeting().and_then(|m| m.utterance_at(self.pos));
+        self.current = self.recording().and_then(|m| m.utterance_at(self.pos));
         self.reveal_on_timeline(self.pos);
     }
     pub fn seek_and_play(&mut self, t: f64) {
@@ -465,7 +465,7 @@ impl App {
         // A video the player cannot open ignores `play`: say why rather than flicker.
         if let Some(PlayerState::Failed(e)) = self.player().map(Player::state) {
             eprintln!("greffier: video: {e}");
-            self.toast = Some(Toast { text: "Impossible de lire l'enregistrement de cette réunion.".into(), meeting: None, until: self.clock + 8.0, error: true });
+            self.toast = Some(Toast { text: "Impossible de lire le média de cet enregistrement.".into(), recording: None, until: self.clock + 8.0, error: true });
             return;
         }
         if let Some(p) = self.player() {
@@ -483,7 +483,7 @@ impl App {
         self.playing = false;
     }
     pub fn toggle_play(&mut self) {
-        if !self.meeting().is_some_and(meeting::playable) {
+        if !self.recording().is_some_and(recording::playable) {
             return;
         }
         if self.playing {
@@ -498,18 +498,18 @@ impl App {
             p.set_rate(SPEEDS[i] as f32);
         }
     }
-    /// Reads the meetings of a meetings folder and remembers it for later launches.
+    /// Reads the recordings of a recordings folder and remembers it for later launches.
     pub fn use_folder(&mut self, dir: PathBuf) {
         if self.core.busy() {
             self.folder_error = Some("Impossible de changer de dossier pendant un enregistrement ou un traitement.".into());
             return;
         }
-        if let Err(e) = settings::choose_meetings_folder(&dir) {
+        if let Err(e) = settings::choose_recordings_folder(&dir) {
             self.folder_error = Some(e);
             return;
         }
         let settings = self.core.settings().clone();
-        // The player belongs to the previous folder's meeting: it must not follow a meeting of
+        // The player belongs to the previous folder's recording: it must not follow a recording of
         // the new folder that has the same id.
         self.video = None;
         self.playing = false;
@@ -522,14 +522,14 @@ impl App {
         self.folder_error = None;
         if self.page == Page::Welcome && resources_missing(&self.core) {
             self.page = Page::Installation;
-        } else if matches!(self.page, Page::Welcome | Page::Meeting(_)) {
+        } else if matches!(self.page, Page::Welcome | Page::Recording(_)) {
             self.page = Page::Overview;
         }
     }
-    /// The macOS folder picker, to choose the meetings folder.
+    /// The macOS folder picker, to choose the recordings folder.
     pub fn pick_folder(&mut self, tx: &mut Tx) {
         let directory = self.folder.clone().or_else(|| settings::suggested_folder().parent().map(Path::to_path_buf));
-        let options = FileDialogOptions { title: "Dossier de réunions".into(), directory, ..Default::default() };
+        let options = FileDialogOptions { title: "Dossier d'enregistrements".into(), directory, ..Default::default() };
         tx.open_folder(options, |s: &mut App, answer, _| match answer {
             Ok(Some(dir)) => s.use_folder(dir),
             Ok(None) => {}
@@ -581,10 +581,10 @@ impl App {
     /// A quit refused during a capture ([`presence::quit_allowed`]): says why, in the window if
     /// it shows (⌘Q).
     pub fn quit_refused(&mut self) {
-        self.toast = Some(Toast { text: "Arrête l'enregistrement avant de quitter Greffier.".into(), meeting: None, until: self.clock + 5.0, error: true });
+        self.toast = Some(Toast { text: "Arrête l'enregistrement avant de quitter Greffier.".into(), recording: None, until: self.clock + 5.0, error: true });
     }
     /// Greffier quits ([`presence::quit_allowed`] let it: no capture, or the session ends): the
-    /// socket goes, and a capture still running stops, so that its meeting is kept whole.
+    /// socket goes, and a capture still running stops, so that its recording is kept whole.
     pub fn quitting(&mut self) {
         self.listener = None;
         if self.recorded() {
@@ -654,23 +654,23 @@ impl App {
         }
     }
     /// What follows the core's state, after each command and each step of its time: the menu
-    /// bar icon, the keep-awake assertion and the open meeting's player.
+    /// bar icon, the keep-awake assertion and the open recording's player.
     fn follow_core(&mut self) {
         self.capturing_now.store(self.recorded(), Ordering::Release);
         self.show_menu_bar();
         self.keep_awake();
         self.follow_media();
     }
-    /// The open meeting's player follows its media when the meeting's folder is renamed
+    /// The open recording's player follows its media when the recording's folder is renamed
     /// (its title, from the summary or by hand, #42): the player opens its file by path when it
     /// needs it, so left on the old path it fails at the next « Lire ». Checked without touching
-    /// the disk: the media is always in the meeting's folder. Playback picks up where it was,
+    /// the disk: the media is always in the recording's folder. Playback picks up where it was,
     /// playing or paused; after the end, from the beginning, as an ended player's next « Lire »
     /// does (put at the end without having ended, the new player would end again at once).
     fn follow_media(&mut self) {
-        let Page::Meeting(id) = self.page else { return };
+        let Page::Recording(id) = self.page else { return };
         let Some(player) = self.player() else { return };
-        let Some(folder) = self.core.meeting_folder(id) else { return };
+        let Some(folder) = self.core.recording_folder(id) else { return };
         if matches!(player.source(), MediaSource::File(file) if file.parent() == Some(folder.as_path())) {
             return;
         }
@@ -710,9 +710,9 @@ impl App {
         }
     }
     /// What the menu bar icon and the application menu show: the capture, or none; and the
-    /// meetings whose proposed end waits for an answer.
+    /// recordings whose proposed end waits for an answer.
     pub fn menu_bar_state(&self) -> greffier_menubar::State {
-        let waiting = self.core.meetings().iter().filter(|m| matches!(self.core.trim(m.id), Some(greffier_core::trim::TrimState::Proposed { .. }))).count();
+        let waiting = self.core.recordings().iter().filter(|m| matches!(self.core.trim(m.id), Some(greffier_core::trim::TrimState::Proposed { .. }))).count();
         match self.core.capture() {
             Some(r) => greffier_menubar::State::Capturing { duration: r.duration, waiting },
             None => greffier_menubar::State::Ready { possible: !self.needs_folder, waiting },
@@ -817,14 +817,14 @@ impl App {
             eprintln!("greffier: settings: {e}");
         }
     }
-    pub fn process(&mut self, id: MeetingId) {
+    pub fn process(&mut self, id: RecordingId) {
         self.command(Command::Process(id));
     }
     /// The short recording the question is about: the oldest one not answered yet.
-    pub fn short_recording(&self) -> Option<MeetingId> {
+    pub fn short_recording(&self) -> Option<RecordingId> {
         self.short_recordings.first().copied()
     }
-    /// Answers « Garder » to the short recording question: the meeting is kept, and processed if
+    /// Answers « Garder » to the short recording question: the recording is kept, and processed if
     /// processing starts at stop. The question moves on to the next short recording, if any.
     pub fn keep_short_recording(&mut self) {
         if let Some(id) = self.short_recording() {
@@ -832,21 +832,21 @@ impl App {
             self.command(Command::KeepShortRecording(id));
         }
     }
-    pub fn stop_processing(&mut self, id: MeetingId) {
+    pub fn stop_processing(&mut self, id: RecordingId) {
         self.command(Command::StopProcessing(id));
     }
-    /// Moves the meeting to the trash (after confirmation); if the trash refuses, it stays and a
+    /// Moves the recording to the trash (after confirmation); if the trash refuses, it stays and a
     /// toast says why.
-    pub fn delete(&mut self, id: MeetingId) {
+    pub fn delete(&mut self, id: RecordingId) {
         self.confirm_delete = None;
         match self.try_command(Command::Delete(id)) {
             Ok(()) => self.forget(id),
-            Err(rejection) => self.toast = Some(Toast { text: format!("Suppression impossible : {rejection}"), meeting: Some(id), until: self.clock + 8.0, error: true }),
+            Err(rejection) => self.toast = Some(Toast { text: format!("Suppression impossible : {rejection}"), recording: Some(id), until: self.clock + 8.0, error: true }),
         }
     }
-    /// Shows the meeting's folder in the Finder (not live: does nothing).
-    pub fn reveal(&mut self, id: MeetingId) {
-        let Some(folder) = self.core.meeting_folder(id) else { return };
+    /// Shows the recording's folder in the Finder (not live: does nothing).
+    pub fn reveal(&mut self, id: RecordingId) {
+        let Some(folder) = self.core.recording_folder(id) else { return };
         if !self.live {
             return;
         }
@@ -855,20 +855,20 @@ impl App {
         }
     }
     /// Copies the summary, as written (Markdown), to the clipboard.
-    pub fn copy_summary(&mut self, id: MeetingId, tx: &mut Tx) {
-        let Some(m) = self.core.meeting(id) else { return };
+    pub fn copy_summary(&mut self, id: RecordingId, tx: &mut Tx) {
+        let Some(m) = self.core.recording(id) else { return };
         if m.summary.trim().is_empty() {
             return;
         }
         tx.copy(m.summary.clone());
-        self.toast = Some(Toast { text: "Bilan copié en Markdown.".into(), meeting: Some(id), until: self.clock + 4.0, error: false });
+        self.toast = Some(Toast { text: "Bilan copié en Markdown.".into(), recording: Some(id), until: self.clock + 4.0, error: false });
     }
-    /// The meeting no longer exists (deleted in or outside the app): leave its page.
-    fn forget(&mut self, id: MeetingId) {
+    /// The recording no longer exists (deleted in or outside the app): leave its page.
+    fn forget(&mut self, id: RecordingId) {
         if self.video.as_ref().is_some_and(|(v, _)| *v == id) {
             self.video = None;
         }
-        if self.page == Page::Meeting(id) {
+        if self.page == Page::Recording(id) {
             self.page = Page::Overview;
             self.playing = false;
         }
@@ -878,23 +878,23 @@ impl App {
         if self.confirm_delete == Some(id) {
             self.confirm_delete = None;
         }
-        if self.rename.as_ref().is_some_and(|r| r.meeting == id) {
+        if self.rename.as_ref().is_some_and(|r| r.recording == id) {
             self.rename = None;
         }
-        if self.redo_transcription.as_ref().is_some_and(|r| r.meeting == id) {
+        if self.redo_transcription.as_ref().is_some_and(|r| r.recording == id) {
             self.redo_transcription = None;
         }
         self.short_recordings.retain(|r| *r != id);
         self.process_imported.retain(|r| *r != id);
         self.moved_trim_ends.remove(&id);
     }
-    /// Watches the chosen meetings folder, once the UI is ready to be woken.
+    /// Watches the chosen recordings folder, once the UI is ready to be woken.
     fn watch_folder(&mut self) {
         self.watch = None;
         let (Some(dir), Some(waker)) = (&self.folder, &self.waker) else { return };
         match watch::FolderWatch::new(dir, waker.clone()) {
             Ok(w) => self.watch = Some(w),
-            Err(e) => eprintln!("greffier: cannot watch the meetings folder ({e})"),
+            Err(e) => eprintln!("greffier: cannot watch the recordings folder ({e})"),
         }
     }
     pub fn add_marker(&mut self) {
@@ -945,22 +945,22 @@ impl App {
         }
     }
     pub fn toggle_fullscreen(&mut self, tx: &mut Tx) {
-        self.fullscreen = !self.fullscreen && self.meeting().is_some_and(meeting::playable);
+        self.fullscreen = !self.fullscreen && self.recording().is_some_and(recording::playable);
         tx.toggle_full_screen();
     }
-    /// Shows a tab of the meeting's page. Focus leaves the control that had it (a field of the
+    /// Shows a tab of the recording's page. Focus leaves the control that had it (a field of the
     /// tab that goes away, the tab strip): the page's keys, Space and those of the tab, act at once.
     pub fn show_tab(&mut self, tab: Tab, tx: &mut Tx) {
         self.tab = tab;
         tx.blur();
     }
-    /// Opens a meeting from the sidebar. A click leaves nothing focused, so Space plays at once.
+    /// Opens a recording from the sidebar. A click leaves nothing focused, so Space plays at once.
     /// The arrow keys keep focus on the list, to go on through it; Space or Return on the open
-    /// meeting's row then play or pause, as Space does on the page.
-    pub fn open_from_sidebar(&mut self, id: MeetingId, tx: &mut Tx) {
+    /// recording's row then play or pause, as Space does on the page.
+    pub fn open_from_sidebar(&mut self, id: RecordingId, tx: &mut Tx) {
         if !tx.by_keys() {
             self.open(id);
-        } else if self.page == Page::Meeting(id) {
+        } else if self.page == Page::Recording(id) {
             self.toggle_play();
         } else {
             self.open(id);
@@ -974,7 +974,7 @@ impl App {
     }
 }
 
-/// The prototype's meetings folder: a temporary directory of this process, empty.
+/// The prototype's recordings folder: a temporary directory of this process, empty.
 fn prototype_folder() -> std::path::PathBuf {
     process_temp("greffier-prototype")
 }
@@ -999,13 +999,13 @@ fn process_temp(name: &str) -> std::path::PathBuf {
 
 /// The prototype's core: fake data, temporary folder.
 fn prototype() -> Greffier {
-    Greffier::with_meetings(prototype_folder(), demo::adapters(), demo::meetings())
+    Greffier::with_recordings(prototype_folder(), demo::adapters(), demo::recordings())
 }
 
-/// The window's core on a meetings folder, with the real resources, whose checks it starts right
+/// The window's core on a recordings folder, with the real resources, whose checks it starts right
 /// away, and the lexicon and search cache from the app folder.
-fn real_core(folder: &Path, meetings: bool) -> Greffier {
-    let mut core = if meetings { Greffier::launch(folder, settings::adapters()) } else { Greffier::with_meetings(folder, settings::adapters(), vec![]) };
+fn real_core(folder: &Path, recordings: bool) -> Greffier {
+    let mut core = if recordings { Greffier::launch(folder, settings::adapters()) } else { Greffier::with_recordings(folder, settings::adapters(), vec![]) };
     let lexicon = settings::lexicon_path();
     let search_cache = Some(settings::search_cache());
     for c in [Command::ChangeSettings(greffier_core::Settings { lexicon, search_cache, ..core.settings().clone() }), Command::CheckResources] {
@@ -1023,7 +1023,7 @@ fn resources_missing(core: &Greffier) -> bool {
 
 fn init() -> App {
     // Headless (scenes, snapshots), the app starts from the fake data: deterministic rendering,
-    // and never a write to the real meetings folder or to the app folder.
+    // and never a write to the real recordings folder or to the app folder.
     let live = !rune::is_headless();
     if live {
         // Run from the repository's `target/`: the worktree's sandbox, never the user's data.
@@ -1033,7 +1033,7 @@ fn init() -> App {
             Err(e) => eprintln!("greffier: sandbox: {e}"),
         }
     }
-    let folder = if live { settings::meetings_folder() } else { None };
+    let folder = if live { settings::recordings_folder() } else { None };
     let (mut core, page) = match &folder {
         _ if !live => (prototype(), Page::Overview),
         Some(dir) => {
@@ -1175,7 +1175,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         s.follow_shortcut_capture();
         changed = true;
     }
-    // The video only plays on its meeting's page.
+    // The video only plays on its recording's page.
     if s.video.is_some() && s.player().is_none() {
         s.video = None;
         s.playing = false;
@@ -1191,7 +1191,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         if playing {
             active = true;
         }
-        s.current = s.meeting().and_then(|m| m.utterance_at(s.pos));
+        s.current = s.recording().and_then(|m| m.utterance_at(s.pos));
     } else if s.playing {
         active = true;
         changed = true;
@@ -1201,7 +1201,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         if s.pos >= dur {
             s.playing = false;
         }
-        s.current = s.meeting().and_then(|m| m.utterance_at(s.pos));
+        s.current = s.recording().and_then(|m| m.utterance_at(s.pos));
     }
     // The timeline pages along with playback when the playhead leaves its view (it lands at
     // once, as any move of the view does: `timeline::view`).
@@ -1271,7 +1271,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
         // Read again as soon as the settings show again.
         s.login_shown = None;
     }
-    // A file changed in the meetings folder: the core rereads what changed outside the app.
+    // A file changed in the recordings folder: the core rereads what changed outside the app.
     if s.watch.as_ref().is_some_and(watch::FolderWatch::has_changed) {
         let events = s.core.rescan_folder();
         changed |= !events.is_empty();
@@ -1334,8 +1334,8 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.toggle_capture();
         return true;
     }
-    // ⌘⌫: delete the open meeting (after confirmation).
-    if ev.mods.cmd && ev.key == Key::Backspace && let Page::Meeting(id) = s.page {
+    // ⌘⌫: delete the open recording (after confirmation).
+    if ev.mods.cmd && ev.key == Key::Backspace && let Page::Recording(id) = s.page {
         s.confirm_delete = Some(id);
         return true;
     }
@@ -1344,21 +1344,21 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     for (i, c) in ['1', '2', '3', '4', '5'].into_iter().enumerate() {
-        if ev.is_command(c) && s.meeting().is_some() {
+        if ev.is_command(c) && s.recording().is_some() {
             s.show_tab(TABS[i], tx);
             return true;
         }
     }
-    // ⌘0: the timeline shows the whole meeting again. The physical key too, for a layout (French
+    // ⌘0: the timeline shows the whole recording again. The physical key too, for a layout (French
     // AZERTY) where 0 is shifted. Plain ⌘ only: not with ⌥, ⇧ (⇧⌘0 on AZERTY types 0) or ⌃,
     // which on macOS comes with ⌘ (elsewhere, Ctrl is the ⌘ key).
     let plain = ev.mods.cmd && !ev.mods.alt && !ev.mods.shift && !(ev.mods.ctrl && ev.mods.logo);
-    if plain && (ev.is_command('0') || tx.physical_key() == Some(rune::PhysicalKeyCode::Digit0)) && s.meeting().is_some() {
+    if plain && (ev.is_command('0') || tx.physical_key() == Some(rune::PhysicalKeyCode::Digit0)) && s.recording().is_some() {
         s.reset_timeline();
         tx.instant();
         return true;
     }
-    if s.meeting().is_none() || ev.mods.cmd || s.text_field_open() {
+    if s.recording().is_none() || ev.mods.cmd || s.text_field_open() {
         return false;
     }
     if s.tab == Tab::Doubts && check::on_key(s, ev, tx) {
@@ -1391,8 +1391,8 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         Page::Capture => pages::capture(s, &k),
         Page::Settings => pages::settings(s, &k),
         Page::Installation => pages::installation(s, &k),
-        Page::Meeting(_) => match s.meeting() {
-            Some(m) => meeting::page(s, m, &k, cx, &mut layer),
+        Page::Recording(_) => match s.recording() {
+            Some(m) => recording::page(s, m, &k, cx, &mut layer),
             None => pages::overview(s, &k),
         },
     };
@@ -1410,7 +1410,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .pane_motion(PaneMotion::new().spring(Spring::new(0.3, 0.0)))
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
-    meeting::fullscreen(s, &k, cx, &mut layer);
+    recording::fullscreen(s, &k, cx, &mut layer);
     overlays::search(s, &k, &mut layer);
     overlays::confirm_delete(s, &k, &mut layer);
     overlays::short_recording(s, &k, &mut layer);
@@ -1438,7 +1438,7 @@ fn scene_doubts(s: &mut App) {
 fn scene_doubt_fix(s: &mut App) {
     scene_doubts(s);
     s.resolve_doubt(0, greffier_core::Resolution::AcceptHypothesis);
-    if let Some(i) = s.meeting().and_then(|m| check::selected(s, m)) {
+    if let Some(i) = s.recording().and_then(|m| check::selected(s, m)) {
         s.start_correction(check::Target::Passage(i));
     }
 }
@@ -1461,7 +1461,7 @@ fn scene_people_naming(s: &mut App) {
 /// Speakers: SPEAKER_02 merged into Jérôme, merging Pablo open.
 fn scene_people_merged(s: &mut App) {
     scene_people(s);
-    s.command(Command::MergeSpeakers { meeting: 2, speaker: 2, into: 0 });
+    s.command(Command::MergeSpeakers { recording: 2, speaker: 2, into: 0 });
     s.start_merging(4);
 }
 fn scene_info(s: &mut App) {
@@ -1485,7 +1485,7 @@ fn scene_record_ready(s: &mut App) {
 /// When a 12 s capture stops (real-time capture): offered for deletion.
 fn scene_short_recording(s: &mut App) {
     let adapters = greffier_core::adapters::Adapters { capture: Box::new(greffier_core::fake::FakeCapture::new(1.0, 0.0)), ..demo::adapters() };
-    s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
+    s.core = Greffier::with_recordings(prototype_folder(), adapters, demo::recordings());
     s.start_capture();
     s.core.advance(12.0);
     s.stop_capture();
@@ -1499,7 +1499,7 @@ fn scene_short_recordings(s: &mut App) {
     s.stop_capture();
     s.keep_short_recording();
 }
-/// The meeting to process, transcribed, 40 % into the review.
+/// The recording to process, transcribed, 40 % into the review.
 fn scene_processing(s: &mut App) {
     s.open(1);
     s.process(1);
@@ -1507,20 +1507,20 @@ fn scene_processing(s: &mut App) {
     s.core.advance(demo::simulated_duration(Stage::Transcription));
     s.core.advance(0.4 * demo::simulated_duration(Stage::Review));
 }
-/// The queue: today's meeting in transcription, the release review waiting behind it.
+/// The queue: today's recording in transcription, the release review waiting behind it.
 fn scene_queue(s: &mut App) {
-    let second = s.core.meetings()[1].id;
+    let second = s.core.recordings()[1].id;
     s.process(1);
     s.core.advance(0.0);
     s.core.advance(0.5 * demo::simulated_duration(Stage::Transcription));
-    s.command(Command::Redo { meeting: second, stage: Stage::Summary });
+    s.command(Command::Redo { recording: second, stage: Stage::Summary });
     s.open(second);
 }
 /// Transcription failed: the message and « Réessayer cette étape ».
 fn scene_failed(s: &mut App) {
     let transcriber = greffier_core::fake::FakeTranscriber::new(1.0, |_| Err("Le média n'a pas de son.".into()));
     let adapters = greffier_core::adapters::Adapters { transcriber: Box::new(transcriber), ..demo::adapters() };
-    s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
+    s.core = Greffier::with_recordings(prototype_folder(), adapters, demo::recordings());
     s.open(1);
     s.process(1);
     s.core.advance(0.0);
@@ -1550,14 +1550,14 @@ fn scene_trim(s: &mut App) {
 /// The proposed end moved to 30 min with the timeline's handle.
 fn scene_trim_moved(s: &mut App) {
     scene_trim(s);
-    if let Page::Meeting(id) = s.page {
+    if let Page::Recording(id) = s.page {
         s.move_trim_end(id, 1800.0);
     }
 }
 /// The proposed end on a timeline zoomed in around it (⌘ + wheel), the playhead before it.
 fn scene_trim_zoomed(s: &mut App) {
     scene_trim(s);
-    if let Page::Meeting(id) = s.page
+    if let Page::Recording(id) = s.page
         && let Some(end) = s.trim_end(id)
     {
         let len = s.timeline_length();
@@ -1565,12 +1565,12 @@ fn scene_trim_zoomed(s: &mut App) {
         s.zoom_timeline(8.0, s.timeline.x(end, len, w), w);
     }
 }
-/// « Recadrer… » on a meeting whose call goes on to the end: no end found, placed by hand at
+/// « Recadrer… » on a recording whose call goes on to the end: no end found, placed by hand at
 /// 1:02:13 of a 1 h 30 media.
 fn scene_trim_by_hand(s: &mut App) {
     let audio = greffier_core::fake::FakeAudioLevels::new(1.5, |r| Ok(Some(demo::mac_audio_levels(r.duration, r.duration))));
     let adapters = greffier_core::adapters::Adapters { audio_levels: Box::new(audio), ..demo::adapters() };
-    s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
+    s.core = Greffier::with_recordings(prototype_folder(), adapters, demo::recordings());
     let mut settings = s.core.settings().clone();
     settings.process_on_stop = false;
     s.command(Command::ChangeSettings(settings));
@@ -1578,7 +1578,7 @@ fn scene_trim_by_hand(s: &mut App) {
     s.core.advance(5400.0 / demo::CAPTURE_SPEED);
     s.stop_capture();
     s.core.advance(2.0);
-    if let Page::Meeting(id) = s.page {
+    if let Page::Recording(id) = s.page {
         s.find_trim_end(id);
         s.core.advance(2.0);
         s.move_trim_end(id, greffier_core::hms(1, 2, 13));
@@ -1590,7 +1590,7 @@ fn scene_unprocessed(s: &mut App) {
 fn scene_settings(s: &mut App) {
     s.page = Page::Settings;
 }
-/// The « Changer le titre » window on the open meeting.
+/// The « Changer le titre » window on the open recording.
 fn scene_rename(s: &mut App) {
     scene_meeting(s);
     s.start_rename(2);
@@ -1604,26 +1604,26 @@ fn scene_context(s: &mut App) {
 /// First launch: a download, an installation, a wrong sha256, `claude` missing.
 fn scene_installation(s: &mut App) {
     let adapters = greffier_core::adapters::Adapters { resources: Box::new(FakeResources::fixed(demo::installing_resources())), ..demo::adapters() };
-    s.core = Greffier::with_meetings(prototype_folder(), adapters, demo::meetings());
+    s.core = Greffier::with_recordings(prototype_folder(), adapters, demo::recordings());
     s.page = Page::Installation;
 }
-/// The bounded sidebar on two years of meetings: pinned, to review, the window, « Plus tôt »
+/// The bounded sidebar on two years of recordings: pinned, to review, the window, « Plus tôt »
 /// collapsed (issue #84).
 fn scene_sidebar(s: &mut App) {
-    let mut meetings = demo::meetings();
+    let mut recordings = demo::recordings();
     // The workshop of this week is pinned too.
-    if let Some(m) = meetings.iter_mut().find(|m| m.title.starts_with("Atelier")) {
+    if let Some(m) = recordings.iter_mut().find(|m| m.title.starts_with("Atelier")) {
         m.pinned = true;
     }
-    meetings.extend(demo::history());
-    s.core = Greffier::with_meetings(prototype_folder(), demo::adapters(), meetings);
+    recordings.extend(demo::history());
+    s.core = Greffier::with_recordings(prototype_folder(), demo::adapters(), recordings);
 }
 /// [`scene_sidebar`] with « À revoir » and the window collapsed: their most urgent status in
-/// place of their count, the open meeting still under « Semaine dernière »; « Plus tôt » expanded
+/// place of their count, the open recording still under « Semaine dernière »; « Plus tôt » expanded
 /// on its months, then « Mois précédents… ».
 fn scene_sidebar_collapsed(s: &mut App) {
     scene_sidebar(s);
-    let open = s.core.meetings().iter().find(|m| m.title.starts_with("Daily : bandeau KPI") && m.start.month == 11 && m.start.year == 2026).map(|m| m.id);
+    let open = s.core.recordings().iter().find(|m| m.title.starts_with("Daily : bandeau KPI") && m.start.month == 11 && m.start.year == 2026).map(|m| m.id);
     if let Some(id) = open {
         s.open(id);
     }
@@ -1649,17 +1649,17 @@ fn scene_delete(s: &mut App) {
     s.confirm_delete = Some(2);
 }
 fn scene_welcome(s: &mut App) {
-    s.core = Greffier::with_meetings(prototype_folder(), demo::adapters(), vec![]);
+    s.core = Greffier::with_recordings(prototype_folder(), demo::adapters(), vec![]);
     s.page = Page::Welcome;
     s.needs_folder = true;
 }
-/// The core tests' sample meetings (a copy), the complete meeting open at 0:00:05.
+/// The core tests' sample recordings (a copy), the complete recording open at 0:00:05.
 fn scene_folder(s: &mut App) {
     let dir = prototype_folder();
-    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder"), &dir);
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder"), &dir);
     s.core = Greffier::open(&dir, demo::adapters());
     s.folder = Some(dir);
-    if let Some(id) = s.core.meetings().first().map(|m| m.id) {
+    if let Some(id) = s.core.recordings().first().map(|m| m.id) {
         s.open_at(id, 5.0);
     }
 }
@@ -1674,19 +1674,19 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
-/// The sample meetings: the one that only has its media.
+/// The sample recordings: the one that only has its media.
 fn scene_video_only(s: &mut App) {
     scene_folder(s);
-    if let Some(id) = s.core.meetings().get(1).map(|m| m.id) {
+    if let Some(id) = s.core.recordings().get(1).map(|m| m.id) {
         s.open(id);
     }
 }
 
-/// The import window on a sample meeting's video and transcription.
+/// The import window on a sample recording's video and transcription.
 fn scene_import(s: &mut App) {
     scene_folder(s);
     s.page = Page::Overview;
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder/2026-11-18 09h15 - Réunion");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder/2026-11-18 09h15 - Réunion");
     let dir = process_temp("greffier-prototype-import");
     let _ = std::fs::create_dir_all(&dir);
     let media = dir.join("Point banc de test.mp4");
@@ -1792,14 +1792,14 @@ pub fn app(launch: Launch) -> rune::App<App> {
     // `--background` is ours: Rune gets the other arguments.
     let rune_args = std::env::args().skip(1).filter(|a| a != "--background");
     let idle_quit = idle_quit_delay();
-    // The timeline's whole meeting again, where ⌘0 shows. `on_key` sees ⌘0 first (on any
-    // keyboard layout): on a meeting page it takes it and the item stays out of it, so it runs
+    // The timeline's whole recording again, where ⌘0 shows. `on_key` sees ⌘0 first (on any
+    // keyboard layout): on a recording page it takes it and the item stays out of it, so it runs
     // once; elsewhere the item runs, and there is no timeline to change.
-    let whole = rune::MenuItem::new("Afficher toute la réunion", |s: &mut App, tx: &mut rune::Tx| {
+    let whole = rune::MenuItem::new("Afficher tout l'enregistrement", |s: &mut App, tx: &mut rune::Tx| {
         s.reset_timeline();
         tx.instant();
     })
-    .id("whole-meeting")
+    .id("whole-recording")
     .menu("Présentation")
     .key_equivalent("cmd+0".parse().expect("shortcut"))
     .keys_first();
@@ -1849,7 +1849,7 @@ pub fn app(launch: Launch) -> rune::App<App> {
             // Once winit's and Rune's menus are in place (the first update runs after the
             // window started).
             s.install_app_menu();
-            // A click on « Bilan prêt » opens the meeting, even if the window was closed.
+            // A click on « Bilan prêt » opens the recording, even if the window was closed.
             // `show_window` (`h.open()`) shows the window, restores it only if minimized and
             // activates the app. Not `rune_notify::bring_to_front()`: it deminiaturizes a window
             // that is not minimized, and AppKit then throws an exception that aborts the app

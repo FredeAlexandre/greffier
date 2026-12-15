@@ -1,4 +1,4 @@
-//! The other pages: first launch (meetings folder, resources), overview, capture, settings,
+//! The other pages: first launch (recordings folder, resources), overview, capture, settings,
 //! and the notification toast.
 
 use rune::{El, ScrollSpec, col, el, row, text};
@@ -32,7 +32,7 @@ fn page(key: &str, title: &str, subtitle: &str, k: &Kit, body: El) -> El {
 
 pub fn with_toast(s: &App, k: &Kit, main: El) -> El {
     let Some(t) = &s.toast else { return col().w_full().h_full().min_h(0.0).child(main) };
-    let id = t.meeting;
+    let id = t.recording;
     // A failure reads as one: the danger colors and an alert, not a green tick.
     let (colors, icon) = if t.error { (&k.c.danger, &ui::ALERT) } else { (&k.c.success, &ui::CHECK) };
     let banner = row()
@@ -46,7 +46,7 @@ pub fn with_toast(s: &App, k: &Kit, main: El) -> El {
         .child(glyph(icon, 14.0, colors.icon))
         .child(text(t.text.clone()).font(k.ty.ui_medium).color(colors.fg).grow(1.0).min_w(0.0).truncate())
         .child(
-            // With no meeting to open, the button only closes the banner.
+            // With no recording to open, the button only closes the banner.
             Button::new(if id.is_some() { "Ouvrir" } else { "Fermer" })
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
@@ -74,24 +74,24 @@ fn stat(k: &Kit, value: String, label: &str) -> El {
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_muted)
         .child(text(value).font(tnum(title_style(22.0))).color(k.c.text_base))
-        .child(text(label.to_owned()).font(k.ty.small).color(k.c.text_muted))
+        .child(text(label.to_owned()).font(k.ty.small).color(k.c.text_muted).wrap())
 }
 
-/// First launch: where to keep the meetings.
+/// First launch: where to keep the recordings.
 pub fn welcome(s: &App, k: &Kit) -> El {
     let proposed = settings::suggested_folder();
     let mut body = card(k)
         .gap(14.0)
         .padding(24.0)
-        .child(heading(k, "Où ranger tes réunions ?"))
-        .child(muted(k, "Chaque réunion devient un dossier de fichiers lisibles hors de l'app : la fiche, le bilan, la transcription et l'enregistrement. Toi et tes agents IA pouvez les ouvrir directement."))
+        .child(heading(k, "Où ranger tes enregistrements ?"))
+        .child(muted(k, "Chaque enregistrement devient un dossier de fichiers lisibles hors de l'app : la fiche, le bilan, la transcription et le média. Toi et tes agents IA pouvez les ouvrir directement."))
         .child(row().gap(8.0).center_y().child(glyph(&ui::FOLDER, 14.0, k.c.icon_muted)).child(text(settings::display(&proposed)).font(k.ty.ui_medium).color(k.c.text_base)))
         .child(
             row().gap(8.0).pt(4.0)
                 .child(Button::new("Utiliser ce dossier").variant(ButtonVariant::Submit).on_press(move |s: &mut App| s.use_folder(proposed.clone())).build(k).key("use-proposed"))
                 .child(Button::new("Choisir un autre dossier…").icon(&ui::FOLDER).variant(ButtonVariant::Outline).on_press_tx(|s: &mut App, tx| s.pick_folder(tx)).build(k).key("pick-folder")),
         )
-        .child(muted(k, "Tu pourras le changer dans les réglages. Greffier n'écrit rien d'autre dans ce dossier que les dossiers des réunions."));
+        .child(muted(k, "Tu pourras le changer dans les réglages. Greffier n'écrit rien d'autre dans ce dossier que les dossiers des enregistrements."));
     if let Some(e) = &s.folder_error {
         body = body.child(text(e.clone()).font(k.ty.small).color(k.c.danger.fg).wrap());
     }
@@ -99,25 +99,25 @@ pub fn welcome(s: &App, k: &Kit) -> El {
 }
 
 pub fn overview(s: &App, k: &Kit) -> El {
-    let meetings = s.core.meetings();
-    let total: f64 = meetings.iter().map(|m| m.duration).sum();
-    let without_summary = meetings.iter().filter(|m| m.status != Status::Done).count();
-    let doubts: usize = meetings.iter().map(|m| m.pending_passages()).sum();
-    let since = match meetings.iter().map(|m| m.start).min() {
-        Some(d) => format!("réunions depuis le {:02}/{:02}", d.day, d.month),
-        None => "réunions".to_string(),
+    let recordings = s.core.recordings();
+    let total: f64 = recordings.iter().map(|m| m.duration).sum();
+    let without_summary = recordings.iter().filter(|m| m.status != Status::Done).count();
+    let doubts: usize = recordings.iter().map(|m| m.pending_passages()).sum();
+    let since = match recordings.iter().map(|m| m.start).min() {
+        Some(d) => format!("enregistrements depuis le {:02}/{:02}", d.day, d.month),
+        None => "enregistrements".to_string(),
     };
     let stats = row()
         .w_full()
         .gap(10.0)
-        .child(stat(k, format!("{}", meetings.len()), &since))
+        .child(stat(k, format!("{}", recordings.len()), &since))
         .child(stat(k, ui::dur(total), "enregistrées"))
         .child(stat(k, format!("{without_summary}"), "en attente de bilan"))
         .child(stat(k, format!("{doubts}"), "passages à vérifier"));
 
     // Time in meetings per day, over the last 12 days that have some.
     let mut days: Vec<(greffier_core::DateTime, f64)> = Vec::new();
-    for m in meetings {
+    for m in recordings {
         let day = greffier_core::DateTime { hour: 0, minute: 0, ..m.start };
         match days.iter_mut().find(|(d, _)| *d == day) {
             Some((_, mins)) => *mins += m.duration / 60.0,
@@ -129,7 +129,7 @@ pub fn overview(s: &App, k: &Kit) -> El {
     let max = days.iter().map(|(_, m)| *m).fold(1.0, f64::max);
     let mut chart = card(k).gap(7.0).child(heading(k, "Temps en réunion par jour"));
     if days.is_empty() {
-        chart = chart.child(muted(k, "Pas encore de réunion."));
+        chart = chart.child(muted(k, "Pas encore d'enregistrement."));
     }
     for (i, (d, mins)) in days.iter().enumerate() {
         chart = chart.child(
@@ -140,10 +140,10 @@ pub fn overview(s: &App, k: &Kit) -> El {
         );
     }
 
-    let mut recent = card(k).child(heading(k, "Dernières réunions"));
-    for m in meetings.iter().take(5) {
+    let mut recent = card(k).child(heading(k, "Derniers enregistrements"));
+    for m in recordings.iter().take(5) {
         let id = m.id;
-        let title = if m.status == Status::Done { crate::meeting::display_title(m, false) } else { format!("{} · {}", crate::meeting::display_title(m, false), ui::status(&m.status).to_lowercase()) };
+        let title = if m.status == Status::Done { crate::recording::display_title(m, false) } else { format!("{} · {}", crate::recording::display_title(m, false), ui::status(&m.status).to_lowercase()) };
         let summary = if !m.brief.is_empty() { m.brief.clone() } else if m.summary.is_empty() { "Pas encore de bilan.".into() } else { summary::brief(&m.summary).replace("**", "") };
         recent = recent.child(
             row().key(format!("rec{id}")).w_full().gap(12.0).center_y().px(8.0).py(8.0).radius(k.radius.md).hover(k.c.hover).cursor(rune::Cursor::Pointer)
@@ -156,7 +156,7 @@ pub fn overview(s: &App, k: &Kit) -> El {
         );
     }
 
-    page("overview", "Réunions", "Tout ce qui a été dit et décidé, enregistré sur ce Mac.", k, col().w_full().gap(16.0).child(stats).child(row().w_full().gap(16.0).items_start().flex_wrap().child(col().grow(3.0).min_w(420.0).child(recent)).child(col().grow(2.0).min_w(320.0).child(chart))))
+    page("overview", "Enregistrements", "Tout ce qui a été dit et décidé, enregistré sur ce Mac.", k, col().w_full().gap(16.0).child(stats).child(row().w_full().gap(16.0).items_start().flex_wrap().child(col().grow(3.0).min_w(420.0).child(recent)).child(col().grow(2.0).min_w(320.0).child(chart))))
 }
 
 /// A meter's bars: 5 pt wide, 3 pt apart.
@@ -281,7 +281,7 @@ pub fn capture(s: &App, k: &Kit) -> El {
             .child(Switch::new(s.core.settings().process_on_stop).label("Transcrire et faire le bilan à l'arrêt").on_toggle(|s: &mut App| s.toggle_auto_process()).build(k).key("process-on-stop"));
         let subtitle = if caps.is_empty() { "Un clic sur le bouton.".to_string() } else { format!("Un clic ou {}, de n'importe où.", caps.concat()) };
         let body = col().w_full().gap(16.0).child(start).child(row().w_full().gap(16.0).items_start().child(col().grow(1.0).min_w(0.0).child(sources)).child(col().grow(1.0).min_w(0.0).child(permissions(s, k))));
-        return page("recording", "Enregistrer", &subtitle, k, body);
+        return page("capture", "Enregistrer", &subtitle, k, body);
     };
     let phase = s.rec_phase;
     let pulse = 0.5 + 0.5 * (phase * 3.0).cos().abs() as f32;
@@ -313,7 +313,7 @@ pub fn capture(s: &App, k: &Kit) -> El {
 
     let mut markers = card(k).child(heading(k, "Repères"));
     if r.markers.is_empty() {
-        markers = markers.child(muted(k, "⌘M pendant la réunion pour marquer un moment important. Il apparaîtra sur la timeline."));
+        markers = markers.child(muted(k, "⌘M pendant l'enregistrement pour marquer un moment important. Il apparaîtra sur la timeline."));
     }
     for (i, t) in r.markers.iter().enumerate() {
         markers = markers.child(row().key(format!("rm{i}")).gap(8.0).center_y().child(glyph(&ui::FLAG, 13.0, k.c.text_accent)).child(text(format!("Repère {} · {}", i + 1, ui::ts(*t))).font(tnum(k.ty.small_medium)).color(k.c.text_base)));
@@ -336,7 +336,7 @@ pub fn capture(s: &App, k: &Kit) -> El {
         )
         .child(Switch::new(s.core.settings().process_on_stop).label("Transcrire et faire le bilan à l'arrêt").on_toggle(|s: &mut App| s.toggle_auto_process()).build(k).key("process-on-stop"));
 
-    page("recording", "Enregistrement", "La réunion arrive dans la liste à l'arrêt, avec son traitement.", k,
+    page("capture", "Enregistrement", "L'enregistrement arrive dans la liste à l'arrêt, avec son traitement.", k,
         col().w_full().gap(16.0).child(timer).child(row().w_full().gap(16.0).items_start().child(col().grow(1.0).min_w(0.0).child(setup)).child(col().grow(1.0).min_w(0.0).child(markers))))
 }
 
@@ -420,16 +420,16 @@ pub fn settings(s: &App, k: &Kit) -> El {
     };
     let busy = s.core.busy();
     let mut storage = card(k)
-        .child(heading(k, "Dossier de réunions"))
+        .child(heading(k, "Dossier d'enregistrements"))
         .child(
             row().w_full().gap(8.0).center_y()
                 .child(glyph(&ui::FOLDER, 14.0, k.c.icon_muted))
                 .child(text(folder).font(k.ty.ui).color(k.c.text_base).truncate_middle().grow(1.0).min_w(0.0))
                 .child(Button::new("Changer…").variant(ButtonVariant::Outline).control_size(ControlSize::Small).disabled(busy)
-                    .help(if busy { "Pas pendant un enregistrement ou un traitement" } else { "Choisir un autre dossier de réunions" })
+                    .help(if busy { "Pas pendant un enregistrement ou un traitement" } else { "Choisir un autre dossier d'enregistrements" })
                     .on_press_tx(|s: &mut App, tx| s.pick_folder(tx)).build(k).key("change-folder")),
         )
-        .child(muted(k, "Un dossier par réunion : la fiche, le bilan, la transcription (lisible et structurée) et l'enregistrement. Toi et tes agents IA pouvez les lire sans passer par l'app."));
+        .child(muted(k, "Un dossier par enregistrement : la fiche, le bilan, la transcription (lisible et structurée) et le média. Toi et tes agents IA pouvez les lire sans passer par l'app."));
     if let Some(e) = &s.folder_error {
         storage = storage.child(text(e.clone()).font(k.ty.small).color(k.c.danger.fg).wrap());
     }
@@ -455,7 +455,7 @@ pub fn settings(s: &App, k: &Kit) -> El {
                     .help("Ouvrir un dossier de plus à l'agent du bilan")
                     .on_press_tx(|s: &mut App, tx| s.pick_context_folder(tx)).build(k).key("add-context")),
         )
-        .child(muted(k, "L'agent du bilan démarre dans le dossier de réunions et peut y relire les bilans précédents. Les dossiers ajoutés ici (notes, projets, documents) lui sont ouverts en plus, pour comprendre un nom ou un projet."));
+        .child(muted(k, "L'agent du bilan démarre dans le dossier d'enregistrements et peut y relire les bilans précédents. Les dossiers ajoutés ici (notes, projets, documents) lui sont ouverts en plus, pour comprendre un nom ou un projet."));
     if folders.is_empty() {
         context = context.child(text("Aucun pour l'instant.").font(k.ty.small).color(k.c.text_faint));
     }
@@ -592,7 +592,7 @@ pub fn installation(s: &App, k: &Kit) -> El {
     page(
         "installation",
         "Bienvenue dans Greffier",
-        "Avant la première réunion, Greffier installe ses modèles et son environnement de calcul.",
+        "Avant le premier enregistrement, Greffier installe ses modèles et son environnement de calcul.",
         k,
         col().w_full().gap(16.0).child(list).child(actions).child(folder),
     )

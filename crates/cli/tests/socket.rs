@@ -22,7 +22,7 @@ fn echo_server(socket: &Path) -> server::Listener {
         for (request, reply) in rx {
             let response = match request {
                 Request::Hello => Response::Ok(Default::default()),
-                Request::Status { meeting } => Response::error(format!("status {meeting:?}")),
+                Request::Status { recording } => Response::error(format!("status {recording:?}")),
                 other => Response::error(format!("{other:?}")),
             };
             reply(response);
@@ -64,18 +64,18 @@ fn several_requests_on_one_connection() {
     let _l = echo_server(&socket);
     let mut c = Client::new(&socket);
     assert_eq!(c.ask(&Request::Hello), Response::Ok(Default::default()));
-    assert_eq!(c.ask(&Request::Status { meeting: Some("x".into()) }), Response::error("status Some(\"x\")"));
+    assert_eq!(c.ask(&Request::Status { recording: Some("x".into()) }), Response::error("status Some(\"x\")"));
     assert_eq!(c.ask(&Request::OpenWindow), Response::error("OpenWindow"));
 }
 
 #[test]
 fn the_wire_format_is_one_json_object_per_line() {
     assert_eq!(encode(&Request::Hello), "\"hello\"\n");
-    assert_eq!(encode(&Request::Status { meeting: None }), "{\"status\":{\"meeting\":null}}\n");
-    let rename = Request::Execute(greffier_cli::protocol::Action::Rename { meeting: "2026-11-20".into(), title: "Revue".into() });
-    assert_eq!(encode(&rename), "{\"execute\":{\"rename\":{\"meeting\":\"2026-11-20\",\"title\":\"Revue\"}}}\n");
-    let redo = Request::Execute(greffier_cli::protocol::Action::Redo { meeting: "x".into(), stage: greffier_cli::protocol::Stage::Review });
-    assert_eq!(encode(&redo), "{\"execute\":{\"redo\":{\"meeting\":\"x\",\"stage\":\"review\"}}}\n");
+    assert_eq!(encode(&Request::Status { recording: None }), "{\"status\":{\"recording\":null}}\n");
+    let rename = Request::Execute(greffier_cli::protocol::Action::Rename { recording: "2026-11-20".into(), title: "Revue".into() });
+    assert_eq!(encode(&rename), "{\"execute\":{\"rename\":{\"recording\":\"2026-11-20\",\"title\":\"Revue\"}}}\n");
+    let redo = Request::Execute(greffier_cli::protocol::Action::Redo { recording: "x".into(), stage: greffier_cli::protocol::Stage::Review });
+    assert_eq!(encode(&redo), "{\"execute\":{\"redo\":{\"recording\":\"x\",\"stage\":\"review\"}}}\n");
     assert_eq!(encode(&Response::error("non")), "{\"error\":{\"message\":\"non\"}}\n");
 }
 

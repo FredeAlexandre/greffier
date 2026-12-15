@@ -13,11 +13,11 @@
 pub mod login;
 pub mod presence;
 
-/// What the app tells the menu bar. `waiting` counts the meetings whose proposed end waits for
+/// What the app tells the menu bar. `waiting` counts the recordings whose proposed end waits for
 /// the user's answer in the window (Trim).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum State {
-    /// No capture. `possible` is false as long as a capture can't start (meetings folder not
+    /// No capture. `possible` is false as long as a capture can't start (recordings folder not
     /// chosen yet).
     Ready { possible: bool, waiting: usize },
     /// A capture has been running for `duration` seconds.
@@ -25,7 +25,7 @@ pub enum State {
 }
 
 impl State {
-    /// The meetings whose proposed end waits for the user's answer.
+    /// The recordings whose proposed end waits for the user's answer.
     pub fn waiting(self) -> usize {
         match self {
             State::Ready { waiting, .. } | State::Capturing { waiting, .. } => waiting,

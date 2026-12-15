@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::adapters::*;
-use crate::meeting::{Stage, Word, SpeakerTurn};
+use crate::recording::{Stage, Word, SpeakerTurn};
 use crate::resources::{ClaudeState, Tools, sha256};
 use crate::time::DateTime;
 
@@ -685,11 +685,11 @@ impl Mp4Muxer for FakeMp4Muxer {
 /// request.
 pub struct FakeAudioLevels {
     duration: f64,
-    produce: Producer<LevelsRequest, Option<MeetingLevels>>,
+    produce: Producer<LevelsRequest, Option<RecordingLevels>>,
 }
 
 impl FakeAudioLevels {
-    pub fn new(duration: f64, produce: impl FnMut(&LevelsRequest) -> Result<Option<MeetingLevels>, String> + 'static) -> FakeAudioLevels {
+    pub fn new(duration: f64, produce: impl FnMut(&LevelsRequest) -> Result<Option<RecordingLevels>, String> + 'static) -> FakeAudioLevels {
         FakeAudioLevels { duration, produce: Box::new(produce) }
     }
     /// Media without a Mac-audio track: never a proposal.
@@ -699,7 +699,7 @@ impl FakeAudioLevels {
 }
 
 impl AudioLevels for FakeAudioLevels {
-    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<MeetingLevels>> {
+    fn mac_audio_levels(&mut self, request: LevelsRequest) -> BoxedTask<Option<RecordingLevels>> {
         FakeTask::boxed(self.duration, (self.produce)(&request))
     }
 }

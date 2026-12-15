@@ -1,17 +1,17 @@
-//! Reading the meetings folder: each `YYYY-MM-DD HHhMM - Title` subfolder gives a meeting, with
+//! Reading the recordings folder: each `YYYY-MM-DD HHhMM - Title` subfolder gives a recording, with
 //! what it contains (sheet, summary, structured transcription, media), even incomplete. The
-//! sample meetings are in `tests/fixtures/meetings-folder`.
+//! sample recordings are in `tests/fixtures/recordings-folder`.
 
 mod bench;
 
 use bench::Bench;
 use greffier_core::fake::FakeResources;
-use greffier_core::{Command, DateTime, Stage, MeetingId, Marker, Meeting, Role, Status, PassageStatus};
+use greffier_core::{Command, DateTime, Stage, RecordingId, Marker, Recording, Role, Status, PassageStatus};
 
 #[test]
-fn a_meeting_with_only_its_media_is_to_process() {
+fn a_recording_with_only_its_media_is_to_process() {
     let mut bench = Bench::on_fixtures();
-    let r = bench.named_meeting("2026-11-19 15h30 - Réunion");
+    let r = bench.named_recording("2026-11-19 15h30 - Réunion");
     assert_eq!(r.start, DateTime::new(2026, 11, 19, 15, 30));
     assert_eq!(r.title, "Réunion");
     assert_eq!(r.duration, 12.0, "the duration is read from the media");
@@ -22,13 +22,13 @@ fn a_meeting_with_only_its_media_is_to_process() {
 
     let id = r.id;
     bench.execute(Command::Process(id));
-    assert_eq!(bench.meeting(id).status, Status::Pending(Stage::Transcription));
+    assert_eq!(bench.recording(id).status, Status::Pending(Stage::Transcription));
 }
 
 #[test]
-fn a_complete_meeting_is_read_from_its_sheet_summary_and_transcription() {
+fn a_complete_recording_is_read_from_its_sheet_summary_and_transcription() {
     let bench = Bench::on_fixtures();
-    let r = bench.named_meeting("2026-11-20 10h00 - Revue de release");
+    let r = bench.named_recording("2026-11-20 10h00 - Revue de release");
     assert_eq!(r.title, "Revue de release");
     assert_eq!(r.start, DateTime::new(2026, 11, 20, 10, 0));
     assert_eq!(r.duration, 12.0);
@@ -78,9 +78,9 @@ fn a_complete_meeting_is_read_from_its_sheet_summary_and_transcription() {
 }
 
 #[test]
-fn a_meeting_with_its_media_and_transcription_resumes_at_review() {
+fn a_recording_with_its_media_and_transcription_resumes_at_review() {
     let mut bench = Bench::on_fixtures();
-    let r = bench.named_meeting("2026-11-18 09h15 - Réunion");
+    let r = bench.named_recording("2026-11-18 09h15 - Réunion");
     assert_eq!(r.status, Status::ToProcess);
     assert_eq!(r.completed_stage, Some(Stage::Transcription), "a transcription without a review log is not reviewed");
     assert_eq!(r.duration, 12.0);
@@ -93,19 +93,19 @@ fn a_meeting_with_its_media_and_transcription_resumes_at_review() {
 
     let id = r.id;
     bench.execute(Command::Process(id));
-    assert_eq!(bench.meeting(id).status, Status::Pending(Stage::Review));
+    assert_eq!(bench.recording(id).status, Status::Pending(Stage::Review));
 }
 
 #[test]
-fn only_meeting_folders_count_most_recent_first() {
+fn only_recording_folders_count_most_recent_first() {
     let bench = Bench::on_fixtures();
-    let names: Vec<&str> = bench.greffier.meetings().iter().map(|r| r.folder_name.as_str()).collect();
+    let names: Vec<&str> = bench.greffier.recordings().iter().map(|r| r.folder_name.as_str()).collect();
     assert_eq!(names, ["2026-11-20 10h00 - Revue de release", "2026-11-19 15h30 - Réunion", "2026-11-18 09h15 - Réunion"]);
 }
 
 /// Records 5 s (2 speakers given, a marker at 2 s), keeps this short recording, processes to the
 /// end, names SPEAKER_00 and ticks the 2nd action.
-fn processed_and_edited_meeting(bench: &mut Bench) -> MeetingId {
+fn processed_and_edited_recording(bench: &mut Bench) -> RecordingId {
     bench.execute(Command::StartCapture);
     bench.execute(Command::CaptureSpeakerCount(Some(2)));
     bench.advance(2.0);
@@ -114,28 +114,28 @@ fn processed_and_edited_meeting(bench: &mut Bench) -> MeetingId {
     let id = bench.finish_capture();
     bench.execute(Command::KeepShortRecording(id));
     bench.advance_until(id, |s| *s == Status::Done);
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-    bench.execute(Command::CheckAction { meeting: id, action: 1, done: true });
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+    bench.execute(Command::CheckAction { recording: id, action: 1, done: true });
     id
 }
 
 #[test]
-fn a_processed_meeting_comes_back_identical_at_next_launch() {
+fn a_processed_recording_comes_back_identical_at_next_launch() {
     let mut bench = Bench::new();
-    let id = processed_and_edited_meeting(&mut bench);
-    let before = bench.meeting(id).clone();
+    let id = processed_and_edited_recording(&mut bench);
+    let before = bench.recording(id).clone();
     assert_eq!(before.files, Role::ALL);
 
     bench.reopen();
-    let after = bench.named_meeting(&before.folder_name).clone();
-    assert_eq!(Meeting { id: before.id, ..after }, before);
+    let after = bench.named_recording(&before.folder_name).clone();
+    assert_eq!(Recording { id: before.id, ..after }, before);
 }
 
 #[test]
 fn sheet_gives_metadata_brief_and_links() {
     let mut bench = Bench::new();
-    let id = processed_and_edited_meeting(&mut bench);
-    let name = bench.meeting(id).folder_name.clone();
+    let id = processed_and_edited_recording(&mut bench);
+    let name = bench.recording(id).folder_name.clone();
     let sheet = bench.read(&bench.greffier.folder().file(&name, Role::Sheet));
     assert_eq!(
         sheet,
@@ -186,8 +186,8 @@ Alexandre salue l'équipe.
 #[test]
 fn readable_transcription_gives_known_names() {
     let mut bench = Bench::new();
-    let id = processed_and_edited_meeting(&mut bench);
-    let name = bench.meeting(id).folder_name.clone();
+    let id = processed_and_edited_recording(&mut bench);
+    let name = bench.recording(id).folder_name.clone();
     let md = bench.read(&bench.greffier.folder().file(&name, Role::ReadableTranscription));
     assert_eq!(md, "# Point d'équipe : démo — transcription\n\nRéunion du 2026-11-21 à 14h02, 0:00:05.\n\n[0:00:00] Alexandre : Bonjour à tous.\n\n[0:00:03] SPEAKER_01 : Salut Alexandre.\n");
 }
@@ -199,24 +199,24 @@ fn a_capture_cut_by_app_shutdown_is_reread_as_interrupted() {
     bench.advance(3.0);
     bench.reopen();
 
-    let r = bench.named_meeting("2026-11-21 14h02 - Réunion");
+    let r = bench.named_recording("2026-11-21 14h02 - Réunion");
     assert_eq!(r.status, Status::CaptureInterrupted);
     assert!(r.files.contains(&Role::Media));
     let id = r.id;
     bench.execute(Command::Process(id));
-    assert_eq!(bench.meeting(id).status, Status::Pending(Stage::Transcription));
+    assert_eq!(bench.recording(id).status, Status::Pending(Stage::Transcription));
 }
 
 #[test]
 fn a_processing_cut_by_app_shutdown_resumes_at_its_stage() {
     let mut bench = Bench::new();
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| matches!(s, Status::Running { stage: Stage::Review, .. }));
-    let name = bench.meeting(id).folder_name.clone();
+    let name = bench.recording(id).folder_name.clone();
     bench.reopen();
 
-    let r = bench.named_meeting(&name);
+    let r = bench.named_recording(&name);
     assert_eq!(r.status, Status::Pending(Stage::Review));
     assert_eq!(r.completed_stage, Some(Stage::Transcription));
     assert_eq!(r.utterances.len(), 2);
@@ -229,13 +229,13 @@ fn a_failed_stage_stays_failed_at_next_launch() {
     let mut a = bench::adapters();
     a.resources = Box::new(FakeResources::missing(1.0));
     let mut bench = Bench::with(a);
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| matches!(s, Status::Failed { .. }));
-    let before = bench.meeting(id).status.clone();
-    let name = bench.meeting(id).folder_name.clone();
+    let before = bench.recording(id).status.clone();
+    let name = bench.recording(id).folder_name.clone();
     bench.reopen();
-    assert_eq!(bench.named_meeting(&name).status, before);
+    assert_eq!(bench.named_recording(&name).status, before);
 }
 
 #[test]

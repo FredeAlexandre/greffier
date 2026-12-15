@@ -35,7 +35,7 @@ fn without_file_the_settings_are_the_defaults() {
     let app = AppFolder::new("defaults");
     let r = PersistedSettings::read(&app.0);
     assert_eq!(r, PersistedSettings::default());
-    assert_eq!(r.meetings_folder, None);
+    assert_eq!(r.recordings_folder, None);
     assert_eq!(r.shortcut, DEFAULT_SHORTCUT);
     assert!(r.process_on_stop);
     assert_eq!(r.sources, Sources::default());
@@ -46,7 +46,7 @@ fn without_file_the_settings_are_the_defaults() {
 fn saved_settings_persist_across_launches() {
     let app = AppFolder::new("round-trip");
     let r = PersistedSettings {
-        meetings_folder: Some(PathBuf::from("/Users/odile/Réunions")),
+        recordings_folder: Some(PathBuf::from("/Users/odile/Réunions")),
         shortcut: "cmd+alt+e".into(),
         process_on_stop: false,
         sources: Sources { screen: false, mac_audio: true, micro: true },
@@ -72,6 +72,20 @@ fn the_sidebar_folds_survive_saving_the_other_settings() {
     r.remember(&app.0).unwrap();
     assert_eq!(PersistedSettings::read(&app.0).sidebar_folds, folds);
     assert!(PersistedSettings::default().sidebar_folds.is_empty(), "nothing remembered: the defaults");
+}
+
+/// A settings file written before recordings had their name (ADR 0008), as it is on the user's Mac.
+#[test]
+fn the_folder_chosen_before_the_rename_is_still_found_and_kept() {
+    let app = AppFolder::new("before-rename");
+    std::fs::create_dir_all(&app.0).unwrap();
+    std::fs::write(app.0.join("settings.json"), r#"{"meetings_folder": "/Users/odile/Réunions", "process_on_stop": true}"#).unwrap();
+    let mut r = PersistedSettings::read(&app.0);
+    assert_eq!(r.recordings_folder, Some(PathBuf::from("/Users/odile/Réunions")));
+    r.process_on_stop = false;
+    r.remember(&app.0).unwrap();
+    assert_eq!(app.settings_json()["meetings_folder"], "/Users/odile/Réunions", "an older Greffier still finds it");
+    assert_eq!(settings::recordings_folder_for(None, &app.0), Some(PathBuf::from("/Users/odile/Réunions")));
 }
 
 #[test]
@@ -113,13 +127,13 @@ fn an_unreadable_file_gives_the_default_settings() {
 }
 
 #[test]
-fn choosing_the_meetings_folder_creates_and_remembers_it() {
+fn choosing_the_recordings_folder_creates_and_remembers_it() {
     let app = AppFolder::new("choice");
-    let folder = app.0.with_extension("meetings");
+    let folder = app.0.with_extension("recordings");
     let _ = std::fs::remove_dir_all(&folder);
-    settings::choose_meetings_folder(&app.0, &folder).expect("chosen");
+    settings::choose_recordings_folder(&app.0, &folder).expect("chosen");
     assert!(folder.is_dir());
-    assert_eq!(PersistedSettings::read(&app.0).meetings_folder, Some(folder.clone()));
+    assert_eq!(PersistedSettings::read(&app.0).recordings_folder, Some(folder.clone()));
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -220,13 +234,13 @@ fn app_folder_is_in_the_users_library_unless_replaced() {
 }
 
 #[test]
-fn the_meetings_folder_is_the_replaced_one_otherwise_the_remembered_one() {
-    let app = AppFolder::new("meetings-folder");
-    assert_eq!(settings::meetings_folder_for(None, &app.0), None, "none chosen yet");
-    assert_eq!(settings::meetings_folder_for(Some(PathBuf::from("/tmp/copie")), &app.0), Some(PathBuf::from("/tmp/copie")));
+fn the_recordings_folder_is_the_replaced_one_otherwise_the_remembered_one() {
+    let app = AppFolder::new("recordings-folder");
+    assert_eq!(settings::recordings_folder_for(None, &app.0), None, "none chosen yet");
+    assert_eq!(settings::recordings_folder_for(Some(PathBuf::from("/tmp/copie")), &app.0), Some(PathBuf::from("/tmp/copie")));
     assert!(!app.0.exists(), "reading writes nothing");
 
-    PersistedSettings { meetings_folder: Some(PathBuf::from("/Users/odile/Réunions")), ..PersistedSettings::default() }.remember(&app.0).expect("written");
-    assert_eq!(settings::meetings_folder_for(None, &app.0), Some(PathBuf::from("/Users/odile/Réunions")));
-    assert_eq!(settings::meetings_folder_for(Some(PathBuf::from("/tmp/copie")), &app.0), Some(PathBuf::from("/tmp/copie")), "GREFFIER_FOLDER wins over the remembered folder");
+    PersistedSettings { recordings_folder: Some(PathBuf::from("/Users/odile/Réunions")), ..PersistedSettings::default() }.remember(&app.0).expect("written");
+    assert_eq!(settings::recordings_folder_for(None, &app.0), Some(PathBuf::from("/Users/odile/Réunions")));
+    assert_eq!(settings::recordings_folder_for(Some(PathBuf::from("/tmp/copie")), &app.0), Some(PathBuf::from("/tmp/copie")), "GREFFIER_FOLDER wins over the remembered folder");
 }

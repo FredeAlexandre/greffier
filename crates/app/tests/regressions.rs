@@ -8,17 +8,17 @@ mod support;
 use greffier::{App, Page, Tab};
 use greffier_core::adapters::{Permission, PermissionState, Permissions};
 use greffier_core::fake::FakeCapture;
-use greffier_core::{Command, Greffier, MeetingId, Stage, Status, demo};
+use greffier_core::{Command, Greffier, RecordingId, Stage, Status, demo};
 use rune::{Key, MediaSource, PlayerState, Runtime, Shortcut};
 use rune_kit::ShortcutRecorderState;
 use support::*;
 
 // --- The macOS permissions card ---------------------------------------------------------------
 
-/// The prototype's meetings, macOS's permissions standing in `permissions` (the sources) and
+/// The prototype's recordings, macOS's permissions standing in `permissions` (the sources) and
 /// `notifications`.
 fn app_with_permissions(permissions: &MacPermissions, notifications: &FakeNotifications) -> Runtime<App> {
-    let core = Greffier::with_meetings(temp_folder(), adapters_with(|a| a.capture = permissions.capture()), demo::meetings());
+    let core = Greffier::with_recordings(temp_folder(), adapters_with(|a| a.capture = permissions.capture()), demo::recordings());
     let mut rt = app_on(core);
     // The notification permission is macOS's in the live app only: the test stands for macOS.
     let notifications = notifications.clone();
@@ -135,9 +135,9 @@ fn a_capture_started_from_the_menu_bar_during_a_shortcut_entry_ends_it_and_gives
 
 // --- Typed letters and text fields ------------------------------------------------------------
 
-/// The first processed meeting with speakers, open from the sidebar.
-fn open_a_done_meeting(rt: &mut Runtime<App>) -> MeetingId {
-    let id = state(rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done && m.active_speakers().count() > 1).expect("a processed meeting").id);
+/// The first processed recording with speakers, open from the sidebar.
+fn open_a_done_recording(rt: &mut Runtime<App>) -> RecordingId {
+    let id = state(rt, |s| s.core.recordings().iter().find(|m| m.status == Status::Done && m.active_speakers().count() > 1).expect("a processed recording").id);
     tap(rt, &format!("m{id}"));
     wait(rt, 0.5);
     id
@@ -148,7 +148,7 @@ fn open_a_done_meeting(rt: &mut Runtime<App>) -> MeetingId {
 #[test]
 fn after_a_click_away_from_the_speaker_name_field_f_and_space_stay_out_of_the_page() {
     let mut rt = app_on(demo_core());
-    open_a_done_meeting(&mut rt);
+    open_a_done_recording(&mut rt);
     press(&mut rt, cmd('4'));
     scroll_page_to(&mut rt, "spk1-rename");
     tap(&mut rt, "spk1-rename");
@@ -170,12 +170,12 @@ fn after_a_click_away_from_the_speaker_name_field_f_and_space_stay_out_of_the_pa
 }
 
 /// `be2594a`: the title window did not hold the page's ⌘ shortcuts back: ⌘1 to ⌘5 changed the
-/// tab behind it, ⌘⌫ asked to delete the meeting.
+/// tab behind it, ⌘⌫ asked to delete the recording.
 #[test]
 fn the_page_behind_the_title_window_takes_no_command_shortcut() {
     let mut rt = app_on(demo_core());
-    open_a_done_meeting(&mut rt);
-    tap(&mut rt, "meeting-title");
+    open_a_done_recording(&mut rt);
+    tap(&mut rt, "recording-title");
     wait_for_motion(&mut rt);
     assert!(state(&mut rt, |s| s.rename.is_some()));
 
@@ -191,34 +191,34 @@ fn the_page_behind_the_title_window_takes_no_command_shortcut() {
 
 // --- Short recordings -------------------------------------------------------------------------
 
-/// The prototype's meetings, with a capture in real time ×4 (a few seconds make a short recording).
+/// The prototype's recordings, with a capture in real time ×4 (a few seconds make a short recording).
 fn app_capturing_fast() -> Runtime<App> {
-    app_on(Greffier::with_meetings(temp_folder(), adapters_with(|a| a.capture = Box::new(FakeCapture::new(4.0, 0.0))), demo::meetings()))
+    app_on(Greffier::with_recordings(temp_folder(), adapters_with(|a| a.capture = Box::new(FakeCapture::new(4.0, 0.0))), demo::recordings()))
 }
 
-fn meeting_ids(rt: &mut Runtime<App>) -> Vec<MeetingId> {
-    state(rt, |s| s.core.meetings().iter().map(|m| m.id).collect())
+fn recording_ids(rt: &mut Runtime<App>) -> Vec<RecordingId> {
+    state(rt, |s| s.core.recordings().iter().map(|m| m.id).collect())
 }
 
-/// The meeting that appeared since `before`.
-fn new_meeting(rt: &mut Runtime<App>, before: &[MeetingId]) -> MeetingId {
-    let after = meeting_ids(rt);
-    let new: Vec<MeetingId> = after.into_iter().filter(|id| !before.contains(id)).collect();
-    assert_eq!(new.len(), 1, "one new meeting");
+/// The recording that appeared since `before`.
+fn new_recording(rt: &mut Runtime<App>, before: &[RecordingId]) -> RecordingId {
+    let after = recording_ids(rt);
+    let new: Vec<RecordingId> = after.into_iter().filter(|id| !before.contains(id)).collect();
+    assert_eq!(new.len(), 1, "one new recording");
     new[0]
 }
 
 /// Records about 8 s from the sidebar's button and the capture page's stop button.
-fn record_short_from_the_window(rt: &mut Runtime<App>) -> MeetingId {
-    let before = meeting_ids(rt);
+fn record_short_from_the_window(rt: &mut Runtime<App>) -> RecordingId {
+    let before = recording_ids(rt);
     tap(rt, "record");
     wait(rt, 2.0);
     tap(rt, "stop");
-    new_meeting(rt, &before)
+    new_recording(rt, &before)
 }
 
-fn status(rt: &mut Runtime<App>, id: MeetingId) -> Option<Status> {
-    state(rt, |s| s.core.meeting(id).map(|m| m.status.clone()))
+fn status(rt: &mut Runtime<App>, id: RecordingId) -> Option<Status> {
+    state(rt, |s| s.core.recording(id).map(|m| m.status.clone()))
 }
 
 /// `1703d2c` (#23): a second short recording stopped while the question about the first was open
@@ -229,12 +229,12 @@ fn two_short_recordings_in_a_row_are_asked_about_one_after_the_other() {
     let first = record_short_from_the_window(&mut rt);
     assert!(shown(&rt, "short-keep"), "the app asks about the first");
     // The second, started and stopped from the menu bar while the question is open.
-    let before = meeting_ids(&mut rt);
+    let before = recording_ids(&mut rt);
     rt.update(|s, _| s.toggle_capture());
     wait(&mut rt, 1.5);
     rt.update(|s, _| s.toggle_capture());
     settle(&mut rt);
-    let second = new_meeting(&mut rt, &before);
+    let second = new_recording(&mut rt, &before);
 
     tap(&mut rt, "short-keep");
     assert!(status(&mut rt, first).as_ref().and_then(queued_at).is_some(), "« Garder » answered the first: it is processed");
@@ -267,32 +267,32 @@ fn a_click_outside_the_short_recording_question_leaves_it_open_and_escape_keeps_
 
 // --- Interrupted captures ---------------------------------------------------------------------
 
-/// `4f28b17`: the page of a meeting whose capture was interrupted showed a processing panel that
-/// could be neither started nor stopped; it now offers processing, like a meeting to process.
+/// `4f28b17`: the page of a recording whose capture was interrupted showed a processing panel that
+/// could be neither started nor stopped; it now offers processing, like a recording to process.
 #[test]
 fn an_interrupted_capture_can_be_processed_from_its_page() {
     let capture = FakeCapture::new(30.0, 0.0).broken_at(90.0, "the display disappeared");
-    let mut rt = app_on(Greffier::with_meetings(temp_folder(), adapters_with(|a| a.capture = Box::new(capture)), demo::meetings()));
-    let before = meeting_ids(&mut rt);
+    let mut rt = app_on(Greffier::with_recordings(temp_folder(), adapters_with(|a| a.capture = Box::new(capture)), demo::recordings()));
+    let before = recording_ids(&mut rt);
     tap(&mut rt, "record");
     wait(&mut rt, 4.0);
-    let id = new_meeting(&mut rt, &before);
-    assert!(state(&mut rt, |s| s.page == Page::Meeting(id) && !s.recorded()), "the app shows what was captured");
+    let id = new_recording(&mut rt, &before);
+    assert!(state(&mut rt, |s| s.page == Page::Recording(id) && !s.recorded()), "the app shows what was captured");
     assert_eq!(status(&mut rt, id), Some(Status::CaptureInterrupted));
 
     tap(&mut rt, "process");
 
-    assert!(status(&mut rt, id).as_ref().and_then(queued_at).is_some(), "the meeting of the interrupted capture is processed");
+    assert!(status(&mut rt, id).as_ref().and_then(queued_at).is_some(), "the recording of the interrupted capture is processed");
 }
 
 // --- The player after a rename ----------------------------------------------------------------
 
-/// The core tests' sample meetings, on disk, with the meeting to process (media and
+/// The core tests' sample recordings, on disk, with the recording to process (media and
 /// transcription, no summary) open from the sidebar, and its player at 5 s, paused.
-fn meeting_with_its_media_open_at_five_seconds() -> (Runtime<App>, MeetingId) {
+fn recording_with_its_media_open_at_five_seconds() -> (Runtime<App>, RecordingId) {
     let mut rt = app_on(Greffier::open(fixtures_folder(), demo::adapters()));
     let id = state(&mut rt, |s| {
-        s.core.meetings().iter().find(|m| m.summary.is_empty() && !m.utterances.is_empty() && s.core.media_file(m.id).is_some()).expect("a meeting to process with a media").id
+        s.core.recordings().iter().find(|m| m.summary.is_empty() && !m.utterances.is_empty() && s.core.media_file(m.id).is_some()).expect("a recording to process with a media").id
     });
     tap(&mut rt, &format!("m{id}"));
     wait_for_motion(&mut rt);
@@ -301,25 +301,25 @@ fn meeting_with_its_media_open_at_five_seconds() -> (Runtime<App>, MeetingId) {
     (rt, id)
 }
 
-/// The open meeting's player plays its media as it is now on disk.
-fn assert_player_on_the_media(rt: &mut Runtime<App>, id: MeetingId) {
+/// The open recording's player plays its media as it is now on disk.
+fn assert_player_on_the_media(rt: &mut Runtime<App>, id: RecordingId) {
     state(rt, |s| {
         let file = s.core.media_file(id).expect("the media, renamed with its folder");
-        let player = s.player().expect("the open meeting has its player");
+        let player = s.player().expect("the open recording has its player");
         assert_eq!(player.source(), &MediaSource::File(file), "the player follows the renamed media");
         assert!(!matches!(player.state(), PlayerState::Failed(_)), "the player can read the media: {:?}", player.state());
     });
 }
 
-/// #42: a title changed by hand while the meeting's page was open left its player on the
+/// #42: a title changed by hand while the recording's page was open left its player on the
 /// media's old path: the next « Lire » failed with « Impossible de lire l'enregistrement de
 /// cette réunion. » until the page was left.
 #[test]
-fn a_meeting_renamed_by_hand_while_its_page_is_open_plays_its_renamed_media_from_where_it_was() {
-    let (mut rt, id) = meeting_with_its_media_open_at_five_seconds();
+fn a_recording_renamed_by_hand_while_its_page_is_open_plays_its_renamed_media_from_where_it_was() {
+    let (mut rt, id) = recording_with_its_media_open_at_five_seconds();
     let before = state(&mut rt, |s| s.core.media_file(id).expect("the media"));
 
-    rt.update(move |s, _| s.command(Command::ChangeTitle { meeting: id, title: "Environnement démo".into() }));
+    rt.update(move |s, _| s.command(Command::ChangeTitle { recording: id, title: "Environnement démo".into() }));
     settle(&mut rt);
 
     assert_ne!(state(&mut rt, |s| s.core.media_file(id)), Some(before), "the media moved with the title");
@@ -332,14 +332,14 @@ fn a_meeting_renamed_by_hand_while_its_page_is_open_plays_its_renamed_media_from
     });
 }
 
-/// #42: renamed by hand during playback, the meeting goes on playing its renamed media.
+/// #42: renamed by hand during playback, the recording goes on playing its renamed media.
 #[test]
-fn a_meeting_renamed_by_hand_during_playback_goes_on_playing() {
-    let (mut rt, id) = meeting_with_its_media_open_at_five_seconds();
+fn a_recording_renamed_by_hand_during_playback_goes_on_playing() {
+    let (mut rt, id) = recording_with_its_media_open_at_five_seconds();
     press(&mut rt, key(' '));
     assert!(state(&mut rt, |s| s.playing), "space plays");
 
-    rt.update(move |s, _| s.command(Command::ChangeTitle { meeting: id, title: "Environnement démo".into() }));
+    rt.update(move |s, _| s.command(Command::ChangeTitle { recording: id, title: "Environnement démo".into() }));
     settle(&mut rt);
 
     assert_player_on_the_media(&mut rt, id);
@@ -350,11 +350,11 @@ fn a_meeting_renamed_by_hand_during_playback_goes_on_playing() {
     });
 }
 
-/// #42, as it was met: the summary that lands while the meeting's page is open gives its title
-/// to the meeting, which renames the folder and the media; the player follows.
+/// #42, as it was met: the summary that lands while the recording's page is open gives its title
+/// to the recording, which renames the folder and the media; the player follows.
 #[test]
-fn a_meeting_renamed_by_its_summary_while_its_page_is_open_plays_its_renamed_media_from_where_it_was() {
-    let (mut rt, id) = meeting_with_its_media_open_at_five_seconds();
+fn a_recording_renamed_by_its_summary_while_its_page_is_open_plays_its_renamed_media_from_where_it_was() {
+    let (mut rt, id) = recording_with_its_media_open_at_five_seconds();
     let before = state(&mut rt, |s| s.core.media_file(id).expect("the media"));
     tap(&mut rt, "process");
     let all_stages: f64 = Stage::ALL.into_iter().map(demo::simulated_duration).sum();
@@ -370,7 +370,7 @@ fn a_meeting_renamed_by_its_summary_while_its_page_is_open_plays_its_renamed_med
     });
 }
 
-/// Plays the open meeting's media to its end: the player has ended there.
+/// Plays the open recording's media to its end: the player has ended there.
 fn play_to_the_end(rt: &mut Runtime<App>) {
     let duration = state(rt, |s| s.player().and_then(|p| p.duration()).expect("the media's duration"));
     rt.update(move |s, _| s.seek(duration - 0.5));
@@ -395,23 +395,23 @@ fn assert_the_first_press_plays_again(rt: &mut Runtime<App>) {
 }
 
 /// Reference for #42 (passes without the fix): without a rename, the first « Lire » after the
-/// end plays the media again, what a renamed meeting must do too.
+/// end plays the media again, what a renamed recording must do too.
 #[test]
 fn the_first_press_after_the_end_of_the_media_plays_it_again() {
-    let (mut rt, _) = meeting_with_its_media_open_at_five_seconds();
+    let (mut rt, _) = recording_with_its_media_open_at_five_seconds();
     play_to_the_end(&mut rt);
 
     assert_the_first_press_plays_again(&mut rt);
 }
 
-/// #42 (round 2): renamed once its media had played to the end, the meeting's new player
+/// #42 (round 2): renamed once its media had played to the end, the recording's new player
 /// was put at the end but not ended, so the first « Lire » ended it again and played nothing.
 #[test]
-fn a_meeting_renamed_after_its_media_played_to_the_end_plays_again_at_the_first_press() {
-    let (mut rt, id) = meeting_with_its_media_open_at_five_seconds();
+fn a_recording_renamed_after_its_media_played_to_the_end_plays_again_at_the_first_press() {
+    let (mut rt, id) = recording_with_its_media_open_at_five_seconds();
     play_to_the_end(&mut rt);
 
-    rt.update(move |s, _| s.command(Command::ChangeTitle { meeting: id, title: "Environnement démo".into() }));
+    rt.update(move |s, _| s.command(Command::ChangeTitle { recording: id, title: "Environnement démo".into() }));
     settle(&mut rt);
     assert_player_on_the_media(&mut rt, id);
 

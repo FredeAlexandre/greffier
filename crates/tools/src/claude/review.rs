@@ -219,7 +219,7 @@ pub fn review(claude: &dyn Claude, relisten: &dyn Relisten, d: &ReviewRequest, s
         input,
         schema,
         session,
-        directory: d.meetings_folder.clone(),
+        directory: d.recordings_folder.clone(),
         allowed_tools: ALLOWED_TOOLS.map(String::from).to_vec(),
         forbidden_tools: FORBIDDEN_TOOLS.map(String::from).to_vec(),
         can_write: false,

@@ -1,9 +1,9 @@
 //! Greffier's core, without a UI.
 //!
-//! [`Greffier`] owns the state of the meetings, the capture and the processing queue. It is
+//! [`Greffier`] owns the state of the recordings, the capture and the processing queue. It is
 //! driven by [`Command`]s ([`Greffier::execute`]) and time is moved forward with
 //! [`Greffier::advance`]; both return [`Event`]s. The UI only reads the state
-//! (`meetings`, `capture`…) and calls these two functions.
+//! (`recordings`, `capture`…) and calls these two functions.
 //!
 //! Everything that leaves the process goes through the [`adapters`]: capture, transcriber,
 //! diarizer, agent, resources, trash, MP4 muxing, audio levels and trim (and the clock). The core only knows these
@@ -26,7 +26,7 @@ pub mod search;
 pub mod settings;
 pub mod resources;
 pub mod trim;
-mod meeting;
+mod recording;
 mod rejection;
 mod deletion;
 mod watch;
@@ -37,22 +37,22 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
 use adapters::*;
-pub use folder::{MeetingsFolder, Role};
-pub use meeting::*;
+pub use folder::{RecordingsFolder, Role};
+pub use recording::*;
 pub use rejection::{Operation, Reason, Rejection};
 pub use time::*;
 
 /// The settings that change the core's behavior.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    /// Put the meeting in the processing queue as soon as the capture stops.
+    /// Put the recording in the processing queue as soon as the capture stops.
     pub process_on_stop: bool,
     pub sources: Sources,
     /// The lexicon (`lexique.md` in the app folder). Its Vocabulaire section is given to the
     /// transcriber; it is reread at the start of each transcription. Missing or unreadable: no
     /// vocabulary.
     pub lexicon: Option<PathBuf>,
-    /// The folders open to the summary agent besides the meetings folder (notes, projects…).
+    /// The folders open to the summary agent besides the recordings folder (notes, projects…).
     pub context_folders: Vec<PathBuf>,
     /// The search cache folder (`recherche/` in the app folder): the index is kept there from
     /// one launch to the next, and rebuilt if missing. Without it, the index stays in memory.
@@ -84,43 +84,43 @@ pub enum Command {
     /// The speaker count given during the capture (`None`: detected).
     CaptureSpeakerCount(Option<u8>),
     /// The speaker count given before processing (`None`: detected).
-    SpeakerCount { meeting: MeetingId, number: Option<u8> },
-    /// Puts the meeting in the queue, from the first stage it is missing.
-    Process(MeetingId),
+    SpeakerCount { recording: RecordingId, number: Option<u8> },
+    /// Puts the recording in the queue, from the first stage it is missing.
+    Process(RecordingId),
     /// The user keeps a recording offered for deletion ([`Event::DeletionProposed`]): it is
     /// queued as a longer recording is at stop, if [`Settings::process_on_stop`] is set. Changes
     /// nothing if it is no longer to process (already queued, processed by hand…).
-    KeepShortRecording(MeetingId),
-    /// Puts the meeting back in the queue from this stage; the following ones are redone too.
-    Redo { meeting: MeetingId, stage: Stage },
-    /// Stops processing (or takes the meeting out of the queue): it goes back to to-process.
-    StopProcessing(MeetingId),
-    /// Moves the meeting's folder to the Mac's trash and forgets it (rejected if the trash
+    KeepShortRecording(RecordingId),
+    /// Puts the recording back in the queue from this stage; the following ones are redone too.
+    Redo { recording: RecordingId, stage: Stage },
+    /// Stops processing (or takes the recording out of the queue): it goes back to to-process.
+    StopProcessing(RecordingId),
+    /// Moves the recording's folder to the Mac's trash and forgets it (rejected if the trash
     /// refuses).
-    Delete(MeetingId),
+    Delete(RecordingId),
     /// Confirms or corrects a speaker's name (the one replacing it if it is merged).
-    NameSpeaker { meeting: MeetingId, speaker: usize, name: String },
+    NameSpeaker { recording: RecordingId, speaker: usize, name: String },
     /// `speaker` is the same voice as `into`, which replaces it everywhere (merges followed on
     /// both sides) and takes its name if it has none.
-    MergeSpeakers { meeting: MeetingId, speaker: usize, into: usize },
+    MergeSpeakers { recording: RecordingId, speaker: usize, into: usize },
     /// Undoes the merge of `speaker`: it gets its utterances back, without a name.
-    SplitSpeaker { meeting: MeetingId, speaker: usize },
+    SplitSpeaker { recording: RecordingId, speaker: usize },
     /// Resolves a passage to check: its utterance's text takes the hypothesis or the correction
     /// (reopening puts the excerpt back), and both transcriptions are rewritten, without the marking.
-    Resolve { meeting: MeetingId, passage: usize, resolution: Resolution },
+    Resolve { recording: RecordingId, passage: usize, resolution: Resolution },
     /// Corrects by hand one or more words of an utterance, whose new text is `text`. The change,
     /// widened to whole words, is kept as a manual correction (and reapplied if the review is
     /// redone). A passage to check is resolved with [`Command::Resolve`].
-    CorrectUtterance { meeting: MeetingId, utterance: usize, text: String },
+    CorrectUtterance { recording: RecordingId, utterance: usize, text: String },
     /// Checks or unchecks the `action`-th checkbox of the summary.
-    CheckAction { meeting: MeetingId, action: usize, done: bool },
-    /// The meeting was opened: it is no longer new.
-    MarkRead(MeetingId),
-    /// Pins the meeting (listed first in the sidebar) or unpins it. Allowed whatever its status.
-    Pin { meeting: MeetingId, pinned: bool },
+    CheckAction { recording: RecordingId, action: usize, done: bool },
+    /// The recording was opened: it is no longer new.
+    MarkRead(RecordingId),
+    /// Pins the recording (listed first in the sidebar) or unpins it. Allowed whatever its status.
+    Pin { recording: RecordingId, pinned: bool },
     /// Changes the title: the folder and its files are renamed, links included. Rejected during
     /// a stage (the adapter writes into the folder).
-    ChangeTitle { meeting: MeetingId, title: String },
+    ChangeTitle { recording: RecordingId, title: String },
     ChangeSettings(Settings),
     /// Downloads, installs and checks the missing resources.
     InstallResources,
@@ -128,67 +128,67 @@ pub enum Command {
     RequestPermission(Permission),
     /// Reruns the resource checks (the `claude` CLI) without downloading anything.
     CheckResources,
-    /// Adds a meeting from existing files, copied into a new meeting folder (see
+    /// Adds a recording from existing files, copied into a new recording folder (see
     /// [`Greffier::propose_import`]).
     Import(folder::Import),
-    /// Trims the media of a meeting not processed yet to the part between `start` and `end`
+    /// Trims the media of a recording not processed yet to the part between `start` and `end`
     /// (in seconds): the proposed end ([`Event::TrimProposed`]), moved or not, or a range chosen
     /// by hand. The trimmed media takes the original's place, which goes to the Trash; the
-    /// meeting then goes on as it would have ([`Event::Trimmed`]). Keeping the whole media
+    /// recording then goes on as it would have ([`Event::Trimmed`]). Keeping the whole media
     /// is a [`Command::DeclineTrim`]. Rejected once a stage is done.
-    Trim { meeting: MeetingId, start: f64, end: f64 },
+    Trim { recording: RecordingId, start: f64, end: f64 },
     /// Declines the proposed end, or stops looking for it, or cancels a trim asked by hand: the
-    /// media stays whole, and the meeting goes on as it would have (queued if it stopped with
+    /// media stays whole, and the recording goes on as it would have (queued if it stopped with
     /// [`Settings::process_on_stop`]).
-    DeclineTrim(MeetingId),
-    /// The user asks to trim a meeting not processed yet (« Recadrer… »): its end is looked for
+    DeclineTrim(RecordingId),
+    /// The user asks to trim a recording not processed yet (« Recadrer… »): its end is looked for
     /// on its Mac-audio track, whatever the media's length, and proposed
     /// ([`Event::TrimProposed`]); if none is found, the user places it by hand
     /// ([`trim::TrimState::NotFound`]). Processing stays the user's afterwards.
-    FindEnd(MeetingId),
+    FindEnd(RecordingId),
 }
 
 /// What happened in the core that the UI may want to announce.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    MeetingRecorded(MeetingId),
-    /// The capture stopped on its own, or stopping it failed: the meeting is kept as
+    RecordingCaptured(RecordingId),
+    /// The capture stopped on its own, or stopping it failed: the recording is kept as
     /// "capture interrupted" with what was captured, and can be processed.
-    CaptureInterrupted { meeting: MeetingId, message: String },
+    CaptureInterrupted { recording: RecordingId, message: String },
     /// The capture lasted less than [`MIN_DURATION`]: probably a false start, which the UI
-    /// offers to delete. The meeting is not queued in the meantime: it is processed (if
+    /// offers to delete. The recording is not queued in the meantime: it is processed (if
     /// [`Settings::process_on_stop`]) once kept with [`Command::KeepShortRecording`], and stays
     /// to process if no answer comes (the app quits).
-    DeletionProposed(MeetingId),
-    MeetingImported(MeetingId),
-    StageDone { meeting: MeetingId, stage: Stage },
-    StageFailed { meeting: MeetingId, stage: Stage, message: String },
-    SummaryReady { meeting: MeetingId, title: String },
+    DeletionProposed(RecordingId),
+    RecordingImported(RecordingId),
+    StageDone { recording: RecordingId, stage: Stage },
+    StageFailed { recording: RecordingId, stage: Stage, message: String },
+    SummaryReady { recording: RecordingId, title: String },
     ResourcesInstalled,
     InstallationFailed(String),
-    /// A meeting file could not be written to the meetings folder.
-    WriteFailed { meeting: MeetingId, message: String },
-    /// A meeting file changed outside the app: the meeting was reread.
-    MeetingReviewed(MeetingId),
-    /// A meeting folder appeared outside the app.
-    MeetingAppeared(MeetingId),
-    /// The meeting's folder disappeared outside the app: it is no longer in the list.
-    MeetingDisappeared(MeetingId),
-    /// The end of a meeting not processed yet was found on its Mac-audio track, long before the
-    /// end of its media ([`trim::meeting_end`]). The meeting is not queued in the meantime:
+    /// A recording file could not be written to the recordings folder.
+    WriteFailed { recording: RecordingId, message: String },
+    /// A recording file changed outside the app: the recording was reread.
+    RecordingReread(RecordingId),
+    /// A recording folder appeared outside the app.
+    RecordingAppeared(RecordingId),
+    /// The recording's folder disappeared outside the app: it is no longer in the list.
+    RecordingDisappeared(RecordingId),
+    /// The meeting's end was found on the Mac-audio track of a recording not processed yet, long
+    /// before the end of its media ([`trim::meeting_end`]). It is not queued in the meantime:
     /// it waits for [`Command::Trim`] or [`Command::DeclineTrim`], and stays to process if no
     /// answer comes (the app quits).
-    TrimProposed { meeting: MeetingId, end: f64 },
+    TrimProposed { recording: RecordingId, end: f64 },
     /// The search for a meeting's end is over without one: no long silence after the meeting,
-    /// or no Mac-audio track. The meeting goes on, or (asked by hand) waits for the user to place
+    /// or no Mac-audio track. The recording goes on, or (asked by hand) waits for the user to place
     /// the end.
-    NoEndFound(MeetingId),
+    NoEndFound(RecordingId),
     /// The Mac-audio track could not be read: as [`Event::NoEndFound`], with why.
-    EndSearchFailed { meeting: MeetingId, message: String },
-    /// The media was trimmed: the meeting's duration, markers and files follow it.
-    Trimmed(MeetingId),
+    EndSearchFailed { recording: RecordingId, message: String },
+    /// The media was trimmed: the recording's duration, markers and files follow it.
+    Trimmed(RecordingId),
     /// The trim failed: the original media is intact, the proposal stays open.
-    TrimFailed { meeting: MeetingId, message: String },
+    TrimFailed { recording: RecordingId, message: String },
 }
 
 /// Below this duration (in seconds), a recording is offered for deletion.
@@ -287,7 +287,7 @@ impl Job {
 }
 
 struct Processing {
-    meeting: MeetingId,
+    recording: RecordingId,
     job: Job,
 }
 
@@ -299,53 +299,53 @@ enum StageOutput {
 
 /// Greffier's core.
 pub struct Greffier {
-    folder: MeetingsFolder,
+    folder: RecordingsFolder,
     adapters: Adapters,
     settings: Settings,
     /// Most recent first.
-    meetings: Vec<Meeting>,
-    next_id: MeetingId,
+    recordings: Vec<Recording>,
+    next_id: RecordingId,
     capture: Option<LiveCapture>,
-    /// The pending meetings, in the order they will be processed.
-    file: VecDeque<MeetingId>,
+    /// The pending recordings, in the order they will be processed.
+    file: VecDeque<RecordingId>,
     processing: Option<Processing>,
     installation: Option<BoxedTask<()>>,
     verification: Option<BoxedTask<()>>,
     /// The state of the resources, reread on each advance.
     resources: Vec<Resource>,
-    /// The fingerprint of each meeting folder at the core's last pass (see
+    /// The fingerprint of each recording folder at the core's last pass (see
     /// [`Greffier::rescan_folder`]).
     fingerprints: HashMap<String, folder::watch::Fingerprints>,
     /// The search index (see [`Greffier::search`], ⌘K, and [`Greffier::find`], the agents').
     index: search::Index,
-    /// The meetings held while their trim is pending (see [`Greffier::trim`]).
+    /// The recordings held while their trim is pending (see [`Greffier::trim`]).
     trims: Vec<trim::PendingTrim>,
 }
 
 impl Greffier {
-    /// The core on a meetings folder, with the meetings it already contains. Opening writes
+    /// The core on a recordings folder, with the recordings it already contains. Opening writes
     /// nothing: the command line opens the folder this way to read it, while the app may be
     /// working in it (a trim under way, say).
     pub fn open(folder: impl Into<PathBuf>, adapters: Adapters) -> Greffier {
-        let folder = MeetingsFolder::new(folder);
-        let meetings = folder.read_all(1);
-        Greffier::with_meetings(folder.root(), adapters, meetings)
+        let folder = RecordingsFolder::new(folder);
+        let recordings = folder.read_all(1);
+        Greffier::with_recordings(folder.root(), adapters, recordings)
     }
 
-    /// The core of the process that works in the meetings folder (the app, at launch): what an
+    /// The core of the process that works in the recordings folder (the app, at launch): what an
     /// interrupted trim left behind is cleaned up first (ADR 0007), then the folder is opened.
     pub fn launch(folder: impl Into<PathBuf>, adapters: Adapters) -> Greffier {
-        let folder = MeetingsFolder::new(folder);
+        let folder = RecordingsFolder::new(folder);
         let recovered: Vec<String> = folder.names().into_iter().filter(|name| folder.recover_trim(name)).collect();
         let mut greffier = Greffier::open(folder.root(), adapters);
         greffier.match_durations_to_media(&recovered);
         greffier
     }
 
-    /// The core with already known meetings (the prototype's fake data).
-    pub fn with_meetings(folder: impl Into<PathBuf>, adapters: Adapters, mut meetings: Vec<Meeting>) -> Greffier {
+    /// The core with already known recordings (the prototype's fake data).
+    pub fn with_recordings(folder: impl Into<PathBuf>, adapters: Adapters, mut recordings: Vec<Recording>) -> Greffier {
         let mut file = VecDeque::new();
-        for r in &mut meetings {
+        for r in &mut recordings {
             if let Status::Running { stage, .. } = r.status {
                 r.status = Status::Pending(stage);
             }
@@ -353,16 +353,16 @@ impl Greffier {
                 file.push_back(r.id);
             }
         }
-        let next_id = meetings.iter().map(|r| r.id + 1).max().unwrap_or(1);
+        let next_id = recordings.iter().map(|r| r.id + 1).max().unwrap_or(1);
         let mut adapters = adapters;
         let resources = adapters.resources.state();
-        let folder = MeetingsFolder::new(folder);
+        let folder = RecordingsFolder::new(folder);
         let fingerprints = folder.all_fingerprints();
         let mut greffier = Greffier {
             folder,
             adapters,
             settings: Settings::default(),
-            meetings,
+            recordings,
             next_id,
             capture: None,
             file,
@@ -380,12 +380,12 @@ impl Greffier {
 
     // --- Reading the state ---------------------------------------------------------------
 
-    pub fn meetings(&self) -> &[Meeting] {
-        &self.meetings
+    pub fn recordings(&self) -> &[Recording] {
+        &self.recordings
     }
 
-    pub fn meeting(&self, id: MeetingId) -> Option<&Meeting> {
-        self.meetings.iter().find(|r| r.id == id)
+    pub fn recording(&self, id: RecordingId) -> Option<&Recording> {
+        self.recordings.iter().find(|r| r.id == id)
     }
 
     pub fn capture(&self) -> Option<&LiveCapture> {
@@ -405,25 +405,25 @@ impl Greffier {
         &self.settings
     }
 
-    /// A meeting's folder on disk.
-    pub fn meeting_folder(&self, id: MeetingId) -> Option<PathBuf> {
-        self.meeting(id).map(|r| self.folder.folder(&r.folder_name))
+    /// A recording's folder on disk.
+    pub fn recording_folder(&self, id: RecordingId) -> Option<PathBuf> {
+        self.recording(id).map(|r| self.folder.folder(&r.folder_name))
     }
 
-    /// A meeting's media file, if it exists (an imported media file that could not be muxed
+    /// A recording's media file, if it exists (an imported media file that could not be muxed
     /// to MP4 keeps its extension).
-    pub fn media_file(&self, id: MeetingId) -> Option<PathBuf> {
-        self.meeting(id).and_then(|r| self.folder.media(&r.folder_name))
+    pub fn media_file(&self, id: RecordingId) -> Option<PathBuf> {
+        self.recording(id).and_then(|r| self.folder.media(&r.folder_name))
     }
 
-    /// A meeting's media file, ready for the player: a video imported before Greffier gave
+    /// A recording's media file, ready for the player: a video imported before Greffier gave
     /// it a picture from 0 is repaired first, once, in place ([`folder::mp4::fill_leading_video_gap`]),
     /// and Greffier notes its own write so that the folder's next rescan does not take it for a
     /// change made outside the app.
-    pub fn media_to_play(&mut self, id: MeetingId) -> Option<PathBuf> {
+    pub fn media_to_play(&mut self, id: RecordingId) -> Option<PathBuf> {
         let file = self.media_file(id)?;
         if folder::mp4::fill_leading_video_gap(&file).unwrap_or(false) {
-            let name = self.meeting(id)?.folder_name.clone();
+            let name = self.recording(id)?.folder_name.clone();
             self.note_end(&name, &[Role::Media]);
         }
         Some(file)
@@ -444,22 +444,22 @@ impl Greffier {
         lexicon::people(&self.lexicon_text())
     }
 
-    pub fn folder(&self) -> &MeetingsFolder {
+    pub fn folder(&self) -> &RecordingsFolder {
         &self.folder
     }
 
-    /// A meeting's rank in the queue: 0 for the one being processed.
-    pub fn rank(&self, id: MeetingId) -> Option<usize> {
-        let running = self.processing.as_ref().map(|t| t.meeting);
+    /// A recording's rank in the queue: 0 for the one being processed.
+    pub fn rank(&self, id: RecordingId) -> Option<usize> {
+        let running = self.processing.as_ref().map(|t| t.recording);
         running.into_iter().chain(self.file.iter().copied()).position(|x| x == id)
     }
 
-    /// The estimated time until a queued meeting's processing ends, in seconds: the rest of its
-    /// own and that of the meetings ahead of it.
-    pub fn time_remaining(&self, id: MeetingId) -> Option<f64> {
+    /// The estimated time until a queued recording's processing ends, in seconds: the rest of its
+    /// own and that of the recordings ahead of it.
+    pub fn time_remaining(&self, id: RecordingId) -> Option<f64> {
         let rank = self.rank(id)?;
-        let running = self.processing.as_ref().map(|t| t.meeting);
-        running.into_iter().chain(self.file.iter().copied()).take(rank + 1).map(|x| self.meeting(x).and_then(Meeting::estimated_time_remaining)).sum()
+        let running = self.processing.as_ref().map(|t| t.recording);
+        running.into_iter().chain(self.file.iter().copied()).take(rank + 1).map(|x| self.recording(x).and_then(Recording::estimated_time_remaining)).sum()
     }
 
     pub fn today(&self) -> DateTime {
@@ -499,13 +499,13 @@ impl Greffier {
     }
 
     /// Why the Mac must not go to sleep automatically, while it must not: during a capture
-    /// (the display too), and during processing (a meeting running or pending in the queue). The
+    /// (the display too), and during processing (a recording running or pending in the queue). The
     /// UI turns it into a macOS sleep-prevention assertion.
     pub fn keep_mac_awake(&self) -> Option<Wake> {
         if self.capture.is_some() {
             Some(Wake { reason: "Greffier enregistre une réunion", screen: true })
         } else if self.processing.is_some() || !self.file.is_empty() {
-            Some(Wake { reason: "Greffier traite une réunion", screen: false })
+            Some(Wake { reason: "Greffier traite un enregistrement", screen: false })
         } else {
             None
         }
@@ -516,16 +516,16 @@ impl Greffier {
     pub fn execute(&mut self, command: Command) -> Result<Vec<Event>, Rejection> {
         let mut ev = Vec::new();
         let affected = match &command {
-            Command::SpeakerCount { meeting, .. }
-            | Command::Redo { meeting, .. }
-            | Command::NameSpeaker { meeting, .. }
-            | Command::MergeSpeakers { meeting, .. }
-            | Command::SplitSpeaker { meeting, .. }
-            | Command::Resolve { meeting, .. }
-            | Command::CorrectUtterance { meeting, .. }
-            | Command::CheckAction { meeting, .. }
-            | Command::Pin { meeting, .. }
-            | Command::Trim { meeting, .. } => Some(*meeting),
+            Command::SpeakerCount { recording, .. }
+            | Command::Redo { recording, .. }
+            | Command::NameSpeaker { recording, .. }
+            | Command::MergeSpeakers { recording, .. }
+            | Command::SplitSpeaker { recording, .. }
+            | Command::Resolve { recording, .. }
+            | Command::CorrectUtterance { recording, .. }
+            | Command::CheckAction { recording, .. }
+            | Command::Pin { recording, .. }
+            | Command::Trim { recording, .. } => Some(*recording),
             Command::Process(id) | Command::KeepShortRecording(id) | Command::StopProcessing(id) | Command::MarkRead(id) | Command::DeclineTrim(id) | Command::FindEnd(id) => Some(*id),
             _ => None,
         };
@@ -542,10 +542,10 @@ impl Greffier {
                 e.speaker_count = n;
                 self.write_capture_sheet();
             }
-            Command::SpeakerCount { meeting, number } => self.meeting_mut(meeting)?.speaker_count = number,
+            Command::SpeakerCount { recording, number } => self.recording_mut(recording)?.speaker_count = number,
             Command::Process(id) => {
                 self.check_no_pending_trim(id)?;
-                let r = self.meeting_mut(id)?;
+                let r = self.recording_mut(id)?;
                 let stage = match &r.status {
                     Status::Failed { stage, .. } => *stage,
                     Status::ToProcess | Status::CaptureInterrupted => match r.completed_stage {
@@ -560,22 +560,22 @@ impl Greffier {
                 self.enqueue(id, stage);
             }
             Command::KeepShortRecording(id) => {
-                let r = self.meeting_mut(id)?;
+                let r = self.recording_mut(id)?;
                 if r.status == Status::ToProcess && r.completed_stage.is_none() && self.settings.process_on_stop {
                     self.enqueue(id, Stage::Transcription);
                 }
             }
-            Command::Redo { meeting, stage } => {
-                self.check_no_pending_trim(meeting)?;
-                let r = self.meeting_mut(meeting)?;
+            Command::Redo { recording, stage } => {
+                self.check_no_pending_trim(recording)?;
+                let r = self.recording_mut(recording)?;
                 if !r.can_redo(stage) {
                     return impossible(if r.status.in_queue() { Reason::AlreadyInQueue } else { Reason::EarlierStagesNotDone });
                 }
                 r.completed_stage = stage.previous();
-                self.enqueue(meeting, stage);
+                self.enqueue(recording, stage);
             }
             Command::StopProcessing(id) => {
-                let r = self.meeting_mut(id)?;
+                let r = self.recording_mut(id)?;
                 if !r.status.in_queue() {
                     return impossible(Reason::NotProcessing);
                 }
@@ -583,12 +583,12 @@ impl Greffier {
                 self.remove_from_queue(id);
             }
             Command::Delete(id) => self.delete(id)?,
-            Command::NameSpeaker { meeting, speaker, name } => {
+            Command::NameSpeaker { recording, speaker, name } => {
                 let name = name.trim();
                 if name.is_empty() {
                     return impossible(Reason::EmptyName);
                 }
-                let r = self.meeting_mut(meeting)?;
+                let r = self.recording_mut(recording)?;
                 speaker_mut(r, speaker)?;
                 // Naming a merged speaker names the one replacing it: a split leaves that name to
                 // the one that stays, and the merged speaker finds its own again.
@@ -596,8 +596,8 @@ impl Greffier {
                 let i = r.displayed_speaker(speaker);
                 r.speakers[i].suggested_merge = None;
             }
-            Command::MergeSpeakers { meeting, speaker, into } => {
-                let r = self.meeting_mut(meeting)?;
+            Command::MergeSpeakers { recording, speaker, into } => {
+                let r = self.recording_mut(recording)?;
                 speaker_mut(r, speaker)?;
                 speaker_mut(r, into)?;
                 let (i, j) = (r.displayed_speaker(speaker), r.displayed_speaker(into));
@@ -607,55 +607,55 @@ impl Greffier {
                 r.speakers[speaker].suggested_merge = None;
                 r.speakers[i].suggested_merge = None;
             }
-            Command::SplitSpeaker { meeting, speaker } => {
-                let r = self.meeting_mut(meeting)?;
+            Command::SplitSpeaker { recording, speaker } => {
+                let r = self.recording_mut(recording)?;
                 speaker_mut(r, speaker)?;
                 if !r.split(speaker) {
                     return impossible(Reason::NotMerged);
                 }
             }
-            Command::Resolve { meeting, passage, resolution } => {
-                let r = self.meeting_mut(meeting)?;
+            Command::Resolve { recording, passage, resolution } => {
+                let r = self.recording_mut(recording)?;
                 transcription_editable(r)?;
                 resolve(r, passage, resolution)?;
             }
-            Command::CorrectUtterance { meeting, utterance, text } => {
-                let r = self.meeting_mut(meeting)?;
+            Command::CorrectUtterance { recording, utterance, text } => {
+                let r = self.recording_mut(recording)?;
                 transcription_editable(r)?;
                 correct_utterance(r, utterance, text)?;
             }
-            Command::CheckAction { meeting, action, done } => {
-                let r = self.meeting(meeting).ok_or(Rejection::UnknownMeeting(meeting))?;
+            Command::CheckAction { recording, action, done } => {
+                let r = self.recording(recording).ok_or(Rejection::UnknownRecording(recording))?;
                 if action >= summary::checkbox_count(&r.summary) {
                     return impossible(Reason::UnknownAction);
                 }
                 // The summary file is the agent's: only the checkbox is changed there, and it is authoritative.
                 let name = r.folder_name.clone();
                 let file = self.folder.tick_in_summary(&name, action, done)?;
-                let r = self.meeting_mut(meeting)?;
+                let r = self.recording_mut(recording)?;
                 match file {
                     Some(md) => r.set_summary(md),
                     None => _ = summary::tick(&mut r.summary, action, done),
                 }
                 self.note_end(&name, &[Role::Summary]);
             }
-            Command::MarkRead(id) => self.meeting_mut(id)?.is_new = false,
-            Command::Pin { meeting, pinned } => self.meeting_mut(meeting)?.pinned = pinned,
-            Command::ChangeTitle { meeting, title } => {
+            Command::MarkRead(id) => self.recording_mut(id)?.is_new = false,
+            Command::Pin { recording, pinned } => self.recording_mut(recording)?.pinned = pinned,
+            Command::ChangeTitle { recording, title } => {
                 let title = title.trim();
                 if title.is_empty() {
                     return impossible(Reason::EmptyTitle);
                 }
-                let r = self.meeting_mut(meeting)?;
+                let r = self.recording_mut(recording)?;
                 if matches!(r.status, Status::Running { .. }) {
                     return impossible(Reason::TitleWhileRunning);
                 }
-                if matches!(self.trim(meeting), Some(trim::TrimState::Trimming { .. })) {
+                if matches!(self.trim(recording), Some(trim::TrimState::Trimming { .. })) {
                     return impossible(Reason::TitleWhileTrimming);
                 }
-                let r = self.meeting_mut(meeting)?;
+                let r = self.recording_mut(recording)?;
                 r.title = title.to_string();
-                self.rename_from_title(meeting, &mut ev);
+                self.rename_from_title(recording, &mut ev);
             }
             Command::ChangeSettings(r) => {
                 let cache = (r.search_cache != self.settings.search_cache).then(|| r.search_cache.clone());
@@ -688,16 +688,16 @@ impl Greffier {
                 self.note_end(&r.folder_name.clone(), &Role::ALL);
                 self.next_id += 1;
                 // Most recent first.
-                let storage = self.meetings.iter().position(|x| x.start <= r.start).unwrap_or(self.meetings.len());
-                self.meetings.insert(storage, r);
-                ev.push(Event::MeetingImported(id));
+                let storage = self.recordings.iter().position(|x| x.start <= r.start).unwrap_or(self.recordings.len());
+                self.recordings.insert(storage, r);
+                ev.push(Event::RecordingImported(id));
                 self.persist(id, &mut ev);
                 // An import is processed when the user says so: only the proposal is waited for.
                 if import.find_end {
                     self.look_for_end(id, trim::TrimOrigin::Imported, false);
                 }
             }
-            Command::Trim { meeting, start, end } => self.start_trim(meeting, start, end)?,
+            Command::Trim { recording, start, end } => self.start_trim(recording, start, end)?,
             Command::DeclineTrim(id) => self.decline_trim(id)?,
             Command::FindEnd(id) => self.find_end(id)?,
         }
@@ -708,23 +708,23 @@ impl Greffier {
         Ok(ev)
     }
 
-    /// Writes the meeting's files (sheet, transcriptions) and notes those that are present.
-    fn persist(&mut self, id: MeetingId, ev: &mut Vec<Event>) {
-        let Some(r) = self.meeting(id) else { return };
+    /// Writes the recording's files (sheet, transcriptions) and notes those that are present.
+    fn persist(&mut self, id: RecordingId, ev: &mut Vec<Event>) {
+        let Some(r) = self.recording(id) else { return };
         let name = r.folder_name.clone();
         let result = self.folder.write_files(r);
         let files = self.folder.present_roles(&name);
-        if let Ok(r) = self.meeting_mut(id) {
+        if let Ok(r) = self.recording_mut(id) {
             r.files = files;
         }
         self.note_end(&name, result.as_deref().unwrap_or_default());
         if let Err(message) = result {
-            ev.push(Event::WriteFailed { meeting: id, message });
+            ev.push(Event::WriteFailed { recording: id, message });
         }
     }
 
-    fn meeting_mut(&mut self, id: MeetingId) -> Result<&mut Meeting, Rejection> {
-        self.meetings.iter_mut().find(|r| r.id == id).ok_or(Rejection::UnknownMeeting(id))
+    fn recording_mut(&mut self, id: RecordingId) -> Result<&mut Recording, Rejection> {
+        self.recordings.iter_mut().find(|r| r.id == id).ok_or(Rejection::UnknownRecording(id))
     }
 
     fn start_capture(&mut self) -> Result<(), Rejection> {
@@ -750,7 +750,7 @@ impl Greffier {
         }
         let start = self.adapters.clock.now();
         let name = self.folder.available_name(start, "Réunion");
-        self.folder.create(&name).map_err(|detail| Reason::Failed { what: Operation::CreateMeetingFolder, detail })?;
+        self.folder.create(&name).map_err(|detail| Reason::Failed { what: Operation::CreateRecordingFolder, detail })?;
         let request = CaptureRequest { file: self.folder.file(&name, Role::Media), sources };
         self.adapters.capture.start(request).map_err(|detail| Reason::Failed { what: Operation::StartCapture, detail })?;
         self.capture = Some(LiveCapture { start, duration: 0.0, levels: Levels::default(), markers: vec![], speaker_count: None, folder_name: name, sources });
@@ -759,11 +759,11 @@ impl Greffier {
     }
 
     /// The sheet of the capture in progress, rewritten at each marker: if the app or the Mac
-    /// stops dead, the meeting is reread as "capture interrupted" with its markers and its
+    /// stops dead, the recording is reread as "capture interrupted" with its markers and its
     /// speaker count (the duration then comes from the media's fragments already written).
     fn write_capture_sheet(&self) {
         let Some(e) = &self.capture else { return };
-        let mut r = recorded_meeting(0, e, 0.0);
+        let mut r = captured_recording(0, e, 0.0);
         r.status = Status::Capturing;
         let _ = self.folder.write(&r);
     }
@@ -779,8 +779,8 @@ impl Greffier {
         };
         let id = self.next_id;
         self.next_id += 1;
-        self.meetings.insert(0, recorded_meeting(id, &e, duration));
-        ev.push(Event::MeetingRecorded(id));
+        self.recordings.insert(0, captured_recording(id, &e, duration));
+        ev.push(Event::RecordingCaptured(id));
         if duration < MIN_DURATION {
             // Not queued while the user decides: a false start is neither transcribed nor sent to
             // the agent before being kept (`Command::KeepShortRecording`).
@@ -795,7 +795,7 @@ impl Greffier {
         Ok(())
     }
 
-    /// Keeps the meeting of a capture that did not end normally, as "capture interrupted",
+    /// Keeps the recording of a capture that did not end normally, as "capture interrupted",
     /// with what was captured. The duration is the one the capture returned, otherwise that of
     /// the fragments already written, otherwise the last known one. It is not queued: it is
     /// processed whenever the user wants.
@@ -804,23 +804,23 @@ impl Greffier {
         let duration = duration.or_else(|| folder::mp4_duration(&file)).unwrap_or(e.duration);
         let id = self.next_id;
         self.next_id += 1;
-        let mut r = recorded_meeting(id, e, duration);
+        let mut r = captured_recording(id, e, duration);
         r.status = Status::CaptureInterrupted;
-        self.meetings.insert(0, r);
-        ev.push(Event::CaptureInterrupted { meeting: id, message });
+        self.recordings.insert(0, r);
+        ev.push(Event::CaptureInterrupted { recording: id, message });
         self.persist(id, ev);
     }
 
-    fn enqueue(&mut self, id: MeetingId, stage: Stage) {
-        if let Ok(r) = self.meeting_mut(id) {
+    fn enqueue(&mut self, id: RecordingId, stage: Stage) {
+        if let Ok(r) = self.recording_mut(id) {
             r.status = Status::Pending(stage);
             self.file.push_back(id);
         }
     }
 
-    /// Stops the meeting's processing if it is running, and removes it from the queue.
-    fn remove_from_queue(&mut self, id: MeetingId) {
-        if let Some(mut t) = self.processing.take_if(|t| t.meeting == id) {
+    /// Stops the recording's processing if it is running, and removes it from the queue.
+    fn remove_from_queue(&mut self, id: RecordingId) {
+        if let Some(mut t) = self.processing.take_if(|t| t.recording == id) {
             t.job.stop();
         }
         self.file.retain(|x| *x != id);
@@ -829,7 +829,7 @@ impl Greffier {
     // --- Time ----------------------------------------------------------------------------
 
     /// Moves `elapsed` seconds forward: the capture, the resource installation and the
-    /// processing queue advance. Only one meeting is processed at a time; during a capture, no
+    /// processing queue advance. Only one recording is processed at a time; during a capture, no
     /// stage starts (the one running goes to the end).
     pub fn advance(&mut self, elapsed: f64) -> Vec<Event> {
         let mut ev = Vec::new();
@@ -868,33 +868,33 @@ impl Greffier {
         if self.processing.is_none()
             && self.capture.is_none()
             && let Some(id) = self.file.pop_front()
-            && let Some(Status::Pending(stage)) = self.meeting(id).map(|r| r.status.clone())
+            && let Some(Status::Pending(stage)) = self.recording(id).map(|r| r.status.clone())
         {
             self.start_stage(id, stage, &mut ev);
         }
         self.advance_processing(elapsed, &mut ev);
-        // A stage done, a capture stopped: meetings have changed.
+        // A stage done, a capture stopped: recordings have changed.
         if !ev.is_empty() {
             self.indexer();
         }
         ev
     }
 
-    fn start_stage(&mut self, id: MeetingId, stage: Stage, ev: &mut Vec<Event>) {
+    fn start_stage(&mut self, id: RecordingId, stage: Stage, ev: &mut Vec<Event>) {
         match self.prepare(id, stage) {
             Ok(job) => {
-                if let Ok(r) = self.meeting_mut(id) {
+                if let Ok(r) = self.recording_mut(id) {
                     r.status = Status::Running { stage, progress: 0.0 };
                 }
-                self.processing = Some(Processing { meeting: id, job });
+                self.processing = Some(Processing { recording: id, job });
                 self.persist(id, ev);
             }
             Err(message) => self.failure(id, stage, message, ev),
         }
     }
 
-    fn prepare(&mut self, id: MeetingId, stage: Stage) -> Result<Job, String> {
-        let r = self.meeting(id).ok_or("réunion inconnue")?.clone();
+    fn prepare(&mut self, id: RecordingId, stage: Stage) -> Result<Job, String> {
+        let r = self.recording(id).ok_or("enregistrement inconnu")?.clone();
         let audio = self.folder.media(&r.folder_name).unwrap_or_else(|| self.folder.file(&r.folder_name, Role::Media));
         let a = &mut self.adapters;
         self.resources = a.resources.state();
@@ -913,7 +913,7 @@ impl Greffier {
                 let lexicon = self.settings.lexicon.as_ref().and_then(|l| std::fs::read_to_string(l).ok()).unwrap_or_default();
                 let request = ReviewRequest {
                     media: audio,
-                    meetings_folder: self.folder.root().to_path_buf(),
+                    recordings_folder: self.folder.root().to_path_buf(),
                     folder_name: r.folder_name.clone(),
                     title: r.title.clone(),
                     start: r.start,
@@ -928,7 +928,7 @@ impl Greffier {
             Stage::Summary => {
                 self.folder.create(&r.folder_name)?;
                 let request = SummaryRequest {
-                    meetings_folder: self.folder.root().to_path_buf(),
+                    recordings_folder: self.folder.root().to_path_buf(),
                     context_folders: self.settings.context_folders.clone(),
                     summary_file: self.folder.file(&r.folder_name, Role::Summary),
                     sheet: self.folder.file(&r.folder_name, Role::Sheet),
@@ -960,7 +960,7 @@ impl Greffier {
 
     fn advance_processing(&mut self, elapsed: f64, ev: &mut Vec<Event>) {
         let Some(t) = &mut self.processing else { return };
-        let (id, stage) = (t.meeting, t.job.stage());
+        let (id, stage) = (t.recording, t.job.stage());
         let issue = |p: Result<f64, String>, on_done: bool| match p {
             Err(e) => TaskProgress::Failed(e),
             Ok(_) if on_done => TaskProgress::Done(()),
@@ -983,7 +983,7 @@ impl Greffier {
         };
         match issue {
             TaskProgress::Running(p) => {
-                if let Ok(r) = self.meeting_mut(id) {
+                if let Ok(r) = self.recording_mut(id) {
                     r.status = Status::Running { stage, progress: p };
                 }
             }
@@ -1010,14 +1010,14 @@ impl Greffier {
 
     /// Applies the output of a finished stage, then starts the next one (or makes it pending
     /// during a capture).
-    fn apply(&mut self, id: MeetingId, stage: Stage, produced: StageOutput, ev: &mut Vec<Event>) {
+    fn apply(&mut self, id: RecordingId, stage: Stage, produced: StageOutput, ev: &mut Vec<Event>) {
         // The agent's session is kept even if its summary is rejected: it can be resumed.
         if let StageOutput::Summary(result) = &produced
-            && let Ok(r) = self.meeting_mut(id)
+            && let Ok(r) = self.recording_mut(id)
         {
             r.agent_sessions.summary = result.session.clone();
         }
-        let name = self.meeting(id).map(|r| r.folder_name.clone()).unwrap_or_default();
+        let name = self.recording(id).map(|r| r.folder_name.clone()).unwrap_or_default();
         let contents = match &produced {
             StageOutput::Summary(..) => match self.folder.read_summary(&name) {
                 Ok(md) => Some(md),
@@ -1031,7 +1031,7 @@ impl Greffier {
         // The summary was just written by the agent for Greffier: it is not a change made
         // outside the app.
         if contents.is_some()
-            && let Some(name) = self.meeting(id).map(|r| r.folder_name.clone())
+            && let Some(name) = self.recording(id).map(|r| r.folder_name.clone())
         {
             self.note_end(&name, &[Role::Summary]);
         }
@@ -1040,7 +1040,7 @@ impl Greffier {
             _ => Vec::new(),
         };
         let capturing = self.capture.is_some();
-        let Ok(r) = self.meeting_mut(id) else { return };
+        let Ok(r) = self.recording_mut(id) else { return };
         match produced {
             StageOutput::Transcription(words, turns) => {
                 let a = attribution::attribute(attribution::without_noises(words), turns);
@@ -1073,12 +1073,12 @@ impl Greffier {
             }
         }
         r.completed_stage = Some(stage);
-        ev.push(Event::StageDone { meeting: id, stage });
+        ev.push(Event::StageDone { recording: id, stage });
         match stage.next() {
             None => {
                 r.status = Status::Done;
                 r.is_new = true;
-                ev.push(Event::SummaryReady { meeting: id, title: r.title.clone() });
+                ev.push(Event::SummaryReady { recording: id, title: r.title.clone() });
                 self.rename_from_title(id, ev);
             }
             Some(next) if capturing => {
@@ -1092,7 +1092,7 @@ impl Greffier {
 
     /// Writes to the lexicon the errors learned by the review that it does not know yet;
     /// returns those that were written. Without a lexicon, nothing is written.
-    fn enrich_lexicon(&mut self, id: MeetingId, additions: &[LexiconAddition], ev: &mut Vec<Event>) -> Vec<LexiconAddition> {
+    fn enrich_lexicon(&mut self, id: RecordingId, additions: &[LexiconAddition], ev: &mut Vec<Event>) -> Vec<LexiconAddition> {
         let Some(path) = self.settings.lexicon.clone() else { return Vec::new() };
         if additions.is_empty() {
             return Vec::new();
@@ -1105,38 +1105,38 @@ impl Greffier {
         match lexicon::write(&path, &md) {
             Ok(()) => added,
             Err(e) => {
-                ev.push(Event::WriteFailed { meeting: id, message: format!("{} : {e}", path.display()) });
+                ev.push(Event::WriteFailed { recording: id, message: format!("{} : {e}", path.display()) });
                 Vec::new()
             }
         }
     }
 
-    fn failure(&mut self, id: MeetingId, stage: Stage, message: String, ev: &mut Vec<Event>) {
-        if let Ok(r) = self.meeting_mut(id) {
+    fn failure(&mut self, id: RecordingId, stage: Stage, message: String, ev: &mut Vec<Event>) {
+        if let Ok(r) = self.recording_mut(id) {
             r.status = Status::Failed { stage, message: message.clone() };
         }
-        ev.push(Event::StageFailed { meeting: id, stage, message });
+        ev.push(Event::StageFailed { recording: id, stage, message });
         self.persist(id, ev);
     }
 }
 
-/// The meeting of a capture: its folder, its start, its markers and its speaker count.
+/// The recording of a capture: its folder, its start, its markers and its speaker count.
 /// Duration and markers to the hundredth of a second, as in the sheet.
-fn recorded_meeting(id: MeetingId, e: &LiveCapture, duration: f64) -> Meeting {
+fn captured_recording(id: RecordingId, e: &LiveCapture, duration: f64) -> Recording {
     let hundredth = |t: f64| (t * 100.0).round() / 100.0;
-    let mut r = Meeting::new(id, e.folder_name.clone(), e.start, hundredth(duration));
+    let mut r = Recording::new(id, e.folder_name.clone(), e.start, hundredth(duration));
     r.speaker_count = e.speaker_count;
     r.markers = e.markers.iter().enumerate().map(|(i, t)| Marker { instant: hundredth(*t), label: format!("Repère {}", i + 1) }).collect();
     r
 }
 
-fn speaker_mut(r: &mut Meeting, i: usize) -> Result<&mut Speaker, Rejection> {
+fn speaker_mut(r: &mut Recording, i: usize) -> Result<&mut Speaker, Rejection> {
     r.speakers.get_mut(i).ok_or(Rejection::Impossible(Reason::UnknownSpeaker))
 }
 
 /// The transcription cannot be corrected while a stage is about to redo it: the transcription
 /// starts from scratch, the review reopens every passage to check.
-fn transcription_editable(r: &Meeting) -> Result<(), Rejection> {
+fn transcription_editable(r: &Recording) -> Result<(), Rejection> {
     match r.status {
         Status::Running { stage, .. } | Status::Pending(stage) if stage <= Stage::Review => {
             impossible(Reason::TranscriptionBeingProcessed)
@@ -1146,7 +1146,7 @@ fn transcription_editable(r: &Meeting) -> Result<(), Rejection> {
 }
 
 /// Keeps the change to an utterance's text as a manual correction.
-fn correct_utterance(r: &mut Meeting, utterance: usize, text: String) -> Result<(), Rejection> {
+fn correct_utterance(r: &mut Recording, utterance: usize, text: String) -> Result<(), Rejection> {
     let text = text.trim();
     if text.is_empty() {
         return impossible(Reason::EmptyUtterance);
@@ -1201,7 +1201,7 @@ fn word_difference(before: &str, after: &str) -> Option<(usize, usize, String)> 
 
 /// Resolves a passage to check: the utterance's text goes from what the passage shows in it
 /// (the excerpt, the hypothesis or the correction) to what the resolution puts there.
-fn resolve(r: &mut Meeting, passage: usize, resolution: Resolution) -> Result<(), Rejection> {
+fn resolve(r: &mut Recording, passage: usize, resolution: Resolution) -> Result<(), Rejection> {
     let Some(p) = r.passages.get(passage) else { return impossible(Reason::UnknownPassage) };
     let status = match resolution {
         Resolution::AcceptHypothesis if p.hypothesis.is_none() => return impossible(Reason::NoHypothesis),
@@ -1242,7 +1242,7 @@ fn hypothesis(h: Option<String>) -> Option<String> {
 /// stack on the previous one). What does not apply (unknown utterance or speaker, missing
 /// text) is discarded and does not go into the log. `added`: the errors actually written to
 /// the lexicon.
-fn apply_review(r: &mut Meeting, result: ReviewResult, added: Vec<LexiconAddition>) {
+fn apply_review(r: &mut Recording, result: ReviewResult, added: Vec<LexiconAddition>) {
     if r.raw.is_empty() {
         r.raw = r.utterances.iter().map(|x| Utterance { passages: vec![], ..x.clone() }).collect();
     }
@@ -1303,7 +1303,7 @@ fn apply_review(r: &mut Meeting, result: ReviewResult, added: Vec<LexiconAdditio
     r.review = Some(log);
 }
 
-fn for_agent(r: &Meeting, utterances: &[Utterance]) -> Vec<AgentUtterance> {
+fn for_agent(r: &Recording, utterances: &[Utterance]) -> Vec<AgentUtterance> {
     utterances
         .iter()
         .enumerate()

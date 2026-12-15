@@ -1,7 +1,7 @@
-//! Sidebar: record button, navigation, meetings by section, right-click menu.
+//! Sidebar: record button, navigation, recordings by section, right-click menu.
 //!
-//! The sidebar stays short whatever the number of meetings (issue #84): it lists what is alive,
-//! and the long tail waits in « Plus tôt » by month, behind ⌘K and the command line. Each meeting
+//! The sidebar stays short whatever the number of recordings (issue #84): it lists what is alive,
+//! and the long tail waits in « Plus tôt » by month, behind ⌘K and the command line. Each recording
 //! is listed once, in the first of: « Épinglées » (the pin, the only state stored, in the sheet),
 //! « À revoir » (waiting for the user), its period in the window (« Aujourd'hui » to « Semaine
 //! dernière »), or its month in « Plus tôt ». Everything but the pin is derived from the date and
@@ -13,7 +13,7 @@ use rune::{Color, El, col, el, row, text};
 use rune_kit::shell::{INDENT, RowStatus, Sidebar, SidebarHeader, SidebarRow};
 use rune_kit::{Kit, MenuItem, Spinner, context_menu};
 
-use greffier_core::{Command, DateTime, Meeting, MeetingId, Stage, Status};
+use greffier_core::{Command, DateTime, Recording, RecordingId, Stage, Status};
 
 use crate::ui::{self, glyph, red, tnum};
 use crate::{App, Page, Tab, redo, trim};
@@ -33,7 +33,7 @@ impl Period {
     pub const ALL: [Period; 5] = [Period::Today, Period::Yesterday, Period::ThisWeek, Period::LastWeek, Period::Earlier];
 }
 
-/// The section of a meeting that started on `start`, seen from `today`. Weeks start on Monday;
+/// The section of a recording that started on `start`, seen from `today`. Weeks start on Monday;
 /// yesterday is « Hier » even when it was last week's Sunday.
 pub fn period(start: DateTime, today: DateTime) -> Period {
     let days_ago = start.days_until(today);
@@ -47,7 +47,7 @@ pub fn period(start: DateTime, today: DateTime) -> Period {
     }
 }
 
-/// Where a meeting is listed: each meeting in one place only.
+/// Where a recording is listed: each recording in one place only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Pinned,
@@ -58,14 +58,14 @@ pub enum Place {
     Period(Period),
 }
 
-/// The meeting waits for the user whatever its date: to process, failed, capture interrupted.
-fn waiting(m: &Meeting) -> bool {
+/// The recording waits for the user whatever its date: to process, failed, capture interrupted.
+fn waiting(m: &Recording) -> bool {
     matches!(m.status, Status::ToProcess | Status::Failed { .. } | Status::CaptureInterrupted)
 }
 
-/// Where the meeting is listed, seen from `today`. Meetings in the queue stay where their date
+/// Where the recording is listed, seen from `today`. Recordings in the queue stay where their date
 /// puts them; a summary not opened yet is no reason to review (it keeps its unread dot).
-pub fn place(m: &Meeting, today: DateTime) -> Place {
+pub fn place(m: &Recording, today: DateTime) -> Place {
     let p = period(m.start, today);
     if m.pinned {
         Place::Pinned
@@ -85,7 +85,7 @@ enum Urgency {
     Running,
 }
 
-fn urgency(m: &Meeting, place: Place) -> Option<Urgency> {
+fn urgency(m: &Recording, place: Place) -> Option<Urgency> {
     if m.status.in_queue() {
         Some(Urgency::Running)
     } else if waiting(m) || place == Place::ToReview {
@@ -97,7 +97,7 @@ fn urgency(m: &Meeting, place: Place) -> Option<Urgency> {
     }
 }
 
-/// How many meetings an expanded month lists, and adds with « Afficher plus ».
+/// How many recordings an expanded month lists, and adds with « Afficher plus ».
 pub const MONTH_PAGE: usize = 20;
 /// The months « Plus tôt » lists before « Mois précédents… ».
 const RECENT_MONTHS: usize = 12;
@@ -139,10 +139,10 @@ impl App {
             eprintln!("greffier: settings: {e}");
         }
     }
-    /// Pins or unpins a meeting (« Épingler », « Retirer des épinglées »).
-    pub fn pin(&mut self, id: MeetingId, pinned: bool) {
+    /// Pins or unpins a recording (« Épingler », « Retirer des épinglées »).
+    pub fn pin(&mut self, id: RecordingId, pinned: bool) {
         self.menu = None;
-        self.command(Command::Pin { meeting: id, pinned });
+        self.command(Command::Pin { recording: id, pinned });
     }
 }
 
@@ -188,7 +188,7 @@ fn record_button(s: &App, k: &Kit) -> El {
 }
 
 // rune_kit draws a section's title and an unselected row's title in the same `text_muted`, so the
-// periods and their meetings blend together (issue #41). It has no colour setters for them: each
+// periods and their recordings blend together (issue #41). It has no colour setters for them: each
 // is built with a copy of the kit whose tokens moved along the kit's own ramp (`text_base`,
 // `text_muted`, `text_faint`), so both appearances follow. A moved token recolours everything
 // that build draws in it; replace these kits with rune_kit colour setters if it ever gets them.
@@ -201,10 +201,10 @@ fn section_kit(k: &Kit) -> Kit {
     h
 }
 
-/// The kit for the meetings' rows: an unselected title a third of the way from `text_muted` to
+/// The kit for the recordings' rows: an unselected title a third of the way from `text_muted` to
 /// `text_base`, which stays the selected row's, so the selection still stands out where its fill
 /// is faint (dark). The subtitle moves up to `text_muted` with `SidebarRow::subtitle_color`.
-fn meeting_kit(k: &Kit) -> Kit {
+fn recording_kit(k: &Kit) -> Kit {
     let mut r = k.clone();
     r.c.text_muted = toward(k.c.text_muted, k.c.text_base, 1.0 / 3.0);
     r
@@ -216,13 +216,13 @@ fn toward(a: Color, b: Color, t: f32) -> Color {
     Color::from_oklab(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t))
 }
 
-/// What the meeting waits for from the user, for its row's badge: « à traiter », « fin à
+/// What the recording waits for from the user, for its row's badge: « à traiter », « fin à
 /// confirmer »…, « échec », « interrompue », « 2 à vérifier ».
-fn waiting_for(s: &App, m: &Meeting) -> Option<String> {
+fn waiting_for(s: &App, m: &Recording) -> Option<String> {
     use greffier_core::trim::TrimState;
     match &m.status {
         Status::ToProcess => Some(
-            // A trim waiting for the user, after an import that did not open the meeting, say.
+            // A trim waiting for the user, after an import that did not open the recording, say.
             match s.core.trim(m.id) {
                 None => "à traiter",
                 Some(TrimState::Analyzing) => "recherche de la fin",
@@ -239,9 +239,9 @@ fn waiting_for(s: &App, m: &Meeting) -> Option<String> {
     }
 }
 
-/// A meeting's row in `place`, `depth` steps in (a month's meetings); `rows` is [`meeting_kit`],
+/// A recording's row in `place`, `depth` steps in (a month's recordings); `rows` is [`recording_kit`],
 /// `k` the app's kit (its right-click menu).
-fn meeting_row(s: &App, m: &Meeting, place: Place, depth: u8, k: &Kit, rows: &Kit, layer: &mut Vec<El>) -> El {
+fn recording_row(s: &App, m: &Recording, place: Place, depth: u8, k: &Kit, rows: &Kit, layer: &mut Vec<El>) -> El {
     let id = m.id;
     // The window's sections say the day; elsewhere the row says it.
     let start = match place {
@@ -249,19 +249,19 @@ fn meeting_row(s: &App, m: &Meeting, place: Place, depth: u8, k: &Kit, rows: &Ki
         _ => format!("{} {}", m.start.short_day(), m.start.short_time()),
     };
     let badge = waiting_for(s, m);
-    // A badge takes the room of the duration, which the meeting's page gives.
+    // A badge takes the room of the duration, which the recording's page gives.
     let subtitle = match &m.status {
         Status::Pending(_) | Status::Running { .. } => format!("{start} · {}", ui::status_line(s, m)),
         _ if badge.is_some() => start,
         _ => format!("{start} · {}", ui::dur(m.duration)),
     };
-    let title = crate::meeting::display_title(m, false);
+    let title = crate::recording::display_title(m, false);
     let mut r = SidebarRow::new(title)
         .height(46.0)
         .depth(depth)
         .subtitle(subtitle)
         .subtitle_color(k.c.text_muted)
-        .selected(s.page == Page::Meeting(id) || s.menu.is_some_and(|(mid, _)| mid == id))
+        .selected(s.page == Page::Recording(id) || s.menu.is_some_and(|(mid, _)| mid == id))
         .on_select(move |s: &mut App, tx| s.open_from_sidebar(id, tx));
     if let Some(b) = badge {
         r = r.badge(b);
@@ -291,7 +291,7 @@ fn meeting_row(s: &App, m: &Meeting, place: Place, depth: u8, k: &Kit, rows: &Ki
             s.tab = Tab::Transcript;
         }));
     }
-    // A trim pending holds the processing: it is settled on the meeting's page.
+    // A trim pending holds the processing: it is settled on the recording's page.
     let trim_pending = s.core.trim(id).is_some();
     if m.status == Status::ToProcess && !trim_pending {
         menu = menu.item(MenuItem::new("Transcrire et faire le bilan").icon(&ui::SPARK).on_select(move |s: &mut App| {
@@ -345,7 +345,7 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         SidebarRow::new(label.to_owned()).icon(icon).height(32.0).selected(s.page == page).on_select(move |s: &mut App, _| s.page = page)
     };
     let mut sb = Sidebar::new()
-        .label("Réunions")
+        .label("Enregistrements")
         .inset(0.0)
         .header_gap(4.0)
         .header_padding(0.0, 14.0)
@@ -364,7 +364,7 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .footer(nav("Réglages", &ui::SLIDERS, Page::Settings).build(k).key("nav-settings"));
     let lists = Lists::of(s);
-    let cx = Cx { s, k, headers: section_kit(k), rows: meeting_kit(k), open: lists.open };
+    let cx = Cx { s, k, headers: section_kit(k), rows: recording_kit(k), open: lists.open };
     let (pinned, to_review) = (lists.pinned, lists.to_review);
     if !pinned.is_empty() {
         sb = sb.child(cx.section("pinned", "Épinglées", Place::Pinned, &pinned, layer));
@@ -373,9 +373,9 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         sb = sb.child(cx.section("to-review", "À revoir", Place::ToReview, &to_review, layer));
     }
     let names = [("today", "Aujourd'hui"), ("yesterday", "Hier"), ("this-week", "Cette semaine"), ("last-week", "Semaine dernière")];
-    for ((name, title), (p, meetings)) in names.into_iter().zip(lists.window) {
-        if !meetings.is_empty() {
-            sb = sb.child(cx.section(name, title, Place::Period(p), &meetings, layer));
+    for ((name, title), (p, recordings)) in names.into_iter().zip(lists.window) {
+        if !recordings.is_empty() {
+            sb = sb.child(cx.section(name, title, Place::Period(p), &recordings, layer));
         }
     }
     if !lists.earlier.is_empty() {
@@ -384,15 +384,15 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     sb.build(k)
 }
 
-/// The meetings of each section, most recent first (as the core keeps them).
+/// The recordings of each section, most recent first (as the core keeps them).
 struct Lists<'a> {
-    pinned: Vec<&'a Meeting>,
-    to_review: Vec<&'a Meeting>,
-    window: [(Period, Vec<&'a Meeting>); 4],
+    pinned: Vec<&'a Recording>,
+    to_review: Vec<&'a Recording>,
+    window: [(Period, Vec<&'a Recording>); 4],
     /// « Plus tôt », by month, newest first.
-    earlier: Vec<((i32, u8), Vec<&'a Meeting>)>,
-    /// The meeting open in the main pane.
-    open: Option<MeetingId>,
+    earlier: Vec<((i32, u8), Vec<&'a Recording>)>,
+    /// The recording open in the main pane.
+    open: Option<RecordingId>,
 }
 
 impl<'a> Lists<'a> {
@@ -404,11 +404,11 @@ impl<'a> Lists<'a> {
             window: [Period::Today, Period::Yesterday, Period::ThisWeek, Period::LastWeek].map(|p| (p, vec![])),
             earlier: vec![],
             open: match s.page {
-                Page::Meeting(id) => Some(id),
+                Page::Recording(id) => Some(id),
                 _ => None,
             },
         };
-        for m in s.core.meetings() {
+        for m in s.core.recordings() {
             match place(m, today) {
                 Place::Pinned => l.pinned.push(m),
                 Place::ToReview => l.to_review.push(m),
@@ -431,14 +431,14 @@ impl<'a> Lists<'a> {
     }
 }
 
-/// What builds the sections: the app, its kits, the open meeting.
+/// What builds the sections: the app, its kits, the open recording.
 struct Cx<'a> {
     s: &'a App,
     k: &'a Kit,
-    /// [`section_kit`], [`meeting_kit`].
+    /// [`section_kit`], [`recording_kit`].
     headers: Kit,
     rows: Kit,
-    open: Option<MeetingId>,
+    open: Option<RecordingId>,
 }
 
 impl Cx<'_> {
@@ -468,14 +468,14 @@ impl Cx<'_> {
         row().key(key).size(20.0, 20.0).center().label(said).child(mark)
     }
 
-    fn row(&self, m: &Meeting, place: Place, depth: u8, layer: &mut Vec<El>) -> El {
-        meeting_row(self.s, m, place, depth, self.k, &self.rows, layer)
+    fn row(&self, m: &Recording, place: Place, depth: u8, layer: &mut Vec<El>) -> El {
+        recording_row(self.s, m, place, depth, self.k, &self.rows, layer)
     }
 
-    /// The rows a group lists: all of them expanded (the first `limit`, and the open meeting
-    /// beyond), only the open meeting collapsed.
-    fn rows_of(&self, meetings: &[&Meeting], place: Place, collapsed: bool, limit: usize, depth: u8, layer: &mut Vec<El>) -> Vec<El> {
-        meetings
+    /// The rows a group lists: all of them expanded (the first `limit`, and the open recording
+    /// beyond), only the open recording collapsed.
+    fn rows_of(&self, recordings: &[&Recording], place: Place, collapsed: bool, limit: usize, depth: u8, layer: &mut Vec<El>) -> Vec<El> {
+        recordings
             .iter()
             .enumerate()
             .filter(|(i, m)| if collapsed { Some(m.id) == self.open } else { *i < limit || Some(m.id) == self.open })
@@ -487,21 +487,21 @@ impl Cx<'_> {
         col().key(group).role("group").label(title.to_owned()).w_full().gap(2.0).motion(self.k.motion.disclosure).child(header).children(rows)
     }
 
-    fn most_urgent<'m>(meetings: impl IntoIterator<Item = &'m Meeting>, place: Place) -> Option<Urgency> {
-        meetings.into_iter().filter_map(|m| urgency(m, place)).max()
+    fn most_urgent<'m>(recordings: impl IntoIterator<Item = &'m Recording>, place: Place) -> Option<Urgency> {
+        recordings.into_iter().filter_map(|m| urgency(m, place)).max()
     }
 
     /// A top section: « Épinglées », « À revoir », a period of the window.
-    fn section(&self, name: &str, title: &str, place: Place, meetings: &[&Meeting], layer: &mut Vec<El>) -> El {
+    fn section(&self, name: &str, title: &str, place: Place, recordings: &[&Recording], layer: &mut Vec<El>) -> El {
         let group = format!("sec-{name}");
-        let urgent = Self::most_urgent(meetings.iter().copied(), place);
-        let header = self.header(&group, name, title, urgent, meetings.len(), 0);
-        let rows = self.rows_of(meetings, place, self.s.folds.collapsed(name), usize::MAX, 0, layer);
+        let urgent = Self::most_urgent(recordings.iter().copied(), place);
+        let header = self.header(&group, name, title, urgent, recordings.len(), 0);
+        let rows = self.rows_of(recordings, place, self.s.folds.collapsed(name), usize::MAX, 0, layer);
         self.group(group, title, header, rows)
     }
 
     /// « Plus tôt »: the 12 most recent months, then « Mois précédents… » for the others.
-    fn earlier(&self, months: &[((i32, u8), Vec<&Meeting>)], layer: &mut Vec<El>) -> El {
+    fn earlier(&self, months: &[((i32, u8), Vec<&Recording>)], layer: &mut Vec<El>) -> El {
         let place = Place::Period(Period::Earlier);
         let all = || months.iter().flat_map(|(_, v)| v.iter().copied());
         let title = "Plus tôt";
@@ -520,7 +520,7 @@ impl Cx<'_> {
     }
 
     /// « Mois précédents… »: the months before the 12 most recent, collapsed by default.
-    fn older_months(&self, months: &[((i32, u8), Vec<&Meeting>)], layer: &mut Vec<El>) -> El {
+    fn older_months(&self, months: &[((i32, u8), Vec<&Recording>)], layer: &mut Vec<El>) -> El {
         let place = Place::Period(Period::Earlier);
         let all = || months.iter().flat_map(|(_, v)| v.iter().copied());
         let title = "Mois précédents…";
@@ -533,17 +533,17 @@ impl Cx<'_> {
         self.group("sec-older-months".into(), title, header, rows)
     }
 
-    /// A month of « Plus tôt » (« Novembre 2026 »): 20 meetings, then « Afficher plus ».
-    fn month(&self, (year, month): (i32, u8), meetings: &[&Meeting], layer: &mut Vec<El>) -> El {
+    /// A month of « Plus tôt » (« Novembre 2026 »): 20 recordings, then « Afficher plus ».
+    fn month(&self, (year, month): (i32, u8), recordings: &[&Recording], layer: &mut Vec<El>) -> El {
         let place = Place::Period(Period::Earlier);
         let name = format!("{year:04}-{month:02}");
         let group = format!("month-{name}");
         let title = format!("{} {year}", MONTHS.get(usize::from(month).wrapping_sub(1)).copied().unwrap_or("?"));
         let collapsed = self.s.folds.collapsed(&name);
-        let header = self.header(&group, &name, &title, Self::most_urgent(meetings.iter().copied(), place), meetings.len(), 1);
+        let header = self.header(&group, &name, &title, Self::most_urgent(recordings.iter().copied(), place), recordings.len(), 1);
         let limit = self.s.shown.get(&(year, month)).copied().unwrap_or(MONTH_PAGE);
-        let mut rows = self.rows_of(meetings, place, collapsed, limit, 1, layer);
-        if !collapsed && meetings.len() > limit {
+        let mut rows = self.rows_of(recordings, place, collapsed, limit, 1, layer);
+        if !collapsed && recordings.len() > limit {
             rows.push(
                 SidebarRow::new("Afficher plus")
                     .height(28.0)

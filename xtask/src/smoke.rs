@@ -3,7 +3,7 @@
 //! ffprobe, the keep-awake assertion), the trim (a medium written by ffmpeg, cut by
 //! AVFoundation), the engines (whisper.cpp, pyannote) and, with `--with-claude` because it costs
 //! tokens, the review and summary by the `claude` CLI. Their output goes by as it comes; a summary follows, with the tests skipped for lack of a
-//! prerequisite (model, meeting audio, ffprobe, signed-in `claude`).
+//! prerequisite (model, recording audio, ffprobe, signed-in `claude`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};

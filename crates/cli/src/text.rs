@@ -2,7 +2,7 @@
 //! statuses, durations, and their names in JSON; and reading the dates and instants a user or
 //! an agent types.
 
-use greffier_core::{DateTime, Meeting, Stage, Status};
+use greffier_core::{DateTime, Recording, Stage, Status};
 
 use crate::Live;
 
@@ -38,7 +38,7 @@ pub(crate) fn status_name(s: &Status) -> &'static str {
 }
 
 /// "(completed stage: Transcription)", "(no stage completed)".
-pub(crate) fn completed_stage(m: &Meeting) -> String {
+pub(crate) fn completed_stage(m: &Recording) -> String {
     match m.completed_stage {
         Some(e) => format!("(completed stage: {})", stage(e)),
         None => "(no stage completed)".into(),
@@ -57,10 +57,10 @@ pub(crate) fn ordinal(n: usize) -> String {
     format!("{n}{suffix}")
 }
 
-/// A meeting's status in a line: "to process", "failed: Review", "done, 2 to check"; with the
+/// A recording's status in a line: "to process", "failed: Review", "done, 2 to check"; with the
 /// running process's data, where it stands in the queue: "2nd in queue · 15 min",
 /// "Transcription 40 % · 7 min".
-pub(crate) fn status(m: &Meeting, live: Option<&Live>) -> String {
+pub(crate) fn status(m: &Recording, live: Option<&Live>) -> String {
     let eta = live.and_then(|l| l.time_remaining).map(|t| format!(" · {}", duration(t.max(60.0)))).unwrap_or_default();
     match (&m.status, live) {
         (Status::Capturing, _) => "recording".into(),
@@ -86,7 +86,7 @@ pub(crate) fn duration(t: f64) -> String {
     }
 }
 
-/// "2026-11-20 10:00", a meeting's start.
+/// "2026-11-20 10:00", a recording's start.
 pub(crate) fn start(t: DateTime) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
 }
@@ -110,7 +110,7 @@ pub(crate) fn days(s: &str) -> Option<(Day, Day)> {
     }
 }
 
-/// An instant in the meeting, in seconds: `h:mm:ss`, `m:ss` or seconds (`90`, `2.5`).
+/// An instant in the recording, in seconds: `h:mm:ss`, `m:ss` or seconds (`90`, `2.5`).
 pub(crate) fn instant(s: &str) -> Option<f64> {
     let parts: Vec<&str> = s.split(':').collect();
     if parts.len() == 1 {

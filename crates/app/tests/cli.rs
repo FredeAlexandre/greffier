@@ -32,14 +32,14 @@ fn copy_to(from: &Path, to: &Path) {
     }
 }
 
-/// A copy of the core's sample meetings.
-fn meetings() -> Temp {
+/// A copy of the core's sample recordings.
+fn recordings() -> Temp {
     let t = Temp::new();
-    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder"), &t.0);
+    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder"), &t.0);
     t
 }
 
-/// Runs the binary with this app folder and, if given, this meetings folder.
+/// Runs the binary with this app folder and, if given, this recordings folder.
 fn greffier(app: &Temp, folder: Option<&Temp>, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_greffier"));
     c.args(args).env("GREFFIER_APP_FOLDER", &app.0).env_remove("GREFFIER_FOLDER");
@@ -55,7 +55,7 @@ fn text(b: &[u8]) -> String {
 
 #[test]
 fn search_list_and_show_run_in_the_binary() {
-    let (app, folder) = (Temp::new(), meetings());
+    let (app, folder) = (Temp::new(), recordings());
     let o = greffier(&app, Some(&folder), &["list"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     assert!(text(&o.stdout).starts_with("2026-11-20-1000 · 0:00:12 · done, 1 to check · Revue de release\n"), "{}", text(&o.stdout));
@@ -73,11 +73,11 @@ fn search_list_and_show_run_in_the_binary() {
 }
 
 #[test]
-fn the_meetings_folder_is_the_one_remembered_in_the_app_folder() {
-    let (app, folder) = (Temp::new(), meetings());
+fn the_recordings_folder_is_the_one_remembered_in_the_app_folder() {
+    let (app, folder) = (Temp::new(), recordings());
     let o = greffier(&app, None, &["list"]);
     assert_eq!(o.status.code(), Some(1));
-    assert_eq!(text(&o.stderr), "greffier: no meetings folder: open Greffier once to choose one, or set GREFFIER_FOLDER.\n");
+    assert_eq!(text(&o.stderr), "greffier: no recordings folder: open Greffier once to choose one, or set GREFFIER_FOLDER.\n");
 
     let settings = serde_json::json!({ "meetings_folder": folder.0 });
     std::fs::write(app.0.join("settings.json"), settings.to_string()).expect("settings");
@@ -92,7 +92,7 @@ fn help_and_usage_errors_come_from_the_command_line() {
     for help in ["help", "--help", "-h"] {
         let o = greffier(&app, None, &[help]);
         assert_eq!(o.status.code(), Some(0));
-        assert!(text(&o.stdout).contains("greffier show <meeting>"), "{help}");
+        assert!(text(&o.stdout).contains("greffier show <recording>"), "{help}");
     }
     let o = greffier(&app, None, &["list", "--frobnicate"]);
     assert_eq!(o.status.code(), Some(2));

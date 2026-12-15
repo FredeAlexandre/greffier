@@ -1,24 +1,24 @@
-//! The timeline's visible stretch of a meeting: which instants its band shows, zoomed in or
-//! out around the pointer and panned along the meeting, never past its start or end. The view
-//! (`timeline.rs`) maps instants to points through it; the app keeps one per open meeting.
+//! The timeline's visible stretch of a recording: which instants its band shows, zoomed in or
+//! out around the pointer and panned along the recording, never past its start or end. The view
+//! (`timeline.rs`) maps instants to points through it; the app keeps one per open recording.
 //! [`Swipe`] decides which wheel deltas pan it.
 
 use rune::{GesturePhase, WheelEvent};
 
 /// The shortest stretch a zoom shows: a few seconds fill the band.
 pub const MIN_SPAN: f64 = 5.0;
-/// Zooming out to a stretch within this share of the whole meeting shows the whole meeting:
+/// Zooming out to a stretch within this share of the whole recording shows the whole recording:
 /// zooming back out as far as in lands there exactly, though its factors' rounding leaves the
 /// span a hair short. A hundredth of a percent: that rounding is about 1e-15 per zoom, and on a
 /// band of under 1,500 points the difference is at most 0.15 point. Only zooming out snaps, so
-/// that any zoom in, however slight (a slow pinch's 1e-4 steps), leaves the whole meeting.
+/// that any zoom in, however slight (a slow pinch's 1e-4 steps), leaves the whole recording.
 const WHOLE: f64 = 1e-4;
 /// Where an instant brought back into view lands, as a share of the band from its left edge:
 /// playback then has the rest of the band ahead of it, as a DAW pages forward.
 const LEAD: f64 = 0.05;
 
-/// The visible stretch: from `start`, `span` seconds long. The whole meeting when `span` is
-/// infinite, so it stays whole whatever the meeting's duration.
+/// The visible stretch: from `start`, `span` seconds long. The whole recording when `span` is
+/// infinite, so it stays whole whatever the recording's duration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     start: f64,
@@ -32,17 +32,17 @@ impl Default for Viewport {
 }
 
 impl Viewport {
-    /// The whole meeting.
+    /// The whole recording.
     pub const FULL: Viewport = Viewport { start: 0.0, span: f64::INFINITY };
 
-    /// The visible stretch in a meeting of `duration` seconds: its start and its length.
+    /// The visible stretch in a recording of `duration` seconds: its start and its length.
     pub fn range(&self, duration: f64) -> (f64, f64) {
         let d = duration.max(0.0);
         let span = self.span.clamp(min_span(d), d.max(f64::MIN_POSITIVE));
         (self.start.clamp(0.0, (d - span).max(0.0)), span)
     }
 
-    /// The whole meeting is shown.
+    /// The whole recording is shown.
     pub fn is_full(&self, duration: f64) -> bool {
         self.range(duration).1 >= duration
     }
@@ -66,7 +66,7 @@ impl Viewport {
     }
 
     /// Zooms in by `factor` (out below 1), the instant at `x` staying at `x`, within the limits:
-    /// from the whole meeting to [`MIN_SPAN`] seconds.
+    /// from the whole recording to [`MIN_SPAN`] seconds.
     pub fn zoom_at(&mut self, factor: f64, x: f32, duration: f64, w: f32) {
         if !factor.is_finite() || factor <= 0.0 {
             return;
@@ -129,13 +129,13 @@ impl Viewport {
         }
     }
 
-    /// Back to the whole meeting.
+    /// Back to the whole recording.
     pub fn reset(&mut self) {
         *self = Viewport::FULL;
     }
 
     /// The instants to label on the ruler of a band `w` points wide, and their step in seconds.
-    /// The whole meeting keeps its ruler from before zooming: steps of 5, 10 or 30 minutes (or
+    /// The whole recording keeps its ruler from before zooming: steps of 5, 10 or 30 minutes (or
     /// longer, in a band too narrow for them: [`whole_step`]), its labels from one step in, while
     /// more than 0.3 of a step clear of the end. Zoomed in, the step shrinks with the
     /// visible span ([`step`]) down to a second, and every label, drawn from [`label_lead`] left
@@ -189,7 +189,7 @@ pub fn pinch_zoom(delta: f32) -> f64 {
 const STEPS: [f64; 12] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0];
 /// The least room, in points, between two ruler labels.
 const LABEL_GAP: f64 = 12.0;
-/// Zoomed in, labels stand at least this share of the band apart (unless the whole meeting's
+/// Zoomed in, labels stand at least this share of the band apart (unless the whole recording's
 /// stand closer): the next step up being at most 2.5 times longer ([`STEPS`]), the band then
 /// always holds three of them.
 const SPREAD: f64 = 3.0 * 2.5;
@@ -214,10 +214,10 @@ pub fn label_lead(_step: f64) -> f32 {
     19.0
 }
 
-/// The ruler's step for the whole of a meeting of `duration` seconds, in a band `w` points wide:
+/// The ruler's step for the whole of a recording of `duration` seconds, in a band `w` points wide:
 /// 5 minutes up to half an hour, 10 minutes up to an hour and a half, 30 minutes beyond, as
 /// before zooming existed; but never so short that labels stand closer than a label's width and
-/// a [`LABEL_GAP`] (the narrowest window holds a 1 h 30 meeting's 10-minute labels 56 points
+/// a [`LABEL_GAP`] (the narrowest window holds a 1 h 30 recording's 10-minute labels 56 points
 /// apart): then the next of 10 minutes, 30 minutes, an hour or two.
 fn whole_step(duration: f64, w: f32) -> f64 {
     let usual = if duration > 5400.0 {
@@ -231,10 +231,10 @@ fn whole_step(duration: f64, w: f32) -> f64 {
     [300.0, 600.0, 1800.0, 3600.0, 7200.0].into_iter().filter(|&s| s >= usual).find(|&s| s / duration.max(1.0) * f64::from(w.max(1.0)) >= least).unwrap_or(7200.0)
 }
 
-/// The ruler's step for `span` visible seconds of a meeting of `duration` seconds, in a band `w`
-/// points wide: the shortest whose labels stand as far apart as the whole meeting's, or a
+/// The ruler's step for `span` visible seconds of a recording of `duration` seconds, in a band `w`
+/// points wide: the shortest whose labels stand as far apart as the whole recording's, or a
 /// [`SPREAD`]th of the band if that is closer, and never closer than a label's width and a
-/// [`LABEL_GAP`]. Zooming in from the whole meeting thus keeps its step at first, and the band
+/// [`LABEL_GAP`]. Zooming in from the whole recording thus keeps its step at first, and the band
 /// always shows at least three labels.
 fn step(span: f64, duration: f64, w: f32) -> f64 {
     let whole = whole_step(duration, w);
@@ -323,7 +323,7 @@ impl Swipe {
     }
 }
 
-/// The shortest stretch a meeting of `duration` seconds zooms to: one shorter than
+/// The shortest stretch a recording of `duration` seconds zooms to: one shorter than
 /// [`MIN_SPAN`] does not zoom.
 fn min_span(duration: f64) -> f64 {
     MIN_SPAN.min(duration.max(0.0))
@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_meeting_spans_the_band() {
+    fn the_whole_recording_spans_the_band() {
         let v = Viewport::default();
         assert!(v.is_full(D));
         assert_eq!(v.range(D), (0.0, D));
@@ -369,7 +369,7 @@ mod tests {
         let under = v.time(x, D, W);
         v.zoom_at(4.0, x, D, W);
         near(v.time(x, D, W), under, "after zooming in");
-        near(v.range(D).1, D / 4.0, "a quarter of the meeting");
+        near(v.range(D).1, D / 4.0, "a quarter of the recording");
         v.zoom_at(2.5, x, D, W);
         near(v.time(x, D, W), under, "after zooming in again");
         v.zoom_at(0.5, x, D, W);
@@ -377,12 +377,12 @@ mod tests {
     }
 
     #[test]
-    fn zooming_in_stops_at_a_few_seconds_and_out_at_the_whole_meeting() {
+    fn zooming_in_stops_at_a_few_seconds_and_out_at_the_whole_recording() {
         let mut v = Viewport::default();
         v.zoom_at(1e6, 500.0, D, W);
         near(v.range(D).1, MIN_SPAN, "fully zoomed in");
         v.zoom_at(1e-6, 500.0, D, W);
-        assert!(v.is_full(D), "fully zoomed out shows the whole meeting");
+        assert!(v.is_full(D), "fully zoomed out shows the whole recording");
         assert_eq!(v, Viewport::FULL);
     }
 
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn a_meeting_shorter_than_the_shortest_zoom_does_not_zoom() {
+    fn a_recording_shorter_than_the_shortest_zoom_does_not_zoom() {
         let mut v = Viewport::default();
         v.zoom_at(10.0, 200.0, 3.0, W);
         assert!(v.is_full(3.0));
@@ -425,7 +425,7 @@ mod tests {
     }
 
     #[test]
-    fn panning_the_whole_meeting_does_nothing() {
+    fn panning_the_whole_recording_does_nothing() {
         let mut v = Viewport::default();
         v.pan(-300.0, D, W);
         assert_eq!(v, Viewport::FULL);
@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ruler_keeps_its_steps_for_the_whole_meeting_and_shrinks_them_zoomed_in() {
+    fn the_ruler_keeps_its_steps_for_the_whole_recording_and_shrinks_them_zoomed_in() {
         let v = Viewport::default();
         assert_eq!(v.ticks(D, W), (600.0, vec![600.0, 1200.0, 1800.0, 2400.0, 3000.0]));
         assert_eq!(v.ticks(7200.0, W).0, 1800.0);
@@ -525,7 +525,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_meeting_keeps_its_ruler_however_few_labels_it_has() {
+    fn the_whole_recording_keeps_its_ruler_however_few_labels_it_has() {
         // As before zooming existed: a third of a step clear of either end.
         assert_eq!(Viewport::FULL.ticks(1801.0, 884.0), (600.0, vec![600.0, 1200.0]));
         assert_eq!(Viewport::FULL.ticks(900.0, 500.0), (300.0, vec![300.0, 600.0]));
@@ -533,8 +533,8 @@ mod tests {
     }
 
     #[test]
-    fn a_span_as_long_as_the_meeting_picks_the_whole_meetings_step() {
-        // 2 h 34, 50 min and 24 min: four labels on the whole meeting, kept as the zoom starts.
+    fn a_span_as_long_as_the_recording_picks_the_whole_recordings_step() {
+        // 2 h 34, 50 min and 24 min: four labels on the whole recording, kept as the zoom starts.
         for d in [9262.0, 3000.0, 1440.0] {
             for w in [500.0, 884.0, 1400.0] {
                 let mut v = Viewport::default();
@@ -567,7 +567,7 @@ mod tests {
         assert_eq!(label(20.0, 1.0), "0:00:20");
     }
 
-    /// Every zoom from the whole meeting of `d` seconds down to the shortest, in a band `w`
+    /// Every zoom from the whole recording of `d` seconds down to the shortest, in a band `w`
     /// points wide, zooming in by 3% at a time around `at` (a share of the band).
     fn zoom_sweep(d: f64, w: f32, at: f32) -> Vec<Viewport> {
         let mut v = Viewport::default();
@@ -677,13 +677,13 @@ mod tests {
         }
     }
 
-    /// The meetings and bands the zoom is checked on: 8 s, 24 min, 50 min, the demo's 2 h 34,
+    /// The recordings and bands the zoom is checked on: 8 s, 24 min, 50 min, the demo's 2 h 34,
     /// ten hours; a narrow window, the default one, a wide one.
     const DURATIONS: [f64; 5] = [8.0, 1440.0, 3000.0, 9261.932479627472, 36000.0];
     const BANDS: [f32; 3] = [500.0, 884.0, 1400.0];
 
     #[test]
-    fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_meeting() {
+    fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_recording() {
         for d in DURATIONS {
             for w in BANDS {
                 for at in [0.0, 0.37, 0.5, 1.0] {
@@ -713,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn the_least_zoom_a_trackpad_asks_for_still_leaves_the_whole_meeting() {
+    fn the_least_zoom_a_trackpad_asks_for_still_leaves_the_whole_recording() {
         for d in DURATIONS {
             let mut v = Viewport::default();
             v.zoom_at(wheel_zoom(0.1), 300.0, d, W);
@@ -725,7 +725,7 @@ mod tests {
     }
 
     #[test]
-    fn the_slowest_pinch_still_zooms_in_from_the_whole_meeting() {
+    fn the_slowest_pinch_still_zooms_in_from_the_whole_recording() {
         for d in DURATIONS {
             for delta in [1e-4, 5e-5, 1e-6] {
                 let mut v = Viewport::default();
@@ -743,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_pinch_in_then_out_returns_exactly_to_the_whole_meeting() {
+    fn a_slow_pinch_in_then_out_returns_exactly_to_the_whole_recording() {
         for d in DURATIONS {
             for delta in [1e-4f32, 1e-3, 0.05] {
                 for at in [0.0, 0.37, 1.0] {
@@ -763,7 +763,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_meetings_ruler_is_the_one_from_before_zooming_for_every_duration() {
+    fn the_whole_recordings_ruler_is_the_one_from_before_zooming_for_every_duration() {
         // origin/main's ruler, as it was: every step from the first, while a third of a step
         // clear of the end.
         fn before(duration: f64) -> (f64, Vec<f64>) {

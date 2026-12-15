@@ -1,4 +1,4 @@
-//! Temporary folders for the tests: a copy of the core's sample meetings, a media file to
+//! Temporary folders for the tests: a copy of the core's sample recordings, a media file to
 //! import. Under the system's temporary folder, short enough for a socket path (104 bytes).
 
 #![allow(dead_code)]
@@ -33,14 +33,14 @@ pub fn copy_to(from: &Path, to: &Path) {
     }
 }
 
-/// A copy of the core's sample meetings folder.
+/// A copy of the core's sample recordings folder.
 pub fn fixtures() -> Temp {
     let t = Temp::new();
-    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder"), &t.0);
+    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder"), &t.0);
     t
 }
 
-/// A media file to import (1 s of sound, MP4), outside any meetings folder.
+/// A media file to import (1 s of sound, MP4), outside any recordings folder.
 pub fn media() -> (Temp, PathBuf) {
     let t = Temp::new();
     let file = t.0.join("Appel client.mp4");

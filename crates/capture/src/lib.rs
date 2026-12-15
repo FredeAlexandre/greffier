@@ -2,7 +2,7 @@
 //! focus, followed from screen to screen: [`following`]), the Mac audio and the microphone;
 //! AVAssetWriter for writing fragmented MP4; the IOKit sleep assertion ([`sleep::KeepAwake`]) that
 //! keeps the Mac awake during a capture or processing; the Mac's Trash ([`MacTrash`]), where
-//! deleted meetings go; MP4 muxing of imported media ([`MacMp4Muxer`]); the trim of a media
+//! deleted recordings go; MP4 muxing of imported media ([`MacMp4Muxer`]); the trim of a media
 //! without re-encoding ([`MacTrimmer`]); the notification permission ([`notifications`]).
 //! The capture implements [`greffier_core::adapters::Capture`]. `cargo test` only covers the
 //! mixing, the choice of the screen to follow and the capture page's [`preview`], which are

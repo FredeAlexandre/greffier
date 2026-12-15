@@ -20,7 +20,7 @@
 //! The speaker turns are read by start, then end, then the diarizer's label, whatever order the
 //! diarizer returns them in: "first turn" and "first met" above follow that order.
 
-use crate::meeting::{Speaker, Word, Utterance, HUES, SpeakerTurn};
+use crate::recording::{Speaker, Word, Utterance, HUES, SpeakerTurn};
 
 /// The offset added to Whisper's timestamps before looking for the speaker, in seconds (the
 /// best overlap with pyannote on the vault's benchmark).
@@ -92,7 +92,7 @@ fn has_letter(text: &str) -> bool {
     text.chars().any(|c| c.is_alphabetic() || c.is_ascii_digit())
 }
 
-/// The result of the attribution: a meeting's transcription before review.
+/// The result of the attribution: a recording's transcription before review.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attribution {
     pub speakers: Vec<Speaker>,

@@ -1,11 +1,11 @@
-//! ⌘K search: a word from a title, a summary or a transcription, across all meetings, and the
-//! moment at which to open the meeting (the utterance, or the topic of a summary line). Then the
+//! ⌘K search: a word from a title, a summary or a transcription, across all recordings, and the
+//! moment at which to open the recording (the utterance, or the topic of a summary line). Then the
 //! agents' search (`greffier search`) on the same index, and its read-only use of the cache.
 
 mod bench;
 
 use bench::Bench;
-use greffier_core::{Command, DateTime, MeetingId, Role};
+use greffier_core::{Command, DateTime, RecordingId, Role};
 use greffier_core::search::{Found, Location, NearbyUtterance, SearchQuery, SearchReport, SearchResult};
 
 const RELEASE: &str = "2026-11-20 10h00 - Revue de release";
@@ -16,20 +16,20 @@ fn outline(r: &SearchResult) -> (Location, Option<f64>, &str) {
 }
 
 #[test]
-fn a_summary_line_opens_the_meeting_at_its_topic() {
+fn a_summary_line_opens_the_recording_at_its_topic() {
     let bench = Bench::on_fixtures();
-    let id = bench.named_meeting(RELEASE).id;
+    let id = bench.named_recording(RELEASE).id;
 
     let results = bench.greffier.search("prévient");
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].meeting, id);
+    assert_eq!(results[0].recording, id);
     assert_eq!(outline(&results[0]), (Location::Summary, Some(5.0), "prévient"));
     assert_eq!(results[0].excerpt, "Alexandre prévient le support.");
 }
 
 #[test]
-fn a_decision_opens_the_meeting_at_its_own_moment() {
+fn a_decision_opens_the_recording_at_its_own_moment() {
     let bench = Bench::on_fixtures();
 
     let results = bench.greffier.search("vendredi");
@@ -38,7 +38,7 @@ fn a_decision_opens_the_meeting_at_its_own_moment() {
     assert_eq!(
         found,
         [
-            // En bref and Actions have no moment: the meeting opens at the start.
+            // En bref and Actions have no moment: the recording opens at the start.
             (Location::Summary, None, "vendredi"),
             (Location::Summary, Some(2.0), "vendredi"),
             (Location::Summary, None, "vendredi"),
@@ -50,14 +50,14 @@ fn a_decision_opens_the_meeting_at_its_own_moment() {
 }
 
 #[test]
-fn an_utterance_opens_the_meeting_at_its_start_with_its_speaker() {
+fn an_utterance_opens_the_recording_at_its_start_with_its_speaker() {
     let bench = Bench::on_fixtures();
-    let id = bench.named_meeting("2026-11-18 09h15 - Réunion").id;
+    let id = bench.named_recording("2026-11-18 09h15 - Réunion").id;
 
     let results = bench.greffier.search("mesures");
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].meeting, id);
+    assert_eq!(results[0].recording, id);
     assert_eq!(outline(&results[0]), (Location::Transcription, Some(6.5), "mesures"));
     assert_eq!(results[0].excerpt, "Il reste deux mesures à refaire.");
     assert_eq!(results[0].speaker.as_deref(), Some("SPEAKER_00"));
@@ -87,9 +87,9 @@ fn case_and_accents_do_not_matter() {
 #[test]
 fn search_follows_changes_made_in_the_app() {
     let mut bench = Bench::on_fixtures();
-    let id = bench.named_meeting("2026-11-18 09h15 - Réunion").id;
+    let id = bench.named_recording("2026-11-18 09h15 - Réunion").id;
 
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Odile".into() });
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Odile".into() });
 
     assert_eq!(bench.greffier.search("mesures")[0].speaker.as_deref(), Some("Odile"));
 }
@@ -128,7 +128,7 @@ fn cache_rebuilds_itself_if_missing() {
 }
 
 #[test]
-fn cache_follows_changes_to_the_meetings_folder() {
+fn cache_follows_changes_to_the_recordings_folder() {
     let mut bench = Bench::on_fixtures();
     let cache = bench.enable_search_cache();
     let path = bench.greffier.folder().file(RELEASE, Role::Summary);
@@ -151,7 +151,7 @@ fn cache_follows_changes_to_the_meetings_folder() {
 fn a_stale_or_unreadable_cache_is_rebuilt_at_launch() {
     let mut bench = Bench::on_fixtures();
     let cache = bench.enable_search_cache();
-    // App closed: the summary changes, and another meeting's cache gets corrupted.
+    // App closed: the summary changes, and another recording's cache gets corrupted.
     let path = bench.greffier.folder().file(RELEASE, Role::Summary);
     let md = bench.read(&path).replace("- Alexandre prévient le support.", "- Le kangourou du support est en congé.");
     std::fs::write(&path, md).unwrap();
@@ -170,12 +170,12 @@ fn a_stale_or_unreadable_cache_is_rebuilt_at_launch() {
 fn a_changed_title_follows_in_search_and_cache() {
     let mut bench = Bench::on_fixtures();
     let cache = bench.enable_search_cache();
-    let id = bench.named_meeting(RELEASE).id;
+    let id = bench.named_recording(RELEASE).id;
 
-    bench.execute(Command::ChangeTitle { meeting: id, title: "Revue de sortie".into() });
+    bench.execute(Command::ChangeTitle { recording: id, title: "Revue de sortie".into() });
 
     assert_eq!(bench.greffier.search("sortie").iter().map(outline).collect::<Vec<_>>(), [(Location::Title, None, "sortie")]);
-    assert_eq!(bench.greffier.search("prévient")[0].meeting, id);
+    assert_eq!(bench.greffier.search("prévient")[0].recording, id);
     assert!(!cache_file(&cache, RELEASE).exists());
     assert!(cache_file(&cache, "2026-11-20 10h00 - Revue de sortie").is_file());
 }
@@ -201,9 +201,9 @@ const WORKSHOP: &str = "2026-11-21 14h00 - Atelier marque-pages";
 
 const WORKSHOP_SUMMARY: &str = "## En bref\n\nLes bookmarks restent synchronisés.\n\n## Sujets abordés\n\n### Synchronisation (0:00:04)\n\n- Le serveur synchronise les bookmarks.\n- Les bookmarks partagés suivent.\n";
 
-/// Adds a meeting folder with these utterances (speaker, start, text) and this summary, as if
+/// Adds a recording folder with these utterances (speaker, start, text) and this summary, as if
 /// written outside the app, and rereads the folder.
-fn add_meeting(bench: &mut Bench, name: &str, utterances: &[(&str, f64, &str)], summary: Option<&str>) -> MeetingId {
+fn add_recording(bench: &mut Bench, name: &str, utterances: &[(&str, f64, &str)], summary: Option<&str>) -> RecordingId {
     let folder = bench.folder.join(name);
     std::fs::create_dir_all(&folder).unwrap();
     let utterances: Vec<_> = utterances.iter().map(|(speaker, start, text)| serde_json::json!({ "speaker": speaker, "start": start, "end": start + 1.0, "text": text })).collect();
@@ -212,13 +212,13 @@ fn add_meeting(bench: &mut Bench, name: &str, utterances: &[(&str, f64, &str)], 
         std::fs::write(folder.join(format!("{name} - bilan.md")), md).unwrap();
     }
     bench.greffier.rescan_folder();
-    bench.named_meeting(name).id
+    bench.named_recording(name).id
 }
 
 /// The fixtures, and a workshop on bookmarks the day after the release review.
-fn with_workshop() -> (Bench, MeetingId) {
+fn with_workshop() -> (Bench, RecordingId) {
     let mut bench = Bench::on_fixtures();
-    let id = add_meeting(
+    let id = add_recording(
         &mut bench,
         WORKSHOP,
         &[
@@ -256,7 +256,7 @@ fn every_word_of_the_query_must_be_in_the_line_in_any_order() {
 
     let report = bench.greffier.find(&query("serveur bookmarks"));
 
-    assert!(report.results.iter().all(|r| r.meeting == id));
+    assert!(report.results.iter().all(|r| r.recording == id));
     assert_eq!(
         spots(&report),
         [(Location::Summary, Some(4.0), None), (Location::Transcription, Some(4.0), Some(1)), (Location::Transcription, Some(9.0), Some(2))]
@@ -297,53 +297,53 @@ fn a_single_word_is_found_as_by_the_quick_search() {
     for word in ["vendredi", "prévient", "mesures", "revue"] {
         let found = bench.greffier.find(&query(word));
         let quick = bench.greffier.search(word);
-        let found: Vec<_> = found.results.iter().map(|r| (r.meeting, r.location, r.instant, r.speaker.clone(), r.excerpt.clone(), r.highlights.clone())).collect();
-        let quick: Vec<_> = quick.into_iter().map(|r| (r.meeting, r.location, r.instant, r.speaker, r.excerpt, vec![r.highlight])).collect();
+        let found: Vec<_> = found.results.iter().map(|r| (r.recording, r.location, r.instant, r.speaker.clone(), r.excerpt.clone(), r.highlights.clone())).collect();
+        let quick: Vec<_> = quick.into_iter().map(|r| (r.recording, r.location, r.instant, r.speaker, r.excerpt, vec![r.highlight])).collect();
         assert_eq!(found, quick, "{word}");
     }
     let empty = bench.greffier.find(&query("  \"\" "));
     assert!(empty.results.is_empty());
-    assert_eq!((empty.total, empty.meetings), (0, 0));
+    assert_eq!((empty.total, empty.recordings), (0, 0));
 }
 
 #[test]
-fn recent_meetings_come_first_and_in_each_the_summary_before_the_transcription() {
+fn recent_recordings_come_first_and_in_each_the_summary_before_the_transcription() {
     let (bench, workshop) = with_workshop();
-    let release = bench.named_meeting(RELEASE).id;
-    let bench_test = bench.named_meeting("2026-11-18 09h15 - Réunion").id;
+    let release = bench.named_recording(RELEASE).id;
+    let bench_test = bench.named_recording("2026-11-18 09h15 - Réunion").id;
     let unlimited = SearchQuery { text: "le".into(), summary_lines: usize::MAX, utterances: usize::MAX, results: usize::MAX, ..SearchQuery::default() };
 
     let report = bench.greffier.find(&unlimited);
 
-    let mut meetings: Vec<_> = report.results.iter().map(|r| r.meeting).collect();
-    meetings.dedup();
-    assert_eq!(meetings, [workshop, release, bench_test]);
+    let mut recordings: Vec<_> = report.results.iter().map(|r| r.recording).collect();
+    recordings.dedup();
+    assert_eq!(recordings, [workshop, release, bench_test]);
     let rank = |l: Location| match l {
         Location::Title => 0,
         Location::Summary => 1,
         Location::Transcription => 2,
     };
-    for pair in report.results.windows(2).filter(|p| p[0].meeting == p[1].meeting) {
+    for pair in report.results.windows(2).filter(|p| p[0].recording == p[1].recording) {
         assert!((rank(pair[0].location), pair[0].utterance) <= (rank(pair[1].location), pair[1].utterance), "{pair:?}");
     }
-    let release_spots: Vec<_> = report.results.iter().filter(|r| r.meeting == release).map(spot).collect();
+    let release_spots: Vec<_> = report.results.iter().filter(|r| r.recording == release).map(spot).collect();
     assert_eq!(release_spots[0], (Location::Title, None, None));
     assert!(release_spots.contains(&(Location::Summary, Some(0.0), None)));
     assert_eq!(release_spots.last(), Some(&(Location::Transcription, Some(5.0), Some(2))));
 }
 
 #[test]
-fn dates_keep_the_meetings_started_between_two_days_included() {
+fn dates_keep_the_recordings_started_between_two_days_included() {
     let (bench, _) = with_workshop();
-    let release = bench.named_meeting(RELEASE).id;
+    let release = bench.named_recording(RELEASE).id;
     // The hours do not count: the release review started at 10h00 on the 20th.
     let between = SearchQuery { since: Some(DateTime::new(2026, 11, 19, 23, 59)), until: Some(DateTime::new(2026, 11, 20, 0, 0)), ..query("le") };
 
     let report = bench.greffier.find(&between);
 
     assert!(!report.results.is_empty());
-    assert!(report.results.iter().all(|r| r.meeting == release));
-    assert_eq!(report.meetings, 1);
+    assert!(report.results.iter().all(|r| r.recording == release));
+    assert_eq!(report.recordings, 1);
 }
 
 #[test]
@@ -372,14 +372,14 @@ fn locations_keep_only_the_lines_found_there() {
 }
 
 #[test]
-fn limits_per_meeting_keep_the_first_lines_and_the_report_counts_them_all() {
+fn limits_per_recording_keep_the_first_lines_and_the_report_counts_them_all() {
     let (bench, id) = with_workshop();
 
     let report = bench.greffier.find(&SearchQuery { summary_lines: 2, utterances: 1, ..query("bookmarks") });
 
     assert_eq!(spots(&report), [(Location::Summary, None, None), (Location::Summary, Some(4.0), None), (Location::Transcription, Some(4.0), Some(1))]);
-    assert!(report.results.iter().all(|r| r.meeting == id));
-    assert_eq!((report.total, report.meetings), (6, 1));
+    assert!(report.results.iter().all(|r| r.recording == id));
+    assert_eq!((report.total, report.recordings), (6, 1));
 }
 
 #[test]
@@ -390,8 +390,8 @@ fn the_total_limit_cuts_the_results_and_the_report_counts_them_all() {
     let report = bench.greffier.find(&SearchQuery { summary_lines: usize::MAX, utterances: usize::MAX, results: 3, ..query("le") });
 
     assert_eq!(report.results, unlimited.results[..3]);
-    assert_eq!((report.total, report.meetings), (unlimited.results.len(), 3));
-    assert_eq!((unlimited.total, unlimited.meetings), (unlimited.results.len(), 3));
+    assert_eq!((report.total, report.recordings), (unlimited.results.len(), 3));
+    assert_eq!((unlimited.total, unlimited.recordings), (unlimited.results.len(), 3));
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn a_wide_excerpt_is_cut_around_the_first_word_found_and_a_short_line_is_whole()
     let mut bench = Bench::on_fixtures();
     let long = "Alexandre rappelle que la recette de vendredi conditionne tout le calendrier de la publication, et que le support doit être prévenu avant lundi, puis il présente le kangourou mascotte de la nouvelle version, que toute l'équipe trouve réussi même si le support préfère attendre les retours des clients avant de valider la mascotte, et Khalid propose de la montrer aux clients pendant la démo de jeudi pour avoir leur avis.";
     let short = "Khalid trouve que la recette de vendredi et la publication de lundi laissent trop peu de temps pour corriger les retours du support et du kangourou.";
-    add_meeting(&mut bench, WORKSHOP, &[("SPEAKER_00", 0.0, long), ("SPEAKER_01", 30.0, short)], None);
+    add_recording(&mut bench, WORKSHOP, &[("SPEAKER_00", 0.0, long), ("SPEAKER_01", 30.0, short)], None);
 
     let report = bench.greffier.find(&query("kangourou mascotte"));
     let quick = bench.greffier.search("kangourou");
@@ -470,7 +470,7 @@ fn the_command_line_reads_the_cache_without_ever_writing_into_it() {
     let cache = bench.enable_search_cache();
     let release = cache_file(&cache, RELEASE);
     // An entry up to date (changed here only to see that it is read), a stale one, a missing
-    // one, one whose meeting is gone, and an interrupted write.
+    // one, one whose recording is gone, and an interrupted write.
     let tampered = bench.read(&release).replace("prévient le support", "prévient le kangourou");
     std::fs::write(&release, tampered).unwrap();
     let transcription = bench.folder.join("2026-11-18 09h15 - Réunion/2026-11-18 09h15 - Réunion - transcription.json");

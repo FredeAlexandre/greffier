@@ -1,12 +1,12 @@
-//! `greffier search`, end to end on a temporary meetings folder: the core's sample meetings
-//! (`crates/core/tests/fixtures/meetings-folder`) plus a meeting about bookmarks with a summary
+//! `greffier search`, end to end on a temporary recordings folder: the core's sample recordings
+//! (`crates/core/tests/fixtures/recordings-folder`) plus a recording about bookmarks with a summary
 //! and fourteen utterances, and, for the cache, a temporary app folder.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use greffier_cli::Context;
-use greffier_core::{Command, DateTime, Greffier, Meeting, MeetingsFolder, Role, Speaker, Stage, Status, Utterance, folder::folder_name};
+use greffier_core::{Command, DateTime, Greffier, Recording, RecordingsFolder, Role, Speaker, Stage, Status, Utterance, folder::folder_name};
 use serde_json::{Value, json};
 
 /// A temporary folder, deleted at the end.
@@ -34,14 +34,14 @@ fn copy_to(from: &Path, to: &Path) {
     }
 }
 
-/// The sample meetings, plus 2026-11-23 09h32 « Démo bookmarks », done: utterance `i` starts at
+/// The sample recordings, plus 2026-11-23 09h32 « Démo bookmarks », done: utterance `i` starts at
 /// `i` minutes; Alexandre says « Les bookmarks, point i. » on the even ones, « Khalid ? »
 /// answers « Et les labels ? (i) » on the odd ones.
-fn meetings() -> Temp {
+fn recordings() -> Temp {
     let f = temp();
-    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder"), &f.0);
+    copy_to(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder"), &f.0);
     let start = DateTime::new(2026, 11, 23, 9, 32);
-    let mut m = Meeting::new(0, folder_name(start, "Démo bookmarks"), start, 900.0);
+    let mut m = Recording::new(0, folder_name(start, "Démo bookmarks"), start, 900.0);
     m.title = "Démo bookmarks".into();
     m.status = Status::Done;
     m.completed_stage = Some(Stage::Summary);
@@ -54,7 +54,7 @@ fn meetings() -> Temp {
             Utterance { speaker: i % 2, start: i as f64 * 60.0, end: i as f64 * 60.0 + 30.0, text, passages: vec![] }
         })
         .collect();
-    let folder = MeetingsFolder::new(&f.0);
+    let folder = RecordingsFolder::new(&f.0);
     folder.write(&m).expect("written");
     let summary = "## En bref\n\nOn a montré les bookmarks.\n\n## Sujets abordés\n\n### Bookmarks (0:00:00)\n\n- Les bookmarks plaisent.\n\n## Décisions\n\n- (0:02:00) On garde les bookmarks.\n\n## Actions\n\n- [ ] **Alexandre** — refaire les bookmarks — lundi\n";
     std::fs::write(folder.file(&m.folder_name, Role::Summary), summary).expect("summary");
@@ -74,8 +74,8 @@ impl Output {
     }
 }
 
-fn run(meetings: &Path, app: Option<&Path>, args: &[&str]) -> Output {
-    let cx = Context { meetings_folder: Some(meetings.to_path_buf()), app_folder: app.map(Path::to_path_buf), live: None, process: None };
+fn run(recordings: &Path, app: Option<&Path>, args: &[&str]) -> Output {
+    let cx = Context { recordings_folder: Some(recordings.to_path_buf()), app_folder: app.map(Path::to_path_buf), live: None, process: None };
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = greffier_cli::run_with(&cx, &args, &mut out, &mut err);
@@ -89,8 +89,8 @@ fn search(f: &Temp, args: &[&str]) -> Output {
 }
 
 #[test]
-fn search_gives_the_lines_found_by_meeting_summary_first() {
-    let f = meetings();
+fn search_gives_the_lines_found_by_recording_summary_first() {
+    let f = recordings();
     let o = search(&f, &["recette"]);
     assert_eq!((o.code, o.err.as_str()), (0, ""));
     assert_eq!(
@@ -105,8 +105,8 @@ fn search_gives_the_lines_found_by_meeting_summary_first() {
 }
 
 #[test]
-fn the_most_recent_meeting_comes_first_and_the_title_counts() {
-    let f = meetings();
+fn the_most_recent_recording_comes_first_and_the_title_counts() {
+    let f = recordings();
     let o = search(&f, &["bookmarks", "--in", "title"]);
     assert_eq!(o.out, "2026-11-23-0932 · Démo bookmarks\n  title\n");
     let o = search(&f, &["re", "--in", "title,transcription", "--limit", "5"]);
@@ -116,7 +116,7 @@ fn the_most_recent_meeting_comes_first_and_the_title_counts() {
 
 #[test]
 fn words_need_not_follow_each_other_but_phrases_must() {
-    let f = meetings();
+    let f = recordings();
     let found = |args: &[&str]| search(&f, args).out.lines().filter(|l| l.starts_with("  ")).count();
     assert_eq!(found(&["vendredi", "recette"]), 4);
     assert_eq!(found(&["\"recette passe vendredi\""]), 3);
@@ -127,7 +127,7 @@ fn words_need_not_follow_each_other_but_phrases_must() {
 
 #[test]
 fn nothing_found_is_not_a_failure() {
-    let f = meetings();
+    let f = recordings();
     let o = search(&f, &["licorne", "rose"]);
     let hint = "No results for \"licorne rose\": all the words must be on the same line (a summary line or an utterance); search fewer words, or one.\n";
     assert_eq!((o.code, o.out.as_str(), o.err.as_str()), (0, hint, ""));
@@ -136,12 +136,12 @@ fn nothing_found_is_not_a_failure() {
     assert_eq!(search(&f, &["licorne"]).out, "No results for \"licorne\".\n", "one word: nothing to add");
     assert_eq!(search(&f, &["\"licorne rose\""]).out, "No results for \"\"licorne rose\"\".\n", "one phrase neither");
     let v = search(&f, &["licorne", "--json"]).json();
-    assert_eq!(v, json!({ "results": [], "total": 0, "meetings": 0 }));
+    assert_eq!(v, json!({ "results": [], "total": 0, "recordings": 0 }));
 }
 
 #[test]
 fn search_usage_errors() {
-    let f = meetings();
+    let f = recordings();
     for (args, message) in [
         (&[][..], "missing the query"),
         (&["\"\""], "missing the query"),
@@ -162,7 +162,7 @@ fn search_usage_errors() {
 
 #[test]
 fn search_filters_by_place_speaker_and_date() {
-    let f = meetings();
+    let f = recordings();
     let o = search(&f, &["recette", "--in", "transcription"]);
     assert_eq!(o.out, "2026-11-20-1000 · Revue de release\n  [0:00:02] Khalid ?: Oui, si la recette passe vendredi.\n");
     assert_eq!(search(&f, &["recette", "--in", "summary", "--in", "transcription"]).out, search(&f, &["recette"]).out);
@@ -172,7 +172,7 @@ fn search_filters_by_place_speaker_and_date() {
         "2026-11-23-0932 · Démo bookmarks\n\
          \x20 [0:01:00] Khalid ?: Et les labels ? (1)\n\
          \x20 [0:03:00] Khalid ?: Et les labels ? (3)\n\
-         … 5 more results in 1 meeting: 2026-11-23-0932 (5)\n\
+         … 5 more results in 1 recording: 2026-11-23-0932 (5)\n\
          Narrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n"
     );
     assert!(search(&f, &["recette", "--date", "2026-11"]).out.starts_with("2026-11-20-1000"));
@@ -182,9 +182,9 @@ fn search_filters_by_place_speaker_and_date() {
 }
 
 #[test]
-fn one_meeting_found_shows_all_its_lines_within_the_limit() {
-    let f = meetings();
-    // 7 utterances in a single meeting: more than the 5 per meeting when results spread.
+fn one_recording_found_shows_all_its_lines_within_the_limit() {
+    let f = recordings();
+    // 7 utterances in a single recording: more than the 5 per recording when results spread.
     let o = search(&f, &["bookmarks", "--in", "transcription"]);
     assert_eq!(o.out.lines().count(), 8, "{}", o.out);
     let o = search(&f, &["bookmarks"]);
@@ -207,26 +207,26 @@ fn one_meeting_found_shows_all_its_lines_within_the_limit() {
     );
     let o = search(&f, &["bookmarks", "--limit", "8"]);
     assert_eq!(o.out.lines().count(), 11, "{}", o.out);
-    assert!(o.out.ends_with("\n… 5 more results in 1 meeting: 2026-11-23-0932 (5)\nNarrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n"), "{}", o.out);
+    assert!(o.out.ends_with("\n… 5 more results in 1 recording: 2026-11-23-0932 (5)\nNarrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n"), "{}", o.out);
 }
 
 #[test]
 fn everything_found_is_shown_when_it_fits_in_the_limit() {
-    let f = meetings();
+    let f = recordings();
     // 7 utterances on 2026-11-23, 1 on 2026-11-18: 8 lines fit in 8, even though 8 / 2 < 7.
     let o = search(&f, &["point", "--in", "transcription", "--limit", "8"]);
     assert_eq!(o.out.lines().filter(|l| l.starts_with("  [")).count(), 8, "{}", o.out);
     assert!(!o.out.contains("more"), "{}", o.out);
-    // When it does not fit, the cap per meeting is the largest that does: 6 + 1.
+    // When it does not fit, the cap per recording is the largest that does: 6 + 1.
     let o = search(&f, &["point", "--in", "transcription", "--limit", "7"]);
     assert_eq!(o.out.lines().filter(|l| l.starts_with("  [")).count(), 7, "{}", o.out);
-    assert!(o.out.contains("\n2026-11-18-0915 · Réunion\n"), "the older meeting is not crowded out: {}", o.out);
-    assert!(o.out.ends_with("… 1 more result in 1 meeting: 2026-11-23-0932 (1)\nNarrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n"), "{}", o.out);
+    assert!(o.out.contains("\n2026-11-18-0915 · Réunion\n"), "the older recording is not crowded out: {}", o.out);
+    assert!(o.out.ends_with("… 1 more result in 1 recording: 2026-11-23-0932 (1)\nNarrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n"), "{}", o.out);
 }
 
 #[test]
 fn context_gives_the_utterances_around_once() {
-    let f = meetings();
+    let f = recordings();
     let o = search(&f, &["point", "4", "--context", "1"]);
     assert_eq!(
         o.out,
@@ -245,10 +245,10 @@ fn context_gives_the_utterances_around_once() {
          \x20 [0:02:00] Alexandre: Les bookmarks, point 2.\n\
          \x20   [0:03:00] Khalid ?: Et les labels ? (3)\n\
          \x20   [0:04:00] Alexandre: Les bookmarks, point 4.\n\
-         … 5 more results in 1 meeting: 2026-11-23-0932 (5)\n\
+         … 5 more results in 1 recording: 2026-11-23-0932 (5)\n\
          Narrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n"
     );
-    // « point » is also said on 2026-11-18, a meeting not shown.
+    // « point » is also said on 2026-11-18, a recording not shown.
     let o = search(&f, &["point", "--context", "1", "--limit", "2"]);
     assert_eq!(
         o.out,
@@ -257,16 +257,16 @@ fn context_gives_the_utterances_around_once() {
          \x20   [0:01:00] Khalid ?: Et les labels ? (1)\n\
          \x20 [0:02:00] Alexandre: Les bookmarks, point 2.\n\
          \x20   [0:03:00] Khalid ?: Et les labels ? (3)\n\
-         … 6 more results in 2 meetings: 2026-11-23-0932 (5), 2026-11-18-0915 (1)\n\
+         … 6 more results in 2 recordings: 2026-11-23-0932 (5), 2026-11-18-0915 (1)\n\
          Narrow down (--date, --since, --until, --speaker, --in) or raise --limit.\n"
     );
 }
 
 #[test]
 fn search_in_json() {
-    let f = meetings();
+    let f = recordings();
     let v = search(&f, &["recette", "--json"]).json();
-    assert_eq!((v["total"].as_u64(), v["meetings"].as_u64()), (Some(5), Some(1)));
+    assert_eq!((v["total"].as_u64(), v["recordings"].as_u64()), (Some(5), Some(1)));
     let r = v["results"].as_array().unwrap();
     assert_eq!(r.len(), 5);
     let highlighted = |r: &Value| -> Vec<String> {
@@ -309,10 +309,10 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
     all
 }
 
-/// The app folder with the search cache Greffier keeps for these meetings.
-fn app_with_cache(meetings: &Temp) -> Temp {
+/// The app folder with the search cache Greffier keeps for these recordings.
+fn app_with_cache(recordings: &Temp) -> Temp {
     let app = temp();
-    let mut g = Greffier::open(&meetings.0, greffier_core::demo::adapters());
+    let mut g = Greffier::open(&recordings.0, greffier_core::demo::adapters());
     let settings = greffier_core::Settings { search_cache: Some(greffier_core::settings::search_cache(&app.0)), ..g.settings().clone() };
     g.execute(Command::ChangeSettings(settings)).expect("cache");
     app
@@ -320,17 +320,17 @@ fn app_with_cache(meetings: &Temp) -> Temp {
 
 #[test]
 fn search_reads_the_apps_cache_and_writes_nothing() {
-    let f = meetings();
+    let f = recordings();
     let app = app_with_cache(&f);
     let cache = greffier_core::settings::search_cache(&app.0);
     // An entry changed here only to see that the cache is read (its fingerprints still match).
     let release = cache.join("2026-11-20 10h00 - Revue de release.json");
     let tampered = std::fs::read_to_string(&release).unwrap().replace("Je préviens le support demain.", "Je préviens le kangourou demain.");
     std::fs::write(&release, tampered).unwrap();
-    // A stale entry: the meeting changed since.
+    // A stale entry: the recording changed since.
     let transcription = f.0.join("2026-11-18 09h15 - Réunion/2026-11-18 09h15 - Réunion - transcription.json");
     std::fs::write(&transcription, std::fs::read_to_string(&transcription).unwrap().replace("deux mesures", "trois mesures")).unwrap();
-    let (meetings_before, app_before) = (snapshot(&f.0), snapshot(&app.0));
+    let (recordings_before, app_before) = (snapshot(&f.0), snapshot(&app.0));
 
     let found = |args: &[&str]| {
         let mut all = vec!["search"];
@@ -342,7 +342,7 @@ fn search_reads_the_apps_cache_and_writes_nothing() {
     for args in [&["recette"][..], &["bookmarks", "--json", "--context", "2"], &["les", "--speaker", "Khalid"], &["licorne"]] {
         assert_eq!(found(args).code, 0, "{args:?}");
     }
-    assert_eq!(snapshot(&f.0), meetings_before, "the meetings folder is untouched");
+    assert_eq!(snapshot(&f.0), recordings_before, "the recordings folder is untouched");
     assert_eq!(snapshot(&app.0), app_before, "the app folder is untouched");
 
     // Without a cache yet, nothing is created.

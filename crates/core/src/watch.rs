@@ -1,8 +1,8 @@
-//! The files are authoritative: the core reads back what changed in the meetings folder outside
+//! The files are authoritative: the core reads back what changed in the recordings folder outside
 //! the app (a summary edited in an editor, a transcription corrected by an agent, a folder
 //! deleted or added in the Finder).
 //!
-//! The core remembers the fingerprint of each meeting folder ([`Fingerprints`]) and updates it on
+//! The core remembers the fingerprint of each recording folder ([`Fingerprints`]) and updates it on
 //! each of its own writes ([`Greffier::note_end`]): reading the folder right after a write by
 //! Greffier reloads nothing, there is no loop.
 
@@ -10,16 +10,16 @@ use crate::folder::watch::Fingerprints;
 use crate::{Event, Greffier, Role, Status};
 
 impl Greffier {
-    /// Compares the meetings folder with what the core knows of it and reads back what changed
+    /// Compares the recordings folder with what the core knows of it and reads back what changed
     /// outside the app. The interface calls it when the system reports a change in the folder.
     ///
-    /// - A file modified, added or deleted in a meeting's folder: the meeting is read back (its
+    /// - A file modified, added or deleted in a recording's folder: the recording is read back (its
     ///   status is kept if it is in the queue).
-    /// - A new meeting folder: the meeting appears; a vanished folder: the meeting disappears
+    /// - A new recording folder: the recording appears; a vanished folder: the recording disappears
     ///   (and leaves the queue).
-    /// - The folder of the capture in progress and that of the meeting being processed are
+    /// - The folder of the capture in progress and that of the recording being processed are
     ///   left aside: they will be read back later.
-    /// - A known folder that is nobody's meeting (unreadable at the last pass) is left aside.
+    /// - A known folder that is nobody's recording (unreadable at the last pass) is left aside.
     pub fn rescan_folder(&mut self) -> Vec<Event> {
         let mut ev = Vec::new();
         let names = self.folder.names();
@@ -29,12 +29,12 @@ impl Greffier {
             if let Some(id) = self.id_for_folder(&name) {
                 self.remove_from_queue(id);
                 self.forget_trim(id);
-                self.meetings.retain(|r| r.id != id);
-                ev.push(Event::MeetingDisappeared(id));
+                self.recordings.retain(|r| r.id != id);
+                ev.push(Event::RecordingDisappeared(id));
             }
         }
         let recorded = self.capture.as_ref().map(|e| e.folder_name.clone());
-        let processed = self.processing.as_ref().map(|t| t.meeting);
+        let processed = self.processing.as_ref().map(|t| t.recording);
         for name in names {
             if recorded.as_ref() == Some(&name) {
                 continue;
@@ -53,16 +53,16 @@ impl Greffier {
                 Some(id) => {
                     if let Some(reread) = self.folder.read(&name, id) {
                         self.replace(reread);
-                        ev.push(Event::MeetingReviewed(id));
+                        ev.push(Event::RecordingReread(id));
                     }
                 }
-                // A meeting deleted in the app went to the trash and left the fingerprints: a
-                // known folder without a meeting is an unreadable folder.
+                // A recording deleted in the app went to the trash and left the fingerprints: a
+                // known folder without a recording is an unreadable folder.
                 None if known => {}
                 None => {
                     if let Some(r) = self.folder.read(&name, self.next_id) {
                         self.next_id += 1;
-                        ev.push(Event::MeetingAppeared(r.id));
+                        ev.push(Event::RecordingAppeared(r.id));
                         self.add(r);
                     }
                 }
@@ -86,35 +86,35 @@ impl Greffier {
         }
     }
 
-    fn id_for_folder(&self, name: &str) -> Option<crate::MeetingId> {
-        self.meetings.iter().find(|r| r.folder_name == name).map(|r| r.id)
+    fn id_for_folder(&self, name: &str) -> Option<crate::RecordingId> {
+        self.recordings.iter().find(|r| r.folder_name == name).map(|r| r.id)
     }
 
-    /// Replaces a meeting with its read-back version. In the queue, it keeps its status.
-    fn replace(&mut self, mut reread: crate::Meeting) {
-        let Some(i) = self.meetings.iter().position(|r| r.id == reread.id) else { return };
-        if self.meetings[i].status.in_queue() {
-            reread.status = self.meetings[i].status.clone();
-            self.meetings[i] = reread;
+    /// Replaces a recording with its read-back version. In the queue, it keeps its status.
+    fn replace(&mut self, mut reread: crate::Recording) {
+        let Some(i) = self.recordings.iter().position(|r| r.id == reread.id) else { return };
+        if self.recordings[i].status.in_queue() {
+            reread.status = self.recordings[i].status.clone();
+            self.recordings[i] = reread;
         } else {
             let id = reread.id;
-            self.meetings[i] = reread;
+            self.recordings[i] = reread;
             self.enqueue_if_pending(id);
         }
     }
 
-    /// Adds a meeting that appeared, in its place (most recent first).
-    fn add(&mut self, r: crate::Meeting) {
-        let i = self.meetings.iter().position(|x| x.start < r.start).unwrap_or(self.meetings.len());
+    /// Adds a recording that appeared, in its place (most recent first).
+    fn add(&mut self, r: crate::Recording) {
+        let i = self.recordings.iter().position(|x| x.start < r.start).unwrap_or(self.recordings.len());
         let id = r.id;
-        self.meetings.insert(i, r);
+        self.recordings.insert(i, r);
         self.enqueue_if_pending(id);
     }
 
-    /// A pending or running sheet (written outside the app) puts the meeting back in the queue,
+    /// A pending or running sheet (written outside the app) puts the recording back in the queue,
     /// as at launch.
-    fn enqueue_if_pending(&mut self, id: crate::MeetingId) {
-        if let Some(Status::Pending(stage) | Status::Running { stage, .. }) = self.meeting(id).map(|r| r.status.clone()) {
+    fn enqueue_if_pending(&mut self, id: crate::RecordingId) {
+        if let Some(Status::Pending(stage) | Status::Running { stage, .. }) = self.recording(id).map(|r| r.status.clone()) {
             self.file.retain(|x| *x != id);
             self.enqueue(id, stage);
         }

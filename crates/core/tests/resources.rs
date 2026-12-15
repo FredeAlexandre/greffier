@@ -227,11 +227,11 @@ fn without_claude_transcription_proceeds_but_review_waits() {
     let app = AppFolder::new();
     let mut bench = bench_on(&app.0, tools().claude(ClaudeState::Missing));
     install_to_completion(&mut bench);
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     let stages = bench.advance_until(id, |s| matches!(s, Status::Failed { .. }));
     assert_eq!(stages, [Stage::Transcription]);
-    assert_eq!(bench.meeting(id).status, Status::Failed { stage: Stage::Review, message: "Ressources manquantes : Claude Code.".into() });
+    assert_eq!(bench.recording(id).status, Status::Failed { stage: Stage::Review, message: "Ressources manquantes : Claude Code.".into() });
 }
 
 #[test]

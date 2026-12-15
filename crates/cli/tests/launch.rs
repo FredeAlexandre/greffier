@@ -1,6 +1,6 @@
 //! End to end: the command line launches a Greffier process when nobody answers, here the
 //! test host (`greffier-test-server`, a core on the demo's fake adapters), on a temporary copy
-//! of the sample meetings and a temporary app folder. Every process launched is killed at the
+//! of the sample recordings and a temporary app folder. Every process launched is killed at the
 //! end of its test.
 
 mod common;
@@ -17,7 +17,7 @@ use greffier_cli::server;
 
 const RELEASE: &str = "2026-11-20 10h00 - Revue de release";
 
-/// A meetings folder and an app folder; the process launched there, if any, is killed at the
+/// A recordings folder and an app folder; the process launched there, if any, is killed at the
 /// end (its pid is in the lock file).
 struct Setup {
     folder: Temp,
@@ -52,7 +52,7 @@ impl Setup {
         let Launch::Program { program, .. } = Launch::rule(Some(program), vec![], None) else { panic!("a program") };
         let mut process = Process::new(&self.app.0, Launch::Program { program, env: env.into_iter().map(|(k, v)| (k.to_string(), v)).collect() });
         process.poll = Duration::from_millis(100);
-        Context { meetings_folder: Some(self.folder.0.clone()), app_folder: None, live: None, process: Some(process) }
+        Context { recordings_folder: Some(self.folder.0.clone()), app_folder: None, live: None, process: Some(process) }
     }
 
     fn socket(&self) -> PathBuf {
@@ -122,7 +122,7 @@ fn a_process_that_keeps_exiting_is_given_up_after_a_few_launches() {
 }
 
 #[test]
-fn import_waits_until_the_meeting_is_done() {
+fn import_waits_until_the_recording_is_done() {
     let s = setup();
     let (_outside, file) = media();
     let o = run_in(&s.cx(20.0, 60.0), &["import", file.to_str().unwrap(), "--wait", "--timeout", "60"]);
@@ -130,7 +130,7 @@ fn import_waits_until_the_meeting_is_done() {
     let lines: Vec<&str> = o.out.lines().collect();
     assert_eq!(lines.len(), 2, "{}", o.out);
     assert_eq!(lines[1], format!("{} · done · Point produit : maquettes bookmarks, staging", lines[0]));
-    let shown = run_in(&Context { meetings_folder: Some(s.folder.0.clone()), app_folder: None, live: None, process: None }, &["show", lines[0], "--summary"]);
+    let shown = run_in(&Context { recordings_folder: Some(s.folder.0.clone()), app_folder: None, live: None, process: None }, &["show", lines[0], "--summary"]);
     assert_eq!(shown.code, 0, "{}", shown.err);
     assert!(shown.out.starts_with("## En bref"), "{}", shown.out);
 }

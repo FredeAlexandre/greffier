@@ -1,4 +1,4 @@
-//! Converting a meeting's audio to 16 kHz for whisper (`audio::mixing` after decoding): the time
+//! Converting a recording's audio to 16 kHz for whisper (`audio::mixing` after decoding): the time
 //! and the heap of `resample` then `to_16_bit`, on 1 and 10 minutes of 48 kHz mono (a 440 Hz
 //! sine). The decoded input itself (115 MB for 10 minutes) is allocated before, outside the
 //! measure.

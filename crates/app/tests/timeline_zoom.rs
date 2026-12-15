@@ -1,21 +1,21 @@
 //! Zooming and panning the timeline (issue #44): ⌘ + wheel and pinch zoom around the pointer,
 //! a horizontal swipe or Shift + wheel pans once zoomed, playback pages the view along, ⌘0 and
-//! a double click on the ruler show the whole meeting again. A plain wheel keeps scrolling the
+//! a double click on the ruler show the whole recording again. A plain wheel keeps scrolling the
 //! page.
 
 mod support;
 
 use greffier::viewport::{label_lead, label_width};
 use greffier::{App, Viewport};
-use greffier_core::{Meeting, Status};
+use greffier_core::{Recording, Status};
 use rune::{MagnifyEvent, Mods, Runtime, WheelEvent};
 use support::*;
 
-fn open_meeting(rt: &mut Runtime<App>) -> Meeting {
-    let id = state(rt, |s| s.core.meetings().iter().filter(|m| m.status == Status::Done).max_by(|a, b| a.duration.total_cmp(&b.duration)).expect("a processed meeting").id);
+fn open_recording(rt: &mut Runtime<App>) -> Recording {
+    let id = state(rt, |s| s.core.recordings().iter().filter(|m| m.status == Status::Done).max_by(|a, b| a.duration.total_cmp(&b.duration)).expect("a processed recording").id);
     tap(rt, &format!("m{id}"));
     wait(rt, 0.5);
-    state(rt, |s| s.meeting().expect("its page").clone())
+    state(rt, |s| s.recording().expect("its page").clone())
 }
 
 /// The band where instants are drawn: its left edge and width, in window points.
@@ -39,17 +39,17 @@ fn cmd_wheel(rt: &mut Runtime<App>, (x, y): (f32, f32), dy: f32) {
 /// The instant drawn at window point `x`.
 fn instant_at(rt: &mut Runtime<App>, x: f32) -> f64 {
     let (x0, w) = band(rt);
-    state(rt, |s| s.timeline.time(x - x0, s.meeting().unwrap().duration.max(1.0), w))
+    state(rt, |s| s.timeline.time(x - x0, s.recording().unwrap().duration.max(1.0), w))
 }
 
 fn view(rt: &mut Runtime<App>) -> (f64, f64) {
-    state(rt, |s| s.timeline.range(s.meeting().unwrap().duration.max(1.0)))
+    state(rt, |s| s.timeline.range(s.recording().unwrap().duration.max(1.0)))
 }
 
 #[test]
 fn command_wheel_zooms_in_around_the_pointer() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let at = over_tracks(&rt, 0.3);
     let under = instant_at(&mut rt, at.0);
 
@@ -64,9 +64,9 @@ fn command_wheel_zooms_in_around_the_pointer() {
 }
 
 #[test]
-fn a_pinch_zooms_and_command_wheel_back_shows_the_whole_meeting_at_most() {
+fn a_pinch_zooms_and_command_wheel_back_shows_the_whole_recording_at_most() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let at = over_tracks(&rt, 0.6);
 
     rt.magnify_event(MagnifyEvent::new(1.0).at(at.0, at.1));
@@ -77,13 +77,13 @@ fn a_pinch_zooms_and_command_wheel_back_shows_the_whole_meeting_at_most() {
     for _ in 0..40 {
         cmd_wheel(&mut rt, at, -30.0);
     }
-    assert!(state(&mut rt, |s| !s.timeline_zoomed()), "zoomed out to the whole meeting, no further");
+    assert!(state(&mut rt, |s| !s.timeline_zoomed()), "zoomed out to the whole recording, no further");
 }
 
 #[test]
 fn zoomed_in_a_click_on_the_tracks_seeks_to_the_instant_under_the_pointer() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..40 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -103,7 +103,7 @@ fn zoomed_in_a_click_on_the_tracks_seeks_to_the_instant_under_the_pointer() {
 #[test]
 fn the_decisions_and_topics_out_of_view_are_not_drawn() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let at = over_tracks(&rt, 0.0);
     for _ in 0..40 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -120,7 +120,7 @@ fn the_decisions_and_topics_out_of_view_are_not_drawn() {
 #[test]
 fn zoomed_in_a_horizontal_swipe_or_shift_wheel_pans_and_a_plain_wheel_scrolls_the_page() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -151,7 +151,7 @@ fn zoomed_in_a_horizontal_swipe_or_shift_wheel_pans_and_a_plain_wheel_scrolls_th
 #[test]
 fn not_zoomed_a_plain_wheel_over_the_timeline_scrolls_the_page_and_a_swipe_does_nothing() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     rt.wheel_event(WheelEvent::new(-60.0, 0.0).at(at.0, at.1));
     settle(&mut rt);
@@ -168,9 +168,9 @@ fn not_zoomed_a_plain_wheel_over_the_timeline_scrolls_the_page_and_a_swipe_does_
 }
 
 #[test]
-fn command_zero_and_a_double_click_on_the_ruler_show_the_whole_meeting_again() {
+fn command_zero_and_a_double_click_on_the_ruler_show_the_whole_recording_again() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -193,7 +193,7 @@ fn command_zero_and_a_double_click_on_the_ruler_show_the_whole_meeting_again() {
 #[test]
 fn playback_pages_the_zoomed_timeline_along() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.0);
     for _ in 0..40 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -214,7 +214,7 @@ fn playback_pages_the_zoomed_timeline_along() {
 #[test]
 fn a_seek_out_of_view_brings_it_into_view() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let at = over_tracks(&rt, 0.0);
     for _ in 0..20 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -231,14 +231,14 @@ fn a_seek_out_of_view_brings_it_into_view() {
 }
 
 #[test]
-fn another_meeting_opens_on_its_whole_timeline() {
+fn another_recording_opens_on_its_whole_timeline() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
     }
-    let other = state(&mut rt, |s| s.core.meetings().iter().find(|o| o.id != m.id && o.status == Status::Done).expect("another meeting").id);
+    let other = state(&mut rt, |s| s.core.recordings().iter().find(|o| o.id != m.id && o.status == Status::Done).expect("another recording").id);
 
     tap(&mut rt, &format!("m{other}"));
 
@@ -246,15 +246,15 @@ fn another_meeting_opens_on_its_whole_timeline() {
 }
 
 #[test]
-fn a_meeting_shorter_than_a_few_seconds_does_not_zoom() {
-    let mut short = greffier_core::demo::meetings().into_iter().find(|m| m.status == Status::Done).expect("a meeting");
+fn a_recording_shorter_than_a_few_seconds_does_not_zoom() {
+    let mut short = greffier_core::demo::recordings().into_iter().find(|m| m.status == Status::Done).expect("a recording");
     short.duration = 3.0;
     short.utterances.retain(|u| u.end <= 3.0);
     short.topics.retain(|t| t.start <= 3.0);
     short.decisions.clear();
     short.markers.clear();
     let mut rt = app_on(core_with(vec![short]));
-    let id = state(&mut rt, |s| s.core.meetings()[0].id);
+    let id = state(&mut rt, |s| s.core.recordings()[0].id);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
     let at = over_tracks(&rt, 0.5);
@@ -267,13 +267,13 @@ fn a_meeting_shorter_than_a_few_seconds_does_not_zoom() {
     let (x0, w) = band(&rt);
     click_at(&mut rt, x0 + w / 2.0, at.1);
     let pos = state(&mut rt, |s| s.pos);
-    assert!((pos - 1.5).abs() < 0.05, "a click mid-band still seeks mid-meeting: {pos}");
+    assert!((pos - 1.5).abs() < 0.05, "a click mid-band still seeks mid-recording: {pos}");
 }
 
 #[test]
 fn starting_playback_with_the_playhead_out_of_view_brings_it_into_view_and_follows_it() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let t = m.duration / 2.0;
     rt.update(|s, _| s.seek(t));
     // Zoomed far in around the start, the playhead far out of view.
@@ -301,7 +301,7 @@ fn starting_playback_with_the_playhead_out_of_view_brings_it_into_view_and_follo
 #[test]
 fn a_swipe_taken_as_a_pan_keeps_panning_as_it_drifts_diagonal() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -325,29 +325,29 @@ fn a_swipe_taken_as_a_pan_keeps_panning_as_it_drifts_diagonal() {
 #[test]
 fn command_wheel_over_the_speakers_names_zooms_around_the_playhead() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let t = m.duration * 0.4;
     rt.update(|s, _| s.seek(t));
     let (x0, w) = band(&rt);
     let names = (x0 - 60.0, over_tracks(&rt, 0.0).1);
-    let before = state(&mut rt, |s| s.timeline.x(t, s.meeting().unwrap().duration.max(1.0), w));
+    let before = state(&mut rt, |s| s.timeline.x(t, s.recording().unwrap().duration.max(1.0), w));
 
     for _ in 0..10 {
         cmd_wheel(&mut rt, names, 30.0);
     }
 
     assert!(state(&mut rt, |s| s.timeline_zoomed()));
-    let after = state(&mut rt, |s| s.timeline.x(t, s.meeting().unwrap().duration.max(1.0), w));
+    let after = state(&mut rt, |s| s.timeline.x(t, s.recording().unwrap().duration.max(1.0), w));
     assert!((after - before).abs() < 1.0, "the playhead held still: at {after} instead of {before}");
     assert!(shown(&rt, "playhead"));
 }
 
 #[test]
-fn zoomed_in_on_a_fifty_minute_meeting_the_ruler_keeps_at_least_three_labels_on_the_band() {
+fn zoomed_in_on_a_fifty_minute_recording_the_ruler_keeps_at_least_three_labels_on_the_band() {
     let mut rt = app_on(demo_core());
     // The QA's case: 14 small steps of ⌘ + wheel, a third of the way along the band, left one
     // label across twelve minutes.
-    let id = state(&mut rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done && (m.duration - 3000.0).abs() < 60.0).expect("a 50-minute meeting").id);
+    let id = state(&mut rt, |s| s.core.recordings().iter().find(|m| m.status == Status::Done && (m.duration - 3000.0).abs() < 60.0).expect("a 50-minute recording").id);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
     let at = over_tracks(&rt, 0.37);
@@ -377,7 +377,7 @@ fn swipe(rt: &mut Runtime<App>, at: (f32, f32), deltas: &[(f32, f32)]) {
 #[test]
 fn zoomed_in_a_slow_horizontal_swipe_pans() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -400,7 +400,7 @@ fn zoomed_in_a_slow_horizontal_swipe_pans() {
 #[test]
 fn zoomed_in_a_swipe_starting_slightly_slanted_pans() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -422,7 +422,7 @@ fn zoomed_in_a_swipe_starting_slightly_slanted_pans() {
 #[test]
 fn zoomed_in_a_vertical_swipe_drifting_sideways_scrolls_the_page() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -455,11 +455,11 @@ fn tick_key(t: f64) -> String {
 }
 
 #[test]
-fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_meeting() {
+fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_recording() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let whole = ruler_labels(&rt);
-    assert_eq!(whole.len(), 4, "the 2 h 34 meeting's ruler");
+    assert_eq!(whole.len(), 4, "the 2 h 34 recording's ruler");
     let notch = |rt: &mut Runtime<App>, at: (f32, f32), dy: f32| {
         rt.wheel_event(WheelEvent::new(0.0, dy).at(at.0, at.1).mods(Mods { cmd: true, ..Mods::default() }).precise(false));
         settle(rt);
@@ -475,7 +475,7 @@ fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_meeting() {
             notch(&mut rt, at, -40.0);
         }
         assert_eq!(state(&mut rt, |s| s.timeline), Viewport::FULL, "{n} notches in and out at {f}");
-        assert_eq!(ruler_labels(&rt), whole, "the whole meeting's ruler again");
+        assert_eq!(ruler_labels(&rt), whole, "the whole recording's ruler again");
     }
 
     // A trackpad's ⌘ + scroll of 140 points and back, in uneven deltas.
@@ -493,14 +493,14 @@ fn zooming_back_out_as_far_as_in_shows_exactly_the_whole_meeting() {
 #[test]
 fn the_rulers_labels_stay_put_as_a_zoom_starts() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let (x0, w) = band(&rt);
     let whole = ruler_labels(&rt);
-    let ticks = state(&mut rt, |s| s.timeline.ticks(s.meeting().unwrap().duration.max(1.0), w));
+    let ticks = state(&mut rt, |s| s.timeline.ticks(s.recording().unwrap().duration.max(1.0), w));
     assert_eq!(whole.len(), ticks.1.len());
 
     // Each label drawn from `label_lead` left of its instant.
-    let d = state(&mut rt, |s| s.meeting().unwrap().duration.max(1.0));
+    let d = state(&mut rt, |s| s.recording().unwrap().duration.max(1.0));
     let lead = label_lead(ticks.0);
     for (r, &t) in whole.iter().zip(&ticks.1) {
         assert!((r[0] - (x0 + Viewport::FULL.x(t, d, w) - lead)).abs() < 0.01, "{t} s at {r:?}");
@@ -512,10 +512,10 @@ fn the_rulers_labels_stay_put_as_a_zoom_starts() {
     assert!(state(&mut rt, |s| s.timeline_zoomed()));
     let zoomed = ruler_labels(&rt);
     let (step, now) = state(&mut rt, |s| s.timeline.ticks(d, w));
-    assert_eq!(step, ticks.0, "the whole meeting's step");
+    assert_eq!(step, ticks.0, "the whole recording's step");
     let v = state(&mut rt, |s| s.timeline);
     for (r, &t) in zoomed.iter().zip(&now) {
-        assert_eq!(r[1], whole[0][1], "{t} s: at the same height as the whole meeting's labels");
+        assert_eq!(r[1], whole[0][1], "{t} s: at the same height as the whole recording's labels");
         assert!((r[0] - (x0 + v.x(t, d, w) - lead)).abs() < 0.01, "{t} s: drawn from {lead} points left of it, at {r:?}");
     }
     let i = now.iter().position(|&t| t == ticks.1[1]).expect("the second label still there");
@@ -523,9 +523,9 @@ fn the_rulers_labels_stay_put_as_a_zoom_starts() {
 }
 
 #[test]
-fn only_a_plain_command_zero_shows_the_whole_meeting_again() {
+fn only_a_plain_command_zero_shows_the_whole_recording_again() {
     let mut rt = app_on(demo_core());
-    open_meeting(&mut rt);
+    open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..10 {
         cmd_wheel(&mut rt, at, 30.0);
@@ -543,7 +543,7 @@ fn only_a_plain_command_zero_shows_the_whole_meeting_again() {
 #[test]
 fn starting_playback_out_of_view_lands_the_timeline_at_once() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let d = m.duration.max(1.0);
     let (x0, w) = band(&rt);
     // The QA's case: 20 notches near the band's right end leave the playhead out of view.
@@ -579,7 +579,7 @@ fn starting_playback_out_of_view_lands_the_timeline_at_once() {
 #[test]
 fn a_seek_within_the_view_still_moves_the_playhead_on_its_spring() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let d = m.duration.max(1.0);
     let (x0, w) = band(&rt);
     // From the speakers' names: around the playhead, which stays in view.
@@ -605,7 +605,7 @@ fn a_seek_within_the_view_still_moves_the_playhead_on_its_spring() {
 #[test]
 fn a_decision_or_marker_just_out_of_view_cannot_be_clicked() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let d = m.duration.max(1.0);
     let (x0, w) = band(&rt);
     let i = m.markers.len() - 1;
@@ -638,10 +638,10 @@ fn a_decision_or_marker_just_out_of_view_cannot_be_clicked() {
 #[test]
 fn the_rulers_labels_are_never_wider_than_it_makes_room_for() {
     // Ten hours less a second: every hour a ruler labels.
-    let mut long = greffier_core::demo::meetings().into_iter().filter(|m| m.status == Status::Done).max_by(|a, b| a.duration.total_cmp(&b.duration)).expect("a meeting");
+    let mut long = greffier_core::demo::recordings().into_iter().filter(|m| m.status == Status::Done).max_by(|a, b| a.duration.total_cmp(&b.duration)).expect("a recording");
     long.duration = 35999.0;
     let mut rt = app_on(core_with(vec![long]));
-    let id = state(&mut rt, |s| s.core.meetings()[0].id);
+    let id = state(&mut rt, |s| s.core.recordings()[0].id);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
     let (_, w) = band(&rt);
@@ -654,7 +654,7 @@ fn the_rulers_labels_are_never_wider_than_it_makes_room_for() {
             assert!(r[2] <= label_width(step), "{what}: a label {} points wide, room for {}", r[2], label_width(step));
         }
     };
-    check(&mut rt, "the whole meeting");
+    check(&mut rt, "the whole recording");
     // Each hour's five-minute steps, then each digit in every place of H:MM:SS
     // (n:nn:nn, the tens of minutes and seconds stopping at 5).
     for span in [3000.0, 5.0] {
@@ -679,14 +679,14 @@ fn timeline_at_rest(rt: &Runtime<App>) -> Vec<(Option<String>, Option<String>, [
 }
 
 #[test]
-fn switching_meetings_while_zoomed_lands_the_new_timeline_at_once() {
+fn switching_recordings_while_zoomed_lands_the_new_timeline_at_once() {
     let mut rt = app_on(demo_core());
-    let m = open_meeting(&mut rt);
+    let m = open_recording(&mut rt);
     let at = over_tracks(&rt, 0.5);
     for _ in 0..20 {
         cmd_wheel(&mut rt, at, 30.0);
     }
-    let other = state(&mut rt, |s| s.core.meetings().iter().find(|o| o.id != m.id && o.status == Status::Done).expect("another meeting").id);
+    let other = state(&mut rt, |s| s.core.recordings().iter().find(|o| o.id != m.id && o.status == Status::Done).expect("another recording").id);
 
     tap(&mut rt, &format!("m{other}"));
 
@@ -698,10 +698,10 @@ fn switching_meetings_while_zoomed_lands_the_new_timeline_at_once() {
 #[test]
 fn the_whole_view_keeps_a_marker_set_just_past_the_end() {
     // A marker set just before the capture stopped can land a hair past its duration.
-    let mut meeting = greffier_core::demo::meetings().into_iter().find(|m| m.status == Status::Done && !m.markers.is_empty()).expect("a meeting with a marker");
-    meeting.markers[0].instant = meeting.duration + 0.4;
-    let mut rt = app_on(core_with(vec![meeting]));
-    let id = state(&mut rt, |s| s.core.meetings()[0].id);
+    let mut recording = greffier_core::demo::recordings().into_iter().find(|m| m.status == Status::Done && !m.markers.is_empty()).expect("a recording with a marker");
+    recording.markers[0].instant = recording.duration + 0.4;
+    let mut rt = app_on(core_with(vec![recording]));
+    let id = state(&mut rt, |s| s.core.recordings()[0].id);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
 
@@ -709,22 +709,22 @@ fn the_whole_view_keeps_a_marker_set_just_past_the_end() {
 }
 
 #[test]
-fn in_the_narrowest_window_the_whole_meetings_ruler_keeps_its_labels_apart() {
-    // 980 points, the window's least width, on every processed meeting (1 h 26 to 2 h 34, and
+fn in_the_narrowest_window_the_whole_recordings_ruler_keeps_its_labels_apart() {
+    // 980 points, the window's least width, on every processed recording (1 h 26 to 2 h 34, and
     // two of them made 1 h 30 long, the longest with steps of 10 minutes before): 12 points
     // between labels at least, as on the zoomed ruler.
-    let mut meetings = greffier_core::demo::meetings();
-    for (m, d) in meetings.iter_mut().filter(|m| m.status == Status::Done).zip([5400.0, 5399.0]) {
+    let mut recordings = greffier_core::demo::recordings();
+    for (m, d) in recordings.iter_mut().filter(|m| m.status == Status::Done).zip([5400.0, 5399.0]) {
         m.duration = d;
     }
-    let mut rt = app_sized(core_with(meetings), (980.0, 640.0));
-    let ids: Vec<_> = state(&mut rt, |s| s.core.meetings().iter().filter(|m| m.status == Status::Done).map(|m| m.id).collect());
+    let mut rt = app_sized(core_with(recordings), (980.0, 640.0));
+    let ids: Vec<_> = state(&mut rt, |s| s.core.recordings().iter().filter(|m| m.status == Status::Done).map(|m| m.id).collect());
     assert!(ids.len() > 3);
     for id in ids {
         rt.update(move |s, _| s.open_at(id, 0.0));
         settle(&mut rt);
         let labels = ruler_labels(&rt);
-        let d = state(&mut rt, |s| s.meeting().unwrap().duration);
+        let d = state(&mut rt, |s| s.recording().unwrap().duration);
         assert!(!labels.is_empty(), "{d} s: a ruler");
         for pair in labels.windows(2) {
             let gap = pair[1][0] - (pair[0][0] + pair[0][2]);

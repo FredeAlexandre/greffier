@@ -1,14 +1,14 @@
 //! The timeline: topics, one track per speaker, decisions and markers, playhead.
 //! Dragging over the tracks moves playback; clicking a topic jumps to it. ⌘ (or Ctrl) + wheel
 //! and a pinch zoom it around the pointer, a horizontal swipe or Shift + wheel then pan it, and
-//! ⌘0 (also in the « Présentation » menu) or a double click on the ruler show the whole meeting
+//! ⌘0 (also in the « Présentation » menu) or a double click on the ruler show the whole recording
 //! again (`viewport.rs`). Before processing, a proposed trim shows its end as a handle, the part
 //! after it shaded (see `trim`).
 
 use rune::{Cx, El, MagnifyEvent, Phase, Spring, Transition, Tx, WheelEvent, col, el, row, text};
 use rune_kit::Kit;
 
-use greffier_core::Meeting;
+use greffier_core::Recording;
 use crate::viewport::{self, Swipe};
 use crate::ui::{self, dot, spk_color, tnum};
 use crate::{App, trim};
@@ -22,14 +22,14 @@ const GAP: f32 = 6.0;
 const MARK_W: f32 = 8.0;
 const PAD: f32 = 14.0;
 
-/// A meeting's length on the timeline.
-fn length(m: &Meeting) -> f64 {
+/// A recording's length on the timeline.
+fn length(m: &Recording) -> f64 {
     m.duration.max(1.0)
 }
 
 impl App {
     pub(crate) fn timeline_length(&self) -> f64 {
-        self.meeting().map_or(1.0, length)
+        self.recording().map_or(1.0, length)
     }
     /// Zooms the timeline in by `factor` (out below 1) around `x`, in a band `w` points wide;
     /// from outside the band, around the playhead or the middle (`Viewport::anchor`).
@@ -43,11 +43,11 @@ impl App {
         let len = self.timeline_length();
         self.timeline.pan(dx, len, w);
     }
-    /// Shows the whole meeting again.
+    /// Shows the whole recording again.
     pub fn reset_timeline(&mut self) {
         self.timeline.reset();
     }
-    /// Whether the timeline shows less than the whole meeting.
+    /// Whether the timeline shows less than the whole recording.
     pub fn timeline_zoomed(&self) -> bool {
         !self.timeline.is_full(self.timeline_length())
     }
@@ -87,7 +87,7 @@ impl App {
     }
 }
 
-pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
+pub fn view(s: &App, m: &Recording, k: &Kit, cx: &mut Cx<App>) -> El {
     let w = cx.layout_size("tl-area").map_or(560.0, |v| v[0]).max(100.0);
     let d = length(m);
     let v = s.timeline;
@@ -95,7 +95,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     let x = move |t: f64| v.x(t, d, w);
     // What lies `margin` points or less outside the band is still drawn; the rest is skipped.
     let visible = move |t0: f64, t1: f64, margin: f32| x(t1) >= -margin && x(t0) <= w + margin;
-    // Zoomed in, the band crops what overflows it; the whole meeting draws as before.
+    // Zoomed in, the band crops what overflows it; the whole recording draws as before.
     let crop = move |e: El, radius: f32| if zoomed { e.clip_rounded(radius) } else { e };
     let label = |e: El| row().w(LABEL_W).h_full().pr(10.0).gap(6.0).center_y().child(e);
     // The frame that moves the view (a zoom, a pan, a seek or playback bringing an instant into
@@ -231,16 +231,16 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     for t in ticks {
         // Zoomed in or not, placed alike: a zoom that keeps the step leaves them where they were.
         // Zoomed in, keyed by its instant, a label never shows another time than its own. The
-        // whole view keeps them unkeyed, as before zooming existed, so switching meetings
+        // whole view keeps them unkeyed, as before zooming existed, so switching recordings
         // animates its ruler as it always did.
         let label = text(viewport::label(t, step)).font(tnum(k.ty.text_xsmall)).color(faint);
         let label = if zoomed { label.key(format!("tick{}", t.round() as u64)) } else { label };
         ruler = ruler.child(label.absolute(x(t) - viewport::label_lead(step), 0.0));
     }
-    // A double click on the ruler shows the whole meeting again.
+    // A double click on the ruler shows the whole recording again.
     let mut ruler_row = row().key("tl-ruler").w_full().h(14.0).child(el().w(LABEL_W)).child(crop(lands(ruler), 0.0)).on_double_press(|s: &mut App| s.reset_timeline());
     if zoomed {
-        ruler_row = ruler_row.help("Double-cliquer pour revoir toute la réunion (⌘0)");
+        ruler_row = ruler_row.help("Double-cliquer pour revoir tout l'enregistrement (⌘0)");
     }
 
     // Playhead, above the tracks
@@ -264,7 +264,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
     let tracks = lands(tracks)
         .cursor(rune::Cursor::Pointer)
         .on_drag(move |s: &mut App, drag, _| {
-            // The instant under the pointer, in the stretch of the meeting the band shows.
+            // The instant under the pointer, in the stretch of the recording the band shows.
             let band = (drag.w - LABEL_W).max(1.0);
             let at = s.timeline.time((drag.x - LABEL_W).clamp(0.0, band), s.timeline_length(), band);
             s.scrubbing = drag.phase != Phase::Up;
@@ -292,7 +292,7 @@ pub fn view(s: &App, m: &Meeting, k: &Kit, cx: &mut Cx<App>) -> El {
             tx.instant();
             true
         })
-        // A two-finger double tap shows the whole meeting again.
+        // A two-finger double tap shows the whole recording again.
         .on_smart_magnify(|s: &mut App, _, _, tx| {
             if !s.timeline_zoomed() {
                 return false;

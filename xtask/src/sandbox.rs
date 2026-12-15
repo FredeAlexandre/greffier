@@ -1,6 +1,6 @@
 //! `cargo xtask sandbox`: readies this worktree's sandbox (`.sandbox/home`), the home folder of
 //! every build run from `target/` (see `greffier_core::settings::sandbox`), and optionally seeds
-//! its meetings folder. See docs/agents/isolation.md.
+//! its recordings folder. See docs/agents/isolation.md.
 
 use std::path::{Path, PathBuf};
 
@@ -32,28 +32,28 @@ pub fn main(args: &[String]) -> Result<()> {
 
     if let Some(seed) = seed {
         let from = match seed.as_str() {
-            "fixtures" => root().join("crates/core/tests/fixtures/meetings-folder"),
+            "fixtures" => root().join("crates/core/tests/fixtures/recordings-folder"),
             path => PathBuf::from(path),
         };
         if !from.is_dir() {
             return Err(Failure(format!("{} is not a folder.", from.display())));
         }
-        let meetings = settings::suggested_folder();
+        let recordings = settings::suggested_folder();
         if from.canonicalize().ok().zip(sandbox.canonicalize().ok()).is_some_and(|(f, s)| f.starts_with(s)) {
             return Err(Failure(format!("{} is inside the sandbox: seed from a folder outside it.", from.display())));
         }
-        step(&format!("Seeding {} from {}", meetings.display(), from.display()));
-        clone_dir(&from, &meetings)?;
-        settings::choose_meetings_folder(&app, &meetings).map_err(Failure)?;
+        step(&format!("Seeding {} from {}", recordings.display(), from.display()));
+        clone_dir(&from, &recordings)?;
+        settings::choose_recordings_folder(&app, &recordings).map_err(Failure)?;
     }
 
     let remembered = settings::PersistedSettings::read(&app);
     println!("sandbox      {}", sandbox.display());
     println!("home         {}", home.display());
     println!("app folder   {}  (models and python link to your real ones)", app.display());
-    match remembered.meetings_folder {
-        Some(folder) => println!("meetings     {}", folder.display()),
-        None => println!("meetings     none chosen: the app opens on its welcome page (--seed fixtures|PATH)"),
+    match remembered.recordings_folder {
+        Some(folder) => println!("recordings   {}", folder.display()),
+        None => println!("recordings   none chosen: the app opens on its welcome page (--seed fixtures|PATH)"),
     }
     println!("headless     target/debug/greffier --scene NAME --snap OUT.png   (docs/agents/isolation.md)");
     Ok(())

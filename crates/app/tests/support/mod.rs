@@ -1,7 +1,7 @@
 //! The app's test bench: the real app (its `poll`, `on_key`, `view`) in a Rune runtime with no
 //! window, on a core with fake adapters in a temporary folder. A test acts as the user does — a
 //! click on an element by its key, a key press, time passing — then looks at the app's state or
-//! the core's: the page, the tab, playback, the meetings and their files. Never at pixels or
+//! the core's: the page, the tab, playback, the recordings and their files. Never at pixels or
 //! wording.
 
 #![allow(dead_code)]
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use greffier::App;
-use greffier_core::{Greffier, Meeting, demo};
+use greffier_core::{Greffier, Recording, demo};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 /// The window's size in the tests: the app's default.
@@ -29,16 +29,16 @@ pub fn app_sized(core: Greffier, size: (f32, f32)) -> Runtime<App> {
     rt
 }
 
-/// The prototype's meetings (`greffier_core::demo`) on its fake adapters, in a fresh folder. Tests
+/// The prototype's recordings (`greffier_core::demo`) on its fake adapters, in a fresh folder. Tests
 /// read what they need from the core (a decision's moment, an utterance's start) instead of
 /// copying the demo's values.
 pub fn demo_core() -> Greffier {
-    Greffier::with_meetings(temp_folder(), demo::adapters(), demo::meetings())
+    Greffier::with_recordings(temp_folder(), demo::adapters(), demo::recordings())
 }
 
-/// `meetings` on the prototype's fake adapters, in a fresh folder.
-pub fn core_with(meetings: Vec<Meeting>) -> Greffier {
-    Greffier::with_meetings(temp_folder(), demo::adapters(), meetings)
+/// `recordings` on the prototype's fake adapters, in a fresh folder.
+pub fn core_with(recordings: Vec<Recording>) -> Greffier {
+    Greffier::with_recordings(temp_folder(), demo::adapters(), recordings)
 }
 
 /// A fresh, empty temporary folder.
@@ -160,7 +160,7 @@ pub fn click_at(rt: &mut Runtime<App>, x: f32, y: f32) {
     settle(rt);
 }
 
-/// Scrolls the meeting's page with the wheel, the pointer in its left margin (outside the
+/// Scrolls the recording's page with the wheel, the pointer in its left margin (outside the
 /// transcript, which scrolls on its own), until the element keyed `key` is well inside the window.
 pub fn scroll_page_to(rt: &mut Runtime<App>, key: &str) {
     scroll_page_until(rt, key, |rt| rt.find(key).map(|(_, y)| y).or_else(|| find_rect(rt, key).map(|r| r[1] + r[3] / 2.0)));
@@ -170,8 +170,8 @@ pub fn scroll_page_to(rt: &mut Runtime<App>, key: &str) {
 /// height in the window, `what` names it in the failure.
 pub fn scroll_page_until(rt: &mut Runtime<App>, what: &str, y_of: impl Fn(&Runtime<App>) -> Option<f32>) {
     rt.set_wheel_glide(false);
-    let (x, _) = rt.find("meeting").expect("a meeting's page");
-    let margin_x = x - rect(rt, "meeting")[2] / 2.0 + 10.0;
+    let (x, _) = rt.find("recording").expect("a recording's page");
+    let margin_x = x - rect(rt, "recording")[2] / 2.0 + 10.0;
     let mut last = None;
     for _ in 0..200 {
         let y = y_of(rt).unwrap_or_else(|| panic!("no {what}"));
@@ -188,9 +188,9 @@ pub fn scroll_page_until(rt: &mut Runtime<App>, what: &str, y_of: impl Fn(&Runti
 
 // --- Library, capture, processing, import and settings -----------------------------------
 
-/// Picks the item `label` in the open menu keyed `menu` (`menu{id}` for a meeting's right-click
+/// Picks the item `label` in the open menu keyed `menu` (`menu{id}` for a recording's right-click
 /// menu, `redo-menu` for the Transcript tab's « Refaire… »). rune-kit keys a menu's items by
-/// their position only, which changes with the items the meeting offers: the item is found by
+/// their position only, which changes with the items the recording offers: the item is found by
 /// its label, as the user finds it. Panics if the menu has no such item.
 pub fn choose(rt: &mut Runtime<App>, menu: &str, label: &str) {
     let prefix = format!("{menu}-item");
@@ -204,7 +204,7 @@ pub fn choose(rt: &mut Runtime<App>, menu: &str, label: &str) {
     tap(rt, &key);
 }
 
-/// The stage a meeting is queued at (waiting or running), if it is in the queue.
+/// The stage a recording is queued at (waiting or running), if it is in the queue.
 pub fn queued_at(status: &greffier_core::Status) -> Option<greffier_core::Stage> {
     use greffier_core::Status;
     match status {
@@ -213,11 +213,11 @@ pub fn queued_at(status: &greffier_core::Status) -> Option<greffier_core::Stage>
     }
 }
 
-/// The core tests' sample meetings folder (`crates/core/tests/fixtures/meetings-folder`), copied
-/// to a fresh folder: meetings that exist on disk, to delete or rename.
+/// The core tests' sample recordings folder (`crates/core/tests/fixtures/recordings-folder`), copied
+/// to a fresh folder: recordings that exist on disk, to delete or rename.
 pub fn fixtures_folder() -> PathBuf {
     let folder = temp_folder();
-    copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/meetings-folder"), &folder);
+    copy_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/recordings-folder"), &folder);
     folder
 }
 

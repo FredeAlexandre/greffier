@@ -7,7 +7,7 @@ mod bench;
 use bench::{Bench, word, turn};
 use greffier_core::adapters::{Adapters, SummarySpeaker, ReviewResult, SummaryResult};
 use greffier_core::fake::{FakeAgent, FakeDiarizer, FakeTranscriber};
-use greffier_core::{Command, MeetingId, Role, Status};
+use greffier_core::{Command, RecordingId, Role, Status};
 
 /// Three utterances: SPEAKER_00 greets, SPEAKER_01 answers, SPEAKER_02 (actually SPEAKER_00's
 /// voice) follows up. The summary agent recognizes Alexandre and Khalid, sees that SPEAKER_02 is
@@ -42,16 +42,16 @@ fn adapters() -> Adapters {
     a
 }
 
-fn done_meeting() -> (Bench, MeetingId) {
+fn done_recording() -> (Bench, RecordingId) {
     let mut bench = Bench::with(adapters());
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| *s == Status::Done);
     (bench, id)
 }
 
-fn file(bench: &Bench, id: MeetingId, role: Role) -> String {
-    let name = bench.meeting(id).folder_name.clone();
+fn file(bench: &Bench, id: RecordingId, role: Role) -> String {
+    let name = bench.recording(id).folder_name.clone();
     bench.read(&bench.greffier.folder().file(&name, role))
 }
 
@@ -64,8 +64,8 @@ fn block(sheet: &str, key: &str) -> String {
 
 #[test]
 fn summary_proposes_a_name_and_a_rationale_for_each_speaker() {
-    let (bench, id) = done_meeting();
-    let r = bench.meeting(id);
+    let (bench, id) = done_recording();
+    let r = bench.recording(id);
     let seen: Vec<(String, Option<String>, String)> = r.speakers.iter().map(|l| (l.label.clone(), l.proposal.clone(), l.justification.clone())).collect();
     assert_eq!(
         seen,
@@ -91,21 +91,21 @@ fn readable_utterances(md: &str) -> Vec<String> {
     md.lines().filter(|l| l.starts_with('[')).map(String::from).collect()
 }
 
-fn json(bench: &Bench, id: MeetingId) -> serde_json::Value {
+fn json(bench: &Bench, id: RecordingId) -> serde_json::Value {
     serde_json::from_str(&file(bench, id, Role::StructuredTranscription)).expect("structured transcription")
 }
 
 #[test]
 fn confirming_then_correcting_a_name_writes_it_to_the_sheet_and_the_readable_transcript() {
-    let (mut bench, id) = done_meeting();
+    let (mut bench, id) = done_recording();
 
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 1, name: "Khalid".into() });
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 1, name: "Khalid".into() });
     assert_eq!(block(&file(&bench, id, Role::Sheet), "locuteurs"), "locuteurs:\n  SPEAKER_00: \"Alexandre\"\n  SPEAKER_01: \"Khalid\"\n");
 
     // Correcting: a name other than the proposed one, surrounding spaces removed.
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 1, name: "  Jérôme ".into() });
-    let r = bench.meeting(id);
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 1, name: "  Jérôme ".into() });
+    let r = bench.recording(id);
     assert_eq!(r.speakers[1].name.as_deref(), Some("Jérôme"));
     assert_eq!(r.speakers[1].display_name(), "Jérôme");
     assert_eq!(block(&file(&bench, id, Role::Sheet), "locuteurs"), "locuteurs:\n  SPEAKER_00: \"Alexandre\"\n  SPEAKER_01: \"Jérôme\"\n");
@@ -120,20 +120,20 @@ fn confirming_then_correcting_a_name_writes_it_to_the_sheet_and_the_readable_tra
     assert_eq!(j["words"][3]["speaker"], "SPEAKER_01");
     assert_eq!(j["names"], serde_json::json!({ "SPEAKER_00": "Alexandre", "SPEAKER_01": "Jérôme" }));
 
-    let rejection = bench.greffier.execute(Command::NameSpeaker { meeting: id, speaker: 1, name: "  ".into() });
+    let rejection = bench.greffier.execute(Command::NameSpeaker { recording: id, speaker: 1, name: "  ".into() });
     assert!(rejection.is_err(), "an empty name");
-    assert!(bench.greffier.execute(Command::NameSpeaker { meeting: id, speaker: 9, name: "Odile".into() }).is_err(), "unknown speaker");
+    assert!(bench.greffier.execute(Command::NameSpeaker { recording: id, speaker: 9, name: "Odile".into() }).is_err(), "unknown speaker");
 }
 
 #[test]
 fn merging_two_speakers_joins_them_everywhere() {
-    let (mut bench, id) = done_meeting();
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-    let (alexandre, speaker_02) = (bench.meeting(id).speaking_time(0), bench.meeting(id).speaking_time(2));
+    let (mut bench, id) = done_recording();
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+    let (alexandre, speaker_02) = (bench.recording(id).speaking_time(0), bench.recording(id).speaking_time(2));
     assert!(alexandre > 0.0 && speaker_02 > 0.0);
 
-    bench.execute(Command::MergeSpeakers { meeting: id, speaker: 2, into: 0 });
-    let r = bench.meeting(id);
+    bench.execute(Command::MergeSpeakers { recording: id, speaker: 2, into: 0 });
+    let r = bench.recording(id);
     // Timeline and speaker list: one track fewer, SPEAKER_02's utterance goes to Alexandre.
     assert_eq!(r.active_speakers().collect::<Vec<_>>(), [0, 1, 3]);
     let displayed: Vec<usize> = r.utterances.iter().map(|x| r.displayed_speaker(x.speaker)).collect();
@@ -160,10 +160,10 @@ fn merging_two_speakers_joins_them_everywhere() {
 
 #[test]
 fn a_named_speaker_merged_into_an_unnamed_speaker_gives_it_its_name() {
-    let (mut bench, id) = done_meeting();
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-    bench.execute(Command::MergeSpeakers { meeting: id, speaker: 0, into: 2 });
-    let r = bench.meeting(id);
+    let (mut bench, id) = done_recording();
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+    bench.execute(Command::MergeSpeakers { recording: id, speaker: 0, into: 2 });
+    let r = bench.recording(id);
     assert_eq!(r.active_speakers().collect::<Vec<_>>(), [1, 2, 3]);
     assert_eq!(r.speakers[2].name.as_deref(), Some("Alexandre"));
     assert_eq!(r.speakers[2].name_lent_by, Some(0), "lent by the merged voice, until split");
@@ -171,55 +171,55 @@ fn a_named_speaker_merged_into_an_unnamed_speaker_gives_it_its_name() {
     assert_eq!(readable_utterances(&file(&bench, id, Role::ReadableTranscription))[0], "[0:00:00] Alexandre : Bonjour à tous.");
 
     // Naming a merged speaker names the one that replaces it.
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alex".into() });
-    assert_eq!(bench.meeting(id).speakers[2].name.as_deref(), Some("Alex"));
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alex".into() });
+    assert_eq!(bench.recording(id).speakers[2].name.as_deref(), Some("Alex"));
     assert_eq!(block(&file(&bench, id, Role::Sheet), "locuteurs"), "locuteurs:\n  SPEAKER_00: \"Alex\"\n  SPEAKER_02: \"Alex\"\n");
 }
 
 #[test]
 fn a_merge_never_makes_a_loop() {
-    let (mut bench, id) = done_meeting();
-    bench.execute(Command::MergeSpeakers { meeting: id, speaker: 1, into: 2 });
-    bench.execute(Command::MergeSpeakers { meeting: id, speaker: 3, into: 1 });
-    let r = bench.meeting(id);
+    let (mut bench, id) = done_recording();
+    bench.execute(Command::MergeSpeakers { recording: id, speaker: 1, into: 2 });
+    bench.execute(Command::MergeSpeakers { recording: id, speaker: 3, into: 1 });
+    let r = bench.recording(id);
     assert_eq!(r.active_speakers().collect::<Vec<_>>(), [0, 2]);
     assert_eq!(r.displayed_speaker(3), 2, "merged into an already merged speaker: goes to the end of the chain");
 
     for (speaker, into) in [(1, 3), (2, 3), (3, 3), (1, 9)] {
-        let rejection = bench.greffier.execute(Command::MergeSpeakers { meeting: id, speaker, into });
+        let rejection = bench.greffier.execute(Command::MergeSpeakers { recording: id, speaker, into });
         assert!(rejection.is_err(), "{speaker} into {into}: already the same voice or unknown");
     }
-    let r = bench.meeting(id);
+    let r = bench.recording(id);
     assert_eq!(r.utterances.iter().map(|x| r.displayed_speaker(x.speaker)).collect::<Vec<_>>(), [0, 2, 2, 2]);
 }
 
 /// Names Alexandre and Khalid, merges SPEAKER_02 into Alexandre.
-fn named_and_merged_meeting() -> (Bench, MeetingId) {
-    let (mut bench, id) = done_meeting();
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 1, name: "Khalid".into() });
-    bench.execute(Command::MergeSpeakers { meeting: id, speaker: 2, into: 0 });
+fn named_and_merged_recording() -> (Bench, RecordingId) {
+    let (mut bench, id) = done_recording();
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 1, name: "Khalid".into() });
+    bench.execute(Command::MergeSpeakers { recording: id, speaker: 2, into: 0 });
     (bench, id)
 }
 
 #[test]
 fn names_merges_and_proposals_persist_across_launches() {
-    let (mut bench, id) = named_and_merged_meeting();
-    let before = bench.meeting(id).speakers.clone();
-    let name = bench.meeting(id).folder_name.clone();
+    let (mut bench, id) = named_and_merged_recording();
+    let before = bench.recording(id).speakers.clone();
+    let name = bench.recording(id).folder_name.clone();
 
     bench.reopen();
-    assert_eq!(bench.named_meeting(&name).speakers, before);
+    assert_eq!(bench.named_recording(&name).speakers, before);
 }
 
 #[test]
 fn without_sheet_the_structured_transcription_is_enough_to_recover_names_and_merges() {
-    let (mut bench, id) = named_and_merged_meeting();
-    let name = bench.meeting(id).folder_name.clone();
+    let (mut bench, id) = named_and_merged_recording();
+    let name = bench.recording(id).folder_name.clone();
     std::fs::remove_file(bench.greffier.folder().file(&name, Role::Sheet)).unwrap();
 
     bench.reopen();
-    let r = bench.named_meeting(&name);
+    let r = bench.named_recording(&name);
     let names: Vec<Option<&str>> = r.speakers.iter().map(|l| l.name.as_deref()).collect();
     assert_eq!(names, [Some("Alexandre"), Some("Khalid"), None, None]);
     assert_eq!(r.active_speakers().collect::<Vec<_>>(), [0, 1, 3]);
@@ -228,75 +228,75 @@ fn without_sheet_the_structured_transcription_is_enough_to_recover_names_and_mer
 
 #[test]
 fn undoing_a_merge_gives_the_speaker_back_their_utterances() {
-    let (mut bench, id) = named_and_merged_meeting();
-    bench.execute(Command::SplitSpeaker { meeting: id, speaker: 2 });
-    let r = bench.meeting(id);
+    let (mut bench, id) = named_and_merged_recording();
+    bench.execute(Command::SplitSpeaker { recording: id, speaker: 2 });
+    let r = bench.recording(id);
     assert_eq!(r.active_speakers().collect::<Vec<_>>(), [0, 1, 2, 3]);
     assert_eq!(r.speakers[2].name, None);
     assert_eq!(r.speakers[2].proposal.as_deref(), Some("Alexandre"), "the agent's proposal stays");
     assert_eq!(readable_utterances(&file(&bench, id, Role::ReadableTranscription))[2], "[0:00:06] SPEAKER_02 : On commence ?");
     assert!(!file(&bench, id, Role::Sheet).contains("fusions:"));
 
-    assert!(bench.greffier.execute(Command::SplitSpeaker { meeting: id, speaker: 2 }).is_err(), "it is no longer merged");
+    assert!(bench.greffier.execute(Command::SplitSpeaker { recording: id, speaker: 2 }).is_err(), "it is no longer merged");
 }
 
 #[test]
 fn search_follows_names_and_merges() {
     let speaker = |bench: &Bench| bench.greffier.search("commence")[0].speaker.clone();
-    let (mut bench, id) = done_meeting();
+    let (mut bench, id) = done_recording();
     assert_eq!(speaker(&bench).as_deref(), Some("Alexandre ?"), "the agent's proposal, to be confirmed");
 
-    bench.execute(Command::MergeSpeakers { meeting: id, speaker: 2, into: 1 });
-    bench.execute(Command::NameSpeaker { meeting: id, speaker: 2, name: "Odile".into() });
+    bench.execute(Command::MergeSpeakers { recording: id, speaker: 2, into: 1 });
+    bench.execute(Command::NameSpeaker { recording: id, speaker: 2, name: "Odile".into() });
     assert_eq!(speaker(&bench).as_deref(), Some("Odile"), "the voice that replaces it, with the given name");
 
-    bench.execute(Command::SplitSpeaker { meeting: id, speaker: 2 });
+    bench.execute(Command::SplitSpeaker { recording: id, speaker: 2 });
     assert_eq!(speaker(&bench).as_deref(), Some("Alexandre ?"));
 }
 
 /// The three files that carry names and merges: sheet, readable transcription, structured
 /// transcription.
-fn name_files(bench: &Bench, id: MeetingId) -> [String; 3] {
+fn name_files(bench: &Bench, id: RecordingId) -> [String; 3] {
     [Role::Sheet, Role::ReadableTranscription, Role::StructuredTranscription].map(|role| file(bench, id, role))
 }
 
 /// The displayed name of each speaker (merges followed), as the timeline and the speaker list show
 /// it.
-fn displayed_names(bench: &Bench, id: MeetingId) -> Vec<String> {
-    let r = bench.meeting(id);
+fn displayed_names(bench: &Bench, id: RecordingId) -> Vec<String> {
+    let r = bench.recording(id);
     (0..r.speakers.len()).map(|i| r.speakers[r.displayed_speaker(i)].display_name()).collect()
 }
 
-/// Restarts the core when `relaunch`, then gives the meeting's (possibly new) id back.
-fn maybe_reopen(bench: &mut Bench, id: MeetingId, relaunch: bool) -> MeetingId {
+/// Restarts the core when `relaunch`, then gives the recording's (possibly new) id back.
+fn maybe_reopen(bench: &mut Bench, id: RecordingId, relaunch: bool) -> RecordingId {
     if !relaunch {
         return id;
     }
-    let name = bench.meeting(id).folder_name.clone();
+    let name = bench.recording(id).folder_name.clone();
     bench.reopen();
-    bench.named_meeting(&name).id
+    bench.named_recording(&name).id
 }
 
 #[test]
 fn splitting_gives_back_the_confirmed_name_and_the_files_from_before_the_merge() {
     for relaunch in [false, true] {
-        let (mut bench, id) = done_meeting();
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 1, name: "Khalid".into() });
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 2, name: "Aref".into() });
-        let (speakers, files) = (bench.meeting(id).speakers.clone(), name_files(&bench, id));
+        let (mut bench, id) = done_recording();
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 1, name: "Khalid".into() });
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 2, name: "Aref".into() });
+        let (speakers, files) = (bench.recording(id).speakers.clone(), name_files(&bench, id));
 
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 2, into: 1 });
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 2, into: 1 });
         // While merged, Aref is Khalid everywhere.
         assert_eq!(displayed_names(&bench, id), ["Alexandre ?", "Khalid", "Khalid", "SPEAKER_03"]);
-        assert_eq!(bench.meeting(id).speaker_name(2), Some("Khalid"));
+        assert_eq!(bench.recording(id).speaker_name(2), Some("Khalid"));
         assert_eq!(readable_utterances(&file(&bench, id, Role::ReadableTranscription))[2], "[0:00:06] Khalid : On commence ?");
         assert_eq!(block(&file(&bench, id, Role::Sheet), "locuteurs"), "locuteurs:\n  SPEAKER_01: \"Khalid\"\n  SPEAKER_02: \"Khalid\"\n");
         assert_eq!(json(&bench, id)["names"], serde_json::json!({ "SPEAKER_01": "Khalid", "SPEAKER_02": "Khalid" }));
 
         let id = maybe_reopen(&mut bench, id, relaunch);
         assert_eq!(displayed_names(&bench, id), ["Alexandre ?", "Khalid", "Khalid", "SPEAKER_03"], "relaunch: {relaunch}");
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 2 });
-        assert_eq!(bench.meeting(id).speakers, speakers, "relaunch: {relaunch}");
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 2 });
+        assert_eq!(bench.recording(id).speakers, speakers, "relaunch: {relaunch}");
         assert_eq!(displayed_names(&bench, id), ["Alexandre ?", "Khalid", "Aref", "SPEAKER_03"]);
         assert_eq!(name_files(&bench, id), files, "relaunch: {relaunch}");
     }
@@ -305,16 +305,16 @@ fn splitting_gives_back_the_confirmed_name_and_the_files_from_before_the_merge()
 #[test]
 fn a_name_lent_to_the_remaining_voice_at_merge_goes_back_at_split() {
     for relaunch in [false, true] {
-        let (mut bench, id) = done_meeting();
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-        let (speakers, files) = (bench.meeting(id).speakers.clone(), name_files(&bench, id));
+        let (mut bench, id) = done_recording();
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+        let (speakers, files) = (bench.recording(id).speakers.clone(), name_files(&bench, id));
 
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 0, into: 2 });
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 0, into: 2 });
         assert_eq!(displayed_names(&bench, id), ["Alexandre", "Khalid ?", "Alexandre", "SPEAKER_03"]);
 
         let id = maybe_reopen(&mut bench, id, relaunch);
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 0 });
-        assert_eq!(bench.meeting(id).speakers, speakers, "SPEAKER_02 had no name before the merge (relaunch: {relaunch})");
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 0 });
+        assert_eq!(bench.recording(id).speakers, speakers, "SPEAKER_02 had no name before the merge (relaunch: {relaunch})");
         assert_eq!(displayed_names(&bench, id), ["Alexandre", "Khalid ?", "Alexandre ?", "SPEAKER_03"]);
         assert_eq!(name_files(&bench, id), files, "relaunch: {relaunch}");
     }
@@ -323,15 +323,15 @@ fn a_name_lent_to_the_remaining_voice_at_merge_goes_back_at_split() {
 #[test]
 fn a_name_corrected_while_merged_stays_with_the_remaining_voice() {
     for relaunch in [false, true] {
-        let (mut bench, id) = done_meeting();
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 0, into: 2 });
+        let (mut bench, id) = done_recording();
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 0, into: 2 });
         // Correcting the merged voice names the one that remains: it is its own name from now on.
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alex".into() });
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alex".into() });
         assert_eq!(displayed_names(&bench, id), ["Alex", "Khalid ?", "Alex", "SPEAKER_03"]);
 
         let id = maybe_reopen(&mut bench, id, relaunch);
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 0 });
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 0 });
         assert_eq!(displayed_names(&bench, id), ["Alexandre", "Khalid ?", "Alex", "SPEAKER_03"], "relaunch: {relaunch}");
         assert_eq!(block(&file(&bench, id, Role::Sheet), "locuteurs"), "locuteurs:\n  SPEAKER_00: \"Alexandre\"\n  SPEAKER_02: \"Alex\"\n");
     }
@@ -342,35 +342,35 @@ fn splitting_one_merge_of_a_chain_undoes_only_that_one() {
     for relaunch in [false, true] {
         // Alexandre (SPEAKER_00) into SPEAKER_03, then SPEAKER_03 into SPEAKER_01: neither had a
         // name, both bear Alexandre's.
-        let (mut bench, id) = done_meeting();
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 0, name: "Alexandre".into() });
-        let (alone, alone_files) = (bench.meeting(id).speakers.clone(), name_files(&bench, id));
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 0, into: 3 });
-        let (first, first_files) = (bench.meeting(id).speakers.clone(), name_files(&bench, id));
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 3, into: 1 });
+        let (mut bench, id) = done_recording();
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 0, name: "Alexandre".into() });
+        let (alone, alone_files) = (bench.recording(id).speakers.clone(), name_files(&bench, id));
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 0, into: 3 });
+        let (first, first_files) = (bench.recording(id).speakers.clone(), name_files(&bench, id));
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 3, into: 1 });
         assert_eq!(displayed_names(&bench, id), ["Alexandre", "Alexandre", "Alexandre ?", "Alexandre"]);
         let id = maybe_reopen(&mut bench, id, relaunch);
         assert_eq!(displayed_names(&bench, id), ["Alexandre", "Alexandre", "Alexandre ?", "Alexandre"], "relaunch: {relaunch}");
-        let both = bench.meeting(id).speakers.clone();
+        let both = bench.recording(id).speakers.clone();
 
         // Undoing the last merge: back to the first merge alone.
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 3 });
-        assert_eq!(bench.meeting(id).speakers, first, "relaunch: {relaunch}");
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 3 });
+        assert_eq!(bench.recording(id).speakers, first, "relaunch: {relaunch}");
         assert_eq!(name_files(&bench, id), first_files, "relaunch: {relaunch}");
         let id = maybe_reopen(&mut bench, id, relaunch);
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 0 });
-        assert_eq!(bench.meeting(id).speakers, alone, "relaunch: {relaunch}");
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 0 });
+        assert_eq!(bench.recording(id).speakers, alone, "relaunch: {relaunch}");
         assert_eq!(name_files(&bench, id), alone_files, "relaunch: {relaunch}");
 
         // Undoing the first merge while the second stays: the name leaves both voices that only
         // bore it through the merges.
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 0, into: 3 });
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 3, into: 1 });
-        assert_eq!(bench.meeting(id).speakers, both);
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 0, into: 3 });
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 3, into: 1 });
+        assert_eq!(bench.recording(id).speakers, both);
         let id = maybe_reopen(&mut bench, id, relaunch);
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 0 });
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 0 });
         assert_eq!(displayed_names(&bench, id), ["Alexandre", "Khalid ?", "Alexandre ?", "Khalid ?"], "relaunch: {relaunch}");
-        assert_eq!(bench.meeting(id).speaker_name(3), None);
+        assert_eq!(bench.recording(id).speaker_name(3), None);
     }
 }
 
@@ -378,21 +378,21 @@ fn splitting_one_merge_of_a_chain_undoes_only_that_one() {
 fn a_merge_into_a_named_voice_keeps_the_merged_name_through_a_chain() {
     for relaunch in [false, true] {
         // Aref (SPEAKER_02) into SPEAKER_00, which takes his name, then SPEAKER_00 into Khalid.
-        let (mut bench, id) = done_meeting();
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 1, name: "Khalid".into() });
-        bench.execute(Command::NameSpeaker { meeting: id, speaker: 2, name: "Aref".into() });
-        let alone = bench.meeting(id).speakers.clone();
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 2, into: 0 });
-        let first = bench.meeting(id).speakers.clone();
-        bench.execute(Command::MergeSpeakers { meeting: id, speaker: 0, into: 1 });
+        let (mut bench, id) = done_recording();
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 1, name: "Khalid".into() });
+        bench.execute(Command::NameSpeaker { recording: id, speaker: 2, name: "Aref".into() });
+        let alone = bench.recording(id).speakers.clone();
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 2, into: 0 });
+        let first = bench.recording(id).speakers.clone();
+        bench.execute(Command::MergeSpeakers { recording: id, speaker: 0, into: 1 });
         assert_eq!(displayed_names(&bench, id), ["Khalid", "Khalid", "Khalid", "SPEAKER_03"]);
 
         let id = maybe_reopen(&mut bench, id, relaunch);
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 0 });
-        assert_eq!(bench.meeting(id).speakers, first, "relaunch: {relaunch}");
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 0 });
+        assert_eq!(bench.recording(id).speakers, first, "relaunch: {relaunch}");
         assert_eq!(displayed_names(&bench, id), ["Aref", "Khalid", "Aref", "SPEAKER_03"]);
         let id = maybe_reopen(&mut bench, id, relaunch);
-        bench.execute(Command::SplitSpeaker { meeting: id, speaker: 2 });
-        assert_eq!(bench.meeting(id).speakers, alone, "relaunch: {relaunch}");
+        bench.execute(Command::SplitSpeaker { recording: id, speaker: 2 });
+        assert_eq!(bench.recording(id).speakers, alone, "relaunch: {relaunch}");
     }
 }

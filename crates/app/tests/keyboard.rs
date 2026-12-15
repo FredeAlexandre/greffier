@@ -1,31 +1,31 @@
-//! Who gets the keyboard on a meeting's page: after a click in the sidebar, a tab change
+//! Who gets the keyboard on a recording's page: after a click in the sidebar, a tab change
 //! (cycle 1 QA, fixed in `fcd0680`) or a click on the speed selector (#37), Space and the arrows
 //! drive playback; after a click on −10 s or +10 s, Space plays or pauses (#38).
 
 mod support;
 
 use greffier::{Page, Tab};
-use greffier_core::{MeetingId, Status};
+use greffier_core::{RecordingId, Status};
 use rune::Key;
 use support::*;
 
-/// The first processed meeting of the prototype's data.
-fn a_done_meeting(rt: &mut rune::Runtime<greffier::App>) -> MeetingId {
-    state(rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done && !m.utterances.is_empty()).expect("a processed meeting").id)
+/// The first processed recording of the prototype's data.
+fn a_done_recording(rt: &mut rune::Runtime<greffier::App>) -> RecordingId {
+    state(rt, |s| s.core.recordings().iter().find(|m| m.status == Status::Done && !m.utterances.is_empty()).expect("a processed recording").id)
 }
 
 #[test]
-fn space_after_a_click_in_the_sidebar_plays_the_meeting() {
+fn space_after_a_click_in_the_sidebar_plays_the_recording() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
 
     tap(&mut rt, &format!("m{id}"));
     press(&mut rt, key(' '));
     wait(&mut rt, 1.0);
 
     state(&mut rt, |s| {
-        assert!(s.page == Page::Meeting(id));
-        assert!(s.playing, "Space plays the meeting just opened from the sidebar");
+        assert!(s.page == Page::Recording(id));
+        assert!(s.playing, "Space plays the recording just opened from the sidebar");
         assert!(s.pos > 0.5, "playback moves forward: {}", s.pos);
     });
 }
@@ -33,7 +33,7 @@ fn space_after_a_click_in_the_sidebar_plays_the_meeting() {
 #[test]
 fn space_after_leaving_the_speaker_name_field_with_a_tab_change_plays_without_going_full_screen() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     press(&mut rt, cmd('4'));
     rt.update(|s, _| s.start_naming(1));
@@ -52,7 +52,7 @@ fn space_after_leaving_the_speaker_name_field_with_a_tab_change_plays_without_go
 #[test]
 fn the_arrows_move_playback_ten_seconds() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     rt.update(|s, _| s.seek(60.0));
 
@@ -68,7 +68,7 @@ fn the_arrows_move_playback_ten_seconds() {
 #[test]
 fn space_after_a_tab_change_plays_even_when_a_control_of_the_page_had_focus() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
     tab_to_the_speed_selector(&mut rt);
@@ -91,10 +91,10 @@ fn space_after_a_tab_change_plays_even_when_a_control_of_the_page_had_focus() {
 #[test]
 fn space_pauses_the_playback_a_decision_started() {
     let mut rt = app_on(demo_core());
-    let id = state(&mut rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done && m.decisions.len() > 2).expect("a meeting with decisions").id);
+    let id = state(&mut rt, |s| s.core.recordings().iter().find(|m| m.status == Status::Done && m.decisions.len() > 2).expect("a recording with decisions").id);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
-    let decision = state(&mut rt, |s| s.meeting().expect("open").decisions[2].instant);
+    let decision = state(&mut rt, |s| s.recording().expect("open").decisions[2].instant);
 
     tap(&mut rt, "dec2");
     assert!(state(&mut rt, |s| s.playing));
@@ -133,7 +133,7 @@ fn tab_to_the_speed_selector(rt: &mut rune::Runtime<greffier::App>) {
 #[test]
 fn space_after_a_click_on_the_speed_selector_plays_and_pauses() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
 
@@ -163,7 +163,7 @@ fn space_after_a_click_on_the_speed_selector_plays_and_pauses() {
 #[test]
 fn the_arrows_change_the_speed_once_tab_reached_the_speed_selector() {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
     tab_to_the_speed_selector(&mut rt);
@@ -181,7 +181,7 @@ fn the_arrows_change_the_speed_once_tab_reached_the_speed_selector() {
 /// after the click.
 fn space_after_a_click_on(button: &str) -> f64 {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
     rt.update(|s, _| s.seek(60.0));
@@ -216,7 +216,7 @@ fn space_after_a_click_on_back_ten_seconds_plays() {
 /// paused at `expected`.
 fn space_on_a_ten_seconds_button_pressed_with_space(button: &str, expected: f64) {
     let mut rt = app_on(demo_core());
-    let id = a_done_meeting(&mut rt);
+    let id = a_done_recording(&mut rt);
     tap(&mut rt, &format!("m{id}"));
     wait(&mut rt, 0.5);
     rt.update(|s, _| s.seek(60.0));

@@ -39,7 +39,7 @@ fn duration_switches_to_hours() {
 }
 
 #[test]
-fn without_meetings_folder_start_is_greyed_out() {
+fn without_recordings_folder_start_is_greyed_out() {
     let m = menu(State::Ready { possible: false, waiting: 0 });
     assert_eq!(m.lines[0], Line::Choice { text: "Démarrer l'enregistrement".into(), choice: Choice::Start, active: false });
     assert!(m.lines.contains(&choice("Ouvrir Greffier", Choice::Open)));
@@ -52,7 +52,7 @@ fn cannot_quit_from_the_menu_during_a_capture() {
 }
 
 #[test]
-fn meetings_waiting_for_their_trim_are_noted_above_open_greffier() {
+fn recordings_waiting_for_their_trim_are_noted_above_open_greffier() {
     // Stopped from the menu bar or the shortcut, the window closed: processing waits for the
     // answer to the proposed end.
     let m = menu(State::Ready { possible: true, waiting: 1 });

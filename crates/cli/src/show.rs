@@ -1,14 +1,14 @@
-//! `greffier show <meeting>`: a meeting, by default its header and its summary's outline (brief,
+//! `greffier show <recording>`: a recording, by default its header and its summary's outline (brief,
 //! topics, decisions, number of actions); or one view: the summary, the sheet, the
 //! transcription, the speakers, the actions or the passages to check. Utterances, actions and
 //! passages are numbered from 1 (`#n`); speakers by their index, as in their label (SPEAKER_00
 //! is 0).
 
 use greffier_core::summary::{self, checkboxes, without_front_matter};
-use greffier_core::{Decision, Meeting, PassageStatus, Role, Topic, playback_timestamp};
+use greffier_core::{Decision, Recording, PassageStatus, Role, Topic, playback_timestamp};
 use serde::Serialize;
 
-use crate::reading::{Entry, MeetingJson, Reading};
+use crate::reading::{Entry, RecordingJson, Reading};
 use crate::{Context, Failure, HELP, args, text};
 
 const VIEWS: [&str; 6] = ["--summary", "--transcription", "--sheet", "--speakers", "--actions", "--passages"];
@@ -35,7 +35,7 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
     };
     let window = Window { from: instant("--from")?, to: instant("--to")? };
     let Some(query) = a.positionals.first() else {
-        return Err(Failure::Usage("missing the meeting".into()));
+        return Err(Failure::Usage("missing the recording".into()));
     };
     a.at_most(1)?;
     let reading = Reading::open(cx)?;
@@ -52,7 +52,7 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
     }
 }
 
-/// The part of the meeting `--from` and `--to` keep: what overlaps it.
+/// The part of the recording `--from` and `--to` keep: what overlaps it.
 #[derive(Clone, Copy)]
 struct Window {
     from: Option<f64>,
@@ -66,7 +66,7 @@ impl Window {
 }
 
 /// The summary without its front matter, or `None` if there is none yet.
-fn summary_text(m: &Meeting) -> Option<String> {
+fn summary_text(m: &Recording) -> Option<String> {
     if !m.files.contains(&Role::Summary) {
         return None;
     }
@@ -78,7 +78,7 @@ fn summary_text(m: &Meeting) -> Option<String> {
 }
 
 fn no_summary(e: &Entry) -> Failure {
-    Failure::Failed(format!("no summary yet for {} {}", e.identifier, text::completed_stage(&e.meeting)))
+    Failure::Failed(format!("no summary yet for {} {}", e.identifier, text::completed_stage(&e.recording)))
 }
 
 fn no_transcription(e: &Entry) -> Failure {
@@ -88,7 +88,7 @@ fn no_transcription(e: &Entry) -> Failure {
 #[derive(Serialize)]
 struct ShowJson {
     #[serde(flatten)]
-    meeting: MeetingJson,
+    recording: RecordingJson,
     speakers: Vec<SpeakerJson>,
     /// The summary's outline; each `null` until there is one.
     brief: Option<String>,
@@ -111,7 +111,7 @@ struct MomentJson {
 }
 
 /// What the default view shows of the summary: the brief, the topics, the decisions and how
-/// many actions; the rest is `--summary`'s, so that a long meeting stays a few lines.
+/// many actions; the rest is `--summary`'s, so that a long recording stays a few lines.
 struct Outline {
     brief: String,
     topics: Vec<Topic>,
@@ -121,7 +121,7 @@ struct Outline {
 }
 
 impl Outline {
-    fn of(m: &Meeting) -> Option<Outline> {
+    fn of(m: &Recording) -> Option<Outline> {
         let md = summary_text(m)?;
         Some(Outline { brief: summary::brief(&md), topics: summary::topics(&md), decisions: summary::decisions(&md), actions: summary::checkbox_count(&m.summary) })
     }
@@ -148,14 +148,14 @@ impl Outline {
 }
 
 /// The header (identifier · title; date and time, duration, status; failure; speakers; folder),
-/// then the summary's outline or where the meeting stands.
+/// then the summary's outline or where the recording stands.
 fn default(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> {
-    let m = &e.meeting;
+    let m = &e.recording;
     let outline = Outline::of(m);
     if json {
         let moment = |t: f64, title: Option<String>, text: Option<String>| MomentJson { start: t, timestamp: playback_timestamp(t), title, text };
         return Ok(crate::json(&ShowJson {
-            meeting: MeetingJson::new(e, &reading.folder),
+            recording: RecordingJson::new(e, &reading.folder),
             speakers: speaker_list(m),
             brief: outline.as_ref().map(|o| o.brief.clone()),
             topics: outline.as_ref().map(|o| o.topics.iter().map(|t| moment(t.start, Some(t.title.clone()), None)).collect()),
@@ -187,7 +187,7 @@ fn default(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> 
 }
 
 fn summary(e: &Entry, json: bool) -> Result<String, Failure> {
-    let s = summary_text(&e.meeting).ok_or_else(|| no_summary(e))?;
+    let s = summary_text(&e.recording).ok_or_else(|| no_summary(e))?;
     if json {
         return Ok(crate::json(&serde_json::json!({ "identifier": e.identifier, "summary": s })));
     }
@@ -196,10 +196,10 @@ fn summary(e: &Entry, json: bool) -> Result<String, Failure> {
 
 fn sheet(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> {
     let missing = || Failure::Failed(format!("no sheet for {}", e.identifier));
-    if !e.meeting.files.contains(&Role::Sheet) {
+    if !e.recording.files.contains(&Role::Sheet) {
         return Err(missing());
     }
-    let s = std::fs::read_to_string(reading.folder.file(&e.meeting.folder_name, Role::Sheet)).map_err(|_| missing())?;
+    let s = std::fs::read_to_string(reading.folder.file(&e.recording.folder_name, Role::Sheet)).map_err(|_| missing())?;
     if json {
         return Ok(crate::json(&serde_json::json!({ "identifier": e.identifier, "sheet": s })));
     }
@@ -222,7 +222,7 @@ struct UtteranceJson {
 }
 
 fn transcription(e: &Entry, window: Window, numbered: bool, json: bool) -> Result<String, Failure> {
-    let m = &e.meeting;
+    let m = &e.recording;
     if m.utterances.is_empty() {
         return Err(no_transcription(e));
     }
@@ -269,11 +269,11 @@ struct SpeakerJson {
 }
 
 /// Seconds of speech of a displayed speaker, merged ones included.
-fn speech(m: &Meeting, i: usize) -> f64 {
+fn speech(m: &Recording, i: usize) -> f64 {
     m.utterances.iter().filter(|u| m.displayed_speaker(u.speaker) == i).map(|u| u.end - u.start).sum()
 }
 
-fn speaker_list(m: &Meeting) -> Vec<SpeakerJson> {
+fn speaker_list(m: &Recording) -> Vec<SpeakerJson> {
     (0..m.speakers.len())
         .map(|i| {
             let shown = &m.speakers[m.displayed_speaker(i)];
@@ -292,7 +292,7 @@ fn speaker_list(m: &Meeting) -> Vec<SpeakerJson> {
 }
 
 fn speakers(e: &Entry, json: bool) -> Result<String, Failure> {
-    let m = &e.meeting;
+    let m = &e.recording;
     if m.speakers.is_empty() {
         return Err(no_transcription(e));
     }
@@ -315,10 +315,10 @@ fn speakers(e: &Entry, json: bool) -> Result<String, Failure> {
 }
 
 fn actions(e: &Entry, json: bool) -> Result<String, Failure> {
-    if !e.meeting.files.contains(&Role::Summary) {
+    if !e.recording.files.contains(&Role::Summary) {
         return Err(no_summary(e));
     }
-    let boxes = checkboxes(&e.meeting.summary);
+    let boxes = checkboxes(&e.recording.summary);
     if json {
         let list: Vec<_> = boxes.iter().enumerate().map(|(i, (done, t))| serde_json::json!({ "number": i + 1, "done": done, "text": t })).collect();
         return Ok(crate::json(&serde_json::json!({ "identifier": e.identifier, "actions": list })));
@@ -348,7 +348,7 @@ struct PassageJson {
 }
 
 fn passages(e: &Entry, window: Window, json: bool) -> Result<String, Failure> {
-    let m = &e.meeting;
+    let m = &e.recording;
     if m.utterances.is_empty() {
         return Err(no_transcription(e));
     }

@@ -1,4 +1,4 @@
-//! The heap of the conversion to 16 kHz grows with the meeting: on 10 minutes of 48 kHz mono, at
+//! The heap of the conversion to 16 kHz grows with the recording: on 10 minutes of 48 kHz mono, at
 //! most the 16 kHz floats (38 MB) and the 16-bit result (19 MB) at once, plus a margin. A copy of
 //! the input, or a buffer kept for nothing, goes beyond. A single test: the counters are the
 //! process's.

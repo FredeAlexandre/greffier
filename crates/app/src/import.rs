@@ -1,4 +1,4 @@
-//! Importing a past meeting: files dropped on the window or chosen through Fichier › Importer…,
+//! Importing a past recording: files dropped on the window or chosen through Fichier › Importer…,
 //! the import window (editable date and title), then the now-or-later question for the
 //! processing.
 
@@ -8,7 +8,7 @@ use rune::{El, FileDialogOptions, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, TextInput};
 
 use greffier_core::folder::{MEDIA_EXTENSIONS, Import};
-use greffier_core::{Command, DateTime, MeetingId, Status};
+use greffier_core::{Command, DateTime, RecordingId, Status};
 
 use crate::ui::{self, glyph, muted};
 use crate::{App, Toast};
@@ -48,7 +48,7 @@ impl App {
             Err(e) => {
                 match &mut self.import {
                     Some(d) => d.error = Some(e.to_string()),
-                    None => self.toast = Some(Toast { text: e.to_string(), meeting: None, until: self.clock + 6.0, error: true }),
+                    None => self.toast = Some(Toast { text: e.to_string(), recording: None, until: self.clock + 6.0, error: true }),
                 }
                 return;
             }
@@ -83,7 +83,7 @@ impl App {
         if self.needs_folder {
             return;
         }
-        let options = FileDialogOptions { title: "Importer une réunion".into(), ..Default::default() }.filter("Média", &MEDIA_EXTENSIONS);
+        let options = FileDialogOptions { title: "Importer un enregistrement".into(), ..Default::default() }.filter("Média", &MEDIA_EXTENSIONS);
         tx.open_file(options, |s: &mut App, answer, _| {
             if let Ok(Some(file)) = answer {
                 s.propose_import(&[file]);
@@ -100,7 +100,7 @@ impl App {
         });
     }
 
-    /// Confirms the import window: the meeting is created and opened, and we ask when to process it.
+    /// Confirms the import window: the recording is created and opened, and we ask when to process it.
     pub fn confirm_import(&mut self) {
         let Some(d) = &mut self.import else { return };
         let Some(start) = parse_date(&d.date.text, &d.hour.text) else {
@@ -121,23 +121,23 @@ impl App {
         }
     }
 
-    /// The meeting was just imported: open it and, if stages remain, ask when to start the
+    /// The recording was just imported: open it and, if stages remain, ask when to start the
     /// processing.
-    pub fn imported(&mut self, id: MeetingId) {
+    pub fn imported(&mut self, id: RecordingId) {
         self.open(id);
-        if self.core.meeting(id).is_some_and(|m| m.status == Status::ToProcess) {
+        if self.core.recording(id).is_some_and(|m| m.status == Status::ToProcess) {
             self.process_imported.push(id);
         }
     }
 
-    /// The meeting the now-or-later question is about: the first one imported whose trim is
+    /// The recording the now-or-later question is about: the first one imported whose trim is
     /// settled (its end looked for, then trimmed or declined). Until then its question waits;
-    /// each imported meeting gets its own.
-    pub fn process_question(&self) -> Option<MeetingId> {
-        self.process_imported.iter().copied().find(|id| self.core.meeting(*id).is_some() && self.core.trim(*id).is_none())
+    /// each imported recording gets its own.
+    pub fn process_question(&self) -> Option<RecordingId> {
+        self.process_imported.iter().copied().find(|id| self.core.recording(*id).is_some() && self.core.trim(*id).is_none())
     }
 
-    /// « Plus tard », or the question closed: the meeting stays to process.
+    /// « Plus tard », or the question closed: the recording stays to process.
     pub fn process_imported_later(&mut self) {
         if let Some(id) = self.process_question() {
             self.process_imported.retain(|x| *x != id);
@@ -222,7 +222,7 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 d.import.transcription = None;
             }
         },
-        |s, tx| s.pick_import_part(tx, "Transcription de la réunion", "Transcription", &TRANSCRIPTIONS),
+        |s, tx| s.pick_import_part(tx, "Transcription de l'enregistrement", "Transcription", &TRANSCRIPTIONS),
     );
     let summary = add_or_remove(
         i.summary.is_some(),
@@ -240,7 +240,7 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let what = match (&i.transcription, &i.summary) {
         (None, _) => "Le traitement passera par la transcription, la relecture et le bilan.",
         (Some(_), None) => "La transcription sera reprise telle quelle, non relue ; le traitement passera par la relecture et le bilan.",
-        (Some(_), Some(_)) => "La réunion arrive complète : aucune étape à faire.",
+        (Some(_), Some(_)) => "L'enregistrement arrive complet : aucune étape à faire.",
     };
     let mut body = col()
         .w_full()
@@ -252,7 +252,7 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .child(file_row(k, "import-summary", "Bilan", i.summary.as_ref(), Some(summary)))
         .child(field(k, "Date", row().gap(8.0).child(input(&d.date, "import-date", Some(120.0), |s| &mut s.import.as_mut().expect("import open").date)).child(input(&d.hour, "import-time", Some(72.0), |s| &mut s.import.as_mut().expect("import open").hour))))
         .child(field(k, "Titre", input(&d.title, "import-title", None, |s| &mut s.import.as_mut().expect("import open").title).grow(1.0)))
-        .child(muted(k, format!("{what} Les fichiers sont copiés dans un nouveau dossier de réunion ; les originaux ne bougent pas.")));
+        .child(muted(k, format!("{what} Les fichiers sont copiés dans un nouveau dossier d'enregistrement ; les originaux ne bougent pas.")));
     if let Some(e) = &d.error {
         body = body.child(text(e.clone()).wrap().font(k.ty.small).color(ui::red()));
     }
@@ -266,7 +266,7 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
     );
     // A file dropped on the import window is added to it (or replaces the one with the same role).
     let body = body.on_drop_files(|s: &mut App, files, _| s.propose_import(files));
-    Dialog::new("import", "Importer une réunion")
+    Dialog::new("import", "Importer un enregistrement")
         .open(true)
         .width(560.0)
         .fit()
@@ -277,14 +277,14 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
 
 pub fn process_window(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(id) = s.process_question() else { return };
-    let Some(m) = s.core.meeting(id) else { return };
+    let Some(m) = s.core.recording(id) else { return };
     let body = col()
         .w_full()
         .px(16.0)
         .pb(16.0)
         .gap(14.0)
         .child(row().gap(8.0).center_y().child(glyph(&ui::FOLDER, 13.0, k.c.icon_muted)).child(text(m.title.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate().min_w(0.0)))
-        .child(muted(k, format!("Réunion du {} à {}, {}.", m.start.short_day(), m.start.short_time(), ui::dur(m.duration))))
+        .child(muted(k, format!("Enregistrement du {} à {}, {}.", m.start.short_day(), m.start.short_time(), ui::dur(m.duration))))
         .child(
             row()
                 .w_full()
@@ -293,5 +293,5 @@ pub fn process_window(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 .child(Button::new("Plus tard").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.process_imported_later()).build(k).key("import-later"))
                 .child(Button::new("Lancer le traitement maintenant").variant(ButtonVariant::Submit).on_press(|s: &mut App| s.process_imported_now()).build(k).key("import-now")),
         );
-    Dialog::new("import-done", "Réunion importée").open(true).width(460.0).fit().on_close(|s: &mut App| s.process_imported_later()).child(body).build(k, layer);
+    Dialog::new("import-done", "Enregistrement importé").open(true).width(460.0).fit().on_close(|s: &mut App| s.process_imported_later()).child(body).build(k, layer);
 }

@@ -2,7 +2,7 @@
 //! `correct`, `resolve`, `check-action`, `pin`, `unpin`, `delete`): each becomes one [`Action`] sent to the
 //! Greffier process, which is launched without a window if it does not run (ADR 0006). The
 //! command line resolves nothing itself: the process reads what the user typed against its live
-//! state. `--wait` then follows the processing until the meeting leaves the queue.
+//! state. `--wait` then follows the processing until the recording leaves the queue.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::args::{self, Args};
 use crate::client::Connection;
-use crate::protocol::{Action, Done, LiveMeeting, LiveStatus, Request, Resolution, Response, Stage};
+use crate::protocol::{Action, Done, LiveRecording, LiveStatus, Request, Resolution, Response, Stage};
 use crate::{Context, Failure, HELP, text};
 
 /// The commands of this module.
@@ -76,7 +76,7 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
     if a.help() {
         return Ok(None);
     }
-    let meeting = || nth(&a, 0, "the meeting").map(sent);
+    let recording = || nth(&a, 0, "the recording").map(sent);
     let action = match command {
         "import" => {
             if a.positionals.is_empty() {
@@ -90,7 +90,7 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
         }
         "process" => {
             a.at_most(1)?;
-            Action::Process { meeting: meeting()?, speakers: speakers(&a)? }
+            Action::Process { recording: recording()?, speakers: speakers(&a)? }
         }
         "redo" => {
             a.at_most(2)?;
@@ -100,31 +100,31 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
                 "summary" => Stage::Summary,
                 other => return Err(usage(format!("unknown stage: \"{other}\" (transcription, review or summary)"))),
             };
-            Action::Redo { meeting: meeting()?, stage }
+            Action::Redo { recording: recording()?, stage }
         }
         "stop" => {
             a.at_most(1)?;
-            Action::Stop { meeting: meeting()? }
+            Action::Stop { recording: recording()? }
         }
-        "rename" => Action::Rename { meeting: meeting()?, title: rest(&a, 1, "the title")? },
+        "rename" => Action::Rename { recording: recording()?, title: rest(&a, 1, "the title")? },
         "speaker" => {
             let what = nth(&a, 0, "name, merge or split")?;
-            let meeting = sent(nth(&a, 1, "the meeting")?);
+            let recording = sent(nth(&a, 1, "the recording")?);
             let speaker = nth(&a, 2, "the speaker")?;
             match what.as_str() {
-                "name" => Action::NameSpeaker { meeting, speaker, name: rest(&a, 3, "the name")? },
+                "name" => Action::NameSpeaker { recording, speaker, name: rest(&a, 3, "the name")? },
                 "merge" => {
                     a.at_most(4)?;
-                    Action::MergeSpeaker { meeting, speaker, into: nth(&a, 3, "the speaker to merge into")? }
+                    Action::MergeSpeaker { recording, speaker, into: nth(&a, 3, "the speaker to merge into")? }
                 }
                 "split" => {
                     a.at_most(3)?;
-                    Action::SplitSpeaker { meeting, speaker }
+                    Action::SplitSpeaker { recording, speaker }
                 }
                 other => return Err(usage(format!("greffier speaker {other}: name, merge or split"))),
             }
         }
-        "correct" => Action::Correct { meeting: meeting()?, utterance: nth(&a, 1, "the utterance")?, text: rest(&a, 2, "the text")? },
+        "correct" => Action::Correct { recording: recording()?, utterance: nth(&a, 1, "the utterance")?, text: rest(&a, 2, "the text")? },
         "resolve" => {
             let passage = nth(&a, 1, "the passage")?;
             let word = nth(&a, 2, "accept, keep, reopen or correct")?;
@@ -140,23 +140,23 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
                 }
                 other => return Err(usage(format!("\"{other}\": accept, keep, reopen or correct <text>"))),
             };
-            Action::Resolve { meeting: meeting()?, passage, resolution }
+            Action::Resolve { recording: recording()?, passage, resolution }
         }
         "check-action" => {
             a.at_most(2)?;
-            Action::CheckAction { meeting: meeting()?, action: nth(&a, 1, "the action's number")?, done: !a.flag("--undo") }
+            Action::CheckAction { recording: recording()?, action: nth(&a, 1, "the action's number")?, done: !a.flag("--undo") }
         }
         "pin" | "unpin" => {
             a.at_most(1)?;
-            Action::Pin { meeting: meeting()?, pinned: command == "pin" }
+            Action::Pin { recording: recording()?, pinned: command == "pin" }
         }
         "delete" => {
             a.at_most(1)?;
-            let meeting = meeting()?;
+            let recording = recording()?;
             if !a.flag("--yes") {
-                return Err(usage(format!("greffier delete moves the meeting to the trash: confirm with greffier delete {meeting} --yes")));
+                return Err(usage(format!("greffier delete moves the recording to the trash: confirm with greffier delete {recording} --yes")));
             }
-            Action::Delete { meeting }
+            Action::Delete { recording }
         }
         other => return Err(usage(format!("unknown command: {other}"))),
     };
@@ -164,13 +164,13 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
     Ok(Some(Asked { action, wait, json: a.flag("--json") }))
 }
 
-/// A meeting as typed, for the process; a path made absolute, as the process does not share
-/// this folder (it then checks that the path leads into its meetings folder).
-fn sent(meeting: String) -> String {
-    if !meeting.contains('/') {
-        return meeting;
+/// A recording as typed, for the process; a path made absolute, as the process does not share
+/// this folder (it then checks that the path leads into its recordings folder).
+fn sent(recording: String) -> String {
+    if !recording.contains('/') {
+        return recording;
     }
-    std::path::absolute(meeting.trim()).map_or(meeting, |p| p.to_string_lossy().into_owned())
+    std::path::absolute(recording.trim()).map_or(recording, |p| p.to_string_lossy().into_owned())
 }
 
 /// A file named on the command line, absolute: the process does not share its folder.
@@ -182,12 +182,12 @@ fn absolute(file: &str) -> Result<PathBuf, Failure> {
 #[derive(Serialize)]
 struct DoneJson<'a> {
     identifier: Option<&'a str>,
-    /// The meeting's folder, absolute.
+    /// The recording's folder, absolute.
     folder: Option<String>,
     message: &'a str,
 }
 
-/// Where a waited meeting ended, in JSON.
+/// Where a waited recording ended, in JSON.
 #[derive(Serialize)]
 struct EndJson<'a> {
     identifier: &'a str,
@@ -198,11 +198,11 @@ struct EndJson<'a> {
 pub(crate) fn run(cx: &Context, command: &str, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<String, Failure> {
     let Some(asked) = parse(command, args)? else { return Ok(HELP.into()) };
     let json = asked.json;
-    let Some(folder) = &cx.meetings_folder else {
-        return Err(Failure::Failed(crate::reading::NO_MEETINGS_FOLDER.into()));
+    let Some(folder) = &cx.recordings_folder else {
+        return Err(Failure::Failed(crate::reading::NO_RECORDINGS_FOLDER.into()));
     };
     if !folder.is_dir() {
-        return Err(Failure::Failed(format!("meetings folder not found: {}", folder.display())));
+        return Err(Failure::Failed(format!("recordings folder not found: {}", folder.display())));
     }
     let Some(process) = &cx.process else { return Err(Failure::Unreachable("Greffier cannot be reached from here.".into())) };
     let mut c = process.reach(folder)?;
@@ -214,10 +214,10 @@ pub(crate) fn run(cx: &Context, command: &str, args: &[String], out: &mut dyn Wr
     };
     let printed = if json {
         let folder = done.folder_name.as_ref().map(|n| folder.join(n).to_string_lossy().into_owned());
-        crate::json(&DoneJson { identifier: done.meeting.as_deref(), folder, message: &done.message })
+        crate::json(&DoneJson { identifier: done.recording.as_deref(), folder, message: &done.message })
     } else if import {
-        // The new meeting's identifier alone, for a script to take.
-        format!("{}\n", done.meeting.as_deref().or(done.folder_name.as_deref()).unwrap_or_default())
+        // The new recording's identifier alone, for a script to take.
+        format!("{}\n", done.recording.as_deref().or(done.folder_name.as_deref()).unwrap_or_default())
     } else {
         format!("{}\n", done.message)
     };
@@ -230,7 +230,7 @@ pub(crate) fn run(cx: &Context, command: &str, args: &[String], out: &mut dyn Wr
     Ok(follow(&mut c, &done, w, process.poll, err)?.render(json))
 }
 
-/// A waited meeting, once processed.
+/// A waited recording, once processed.
 struct End {
     identifier: String,
     title: String,
@@ -245,7 +245,7 @@ impl End {
     }
 }
 
-/// "queued", "Transcription": where a queued meeting stands, one line per change.
+/// "queued", "Transcription": where a queued recording stands, one line per change.
 fn phase(s: &LiveStatus) -> String {
     match s {
         LiveStatus::Pending { .. } => "queued".into(),
@@ -255,7 +255,7 @@ fn phase(s: &LiveStatus) -> String {
 }
 
 /// "Transcription 40 %", "2nd in queue".
-fn standing(m: &LiveMeeting) -> String {
+fn standing(m: &LiveRecording) -> String {
     match &m.status {
         LiveStatus::Running { stage, progress } => format!("{} {:.0} %", text::stage((*stage).into()), progress * 100.0),
         LiveStatus::Pending { .. } => m.rank.map_or_else(|| "queued".into(), |r| format!("{} in queue", text::ordinal(r))),
@@ -263,20 +263,20 @@ fn standing(m: &LiveMeeting) -> String {
     }
 }
 
-/// Asks where the meeting stands every `poll` until it leaves the queue: done, failed (exit
+/// Asks where the recording stands every `poll` until it leaves the queue: done, failed (exit
 /// 1), stopped (exit 1); or the timeout elapses (exit 4). Each change of stage goes to `err`.
 fn follow(c: &mut Connection, done: &Done, w: Wait, poll: Duration, err: &mut dyn Write) -> Result<End, Failure> {
-    let identifier = done.meeting.clone().or_else(|| done.folder_name.clone()).ok_or_else(|| Failure::Failed("meeting without an identifier: its processing cannot be followed".into()))?;
+    let identifier = done.recording.clone().or_else(|| done.folder_name.clone()).ok_or_else(|| Failure::Failed("recording without an identifier: its processing cannot be followed".into()))?;
     let start = Instant::now();
     let mut last = String::new();
     loop {
-        let snapshot = match c.ask(&Request::Status { meeting: Some(identifier.clone()) })? {
+        let snapshot = match c.ask(&Request::Status { recording: Some(identifier.clone()) })? {
             Response::Status(s) => s,
             Response::Error { message } => return Err(Failure::Failed(message)),
             other => return Err(Failure::Unreachable(format!("unexpected answer from Greffier: {other:?}"))),
         };
-        let Some(m) = snapshot.meetings.iter().find(|m| m.identifier.as_deref() == Some(identifier.as_str()) || m.folder_name == identifier) else {
-            return Err(Failure::Failed(format!("{identifier} is no longer in the meetings folder")));
+        let Some(m) = snapshot.recordings.iter().find(|m| m.identifier.as_deref() == Some(identifier.as_str()) || m.folder_name == identifier) else {
+            return Err(Failure::Failed(format!("{identifier} is no longer in the recordings folder")));
         };
         match &m.status {
             LiveStatus::Done => return Ok(End { identifier, title: m.title.clone() }),
@@ -313,14 +313,14 @@ mod tests {
     }
 
     #[test]
-    fn a_relative_path_to_a_meeting_is_sent_absolute() {
+    fn a_relative_path_to_a_recording_is_sent_absolute() {
         // The process does not run in this folder.
         let here = std::env::current_dir().unwrap();
-        let rename = |meeting: &str| Action::Rename { meeting: meeting.into(), title: "Revue".into() };
+        let rename = |recording: &str| Action::Rename { recording: recording.into(), title: "Revue".into() };
         assert_eq!(action(&["rename", "Réunions/2026-11-20 10h00 - Revue", "Revue"]), rename(&here.join("Réunions/2026-11-20 10h00 - Revue").to_string_lossy()));
         assert_eq!(action(&["rename", "/Réunions/2026-11-20 10h00 - Revue", "Revue"]), rename("/Réunions/2026-11-20 10h00 - Revue"));
         assert_eq!(action(&["rename", "2026-11-20", "Revue"]), rename("2026-11-20"));
-        let Action::NameSpeaker { meeting, .. } = action(&["speaker", "name", "./2026-11-20 10h00 - Revue", "0", "Alex"]) else { panic!() };
-        assert_eq!(Path::new(&meeting), here.join("2026-11-20 10h00 - Revue"));
+        let Action::NameSpeaker { recording, .. } = action(&["speaker", "name", "./2026-11-20 10h00 - Revue", "0", "Alex"]) else { panic!() };
+        assert_eq!(Path::new(&recording), here.join("2026-11-20 10h00 - Revue"));
     }
 }

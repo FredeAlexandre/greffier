@@ -46,7 +46,7 @@ fn fail(message: impl std::fmt::Display) -> ! {
 
 fn main() {
     let background = std::env::args().any(|a| a == "--background");
-    let Some(folder) = greffier_core::settings::replaced_meetings_folder() else { fail("GREFFIER_FOLDER is missing") };
+    let Some(folder) = greffier_core::settings::replaced_recordings_folder() else { fail("GREFFIER_FOLDER is missing") };
     if std::env::var_os(greffier_core::settings::APP_FOLDER_VARIABLE).is_none_or(|v| v.is_empty()) {
         fail("GREFFIER_APP_FOLDER is missing");
     }

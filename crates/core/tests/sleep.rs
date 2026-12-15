@@ -9,7 +9,7 @@ use greffier_core::fake::FakeResources;
 use greffier_core::{Command, Wake, Settings, Status};
 
 const CAPTURING: Option<Wake> = Some(Wake { reason: "Greffier enregistre une réunion", screen: true });
-const PROCESSING: Option<Wake> = Some(Wake { reason: "Greffier traite une réunion", screen: false });
+const PROCESSING: Option<Wake> = Some(Wake { reason: "Greffier traite un enregistrement", screen: false });
 
 #[test]
 fn mac_stays_awake_during_a_capture_and_not_after() {
@@ -28,7 +28,7 @@ fn mac_stays_awake_during_a_capture_and_not_after() {
 #[test]
 fn mac_stays_awake_from_start_to_end_of_processing() {
     let mut bench = Bench::new();
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     // In the queue, the stage starts on the next step: sleep is already prevented.
     assert_eq!(bench.greffier.keep_mac_awake(), PROCESSING);
@@ -43,7 +43,7 @@ fn mac_stays_awake_from_start_to_end_of_processing() {
 #[test]
 fn capture_takes_priority_while_the_queue_waits() {
     let mut bench = Bench::new();
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     bench.execute(Command::StartCapture);
     bench.advance(1.0);
@@ -53,7 +53,7 @@ fn capture_takes_priority_while_the_queue_waits() {
 #[test]
 fn a_stopped_or_failed_processing_lets_the_mac_sleep() {
     let mut bench = Bench::new();
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     bench.advance(0.5);
     bench.execute(Command::StopProcessing(id));
@@ -62,7 +62,7 @@ fn a_stopped_or_failed_processing_lets_the_mac_sleep() {
     let mut a = bench::adapters();
     a.resources = Box::new(FakeResources::missing(1.0));
     let mut bench = Bench::with(a);
-    let id = bench.meeting_to_process();
+    let id = bench.recording_to_process();
     bench.execute(Command::Process(id));
     bench.advance_until(id, |s| matches!(s, Status::Failed { .. }));
     assert_eq!(bench.greffier.keep_mac_awake(), None);

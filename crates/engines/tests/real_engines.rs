@@ -2,7 +2,7 @@
 //! (`#[ignore]`d by `cargo test`): whisper.cpp and pyannote, with the models installed in the app
 //! folder, on an excerpt of a real meeting.
 //!
-//! The meeting is not in the repository: `GREFFIER_SMOKE_AUDIO=<media>` (default
+//! The recording is not in the repository: `GREFFIER_SMOKE_AUDIO=<media>` (default
 //! `~/Bench-Transcription/audio/A.wav`), and `GREFFIER_SMOKE_EXCERPT=<start>-<end>` in seconds
 //! (default `230-260`: 30 s where two people talk). ffmpeg cuts the excerpt into a temporary AAC
 //! file, like a media's mix track. Without the media, ffmpeg or the models, the tests are
@@ -115,7 +115,7 @@ fn finish<T>(mut task: BoxedTask<T>, what: &str) -> T {
     }
 }
 
-/// The excerpt of the meeting, cut by ffmpeg into a temporary AAC file (48 kHz stereo, like a
+/// The excerpt of the recording, cut by ffmpeg into a temporary AAC file (48 kHz stereo, like a
 /// media's mix track).
 struct Excerpt {
     file: PathBuf,
@@ -123,11 +123,11 @@ struct Excerpt {
 }
 
 impl Excerpt {
-    /// `None` (and says why) if the meeting or ffmpeg is missing.
+    /// `None` (and says why) if the recording or ffmpeg is missing.
     fn cut(name: &str) -> Option<Excerpt> {
         let media = std::env::var_os("GREFFIER_SMOKE_AUDIO").map(PathBuf::from).unwrap_or_else(|| greffier_core::settings::real_home().join("Bench-Transcription/audio/A.wav"));
         if !media.is_file() {
-            skip(&format!("no meeting to transcribe at {}: set GREFFIER_SMOKE_AUDIO=<media of a meeting with at least two people>", media.display()));
+            skip(&format!("no recording to transcribe at {}: set GREFFIER_SMOKE_AUDIO=<media of a recording with at least two people>", media.display()));
             return None;
         }
         let Some(ffmpeg) = program("ffmpeg") else {

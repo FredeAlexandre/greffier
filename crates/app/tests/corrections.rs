@@ -1,4 +1,4 @@
-//! Correcting a meeting from its page (cycle 1 QA, E1 to E4): naming, merging and splitting
+//! Correcting a recording from its page (cycle 1 QA, E1 to E4): naming, merging and splitting
 //! speakers, settling the passages to check with the keyboard, correcting an utterance. The core's
 //! rules (what a merge or a resolution writes) are tested in `crates/core/tests`; here, each
 //! gesture must reach the core as the right command, on the right speaker, passage or utterance.
@@ -6,18 +6,18 @@
 mod support;
 
 use greffier::{App, Tab, Target};
-use greffier_core::{Meeting, MeetingId, PassageStatus, Status};
+use greffier_core::{Recording, RecordingId, PassageStatus, Status};
 use rune::{Key, Runtime};
 use support::*;
 
-/// The prototype's meeting with passages to check and a suggested merge.
-fn meeting_to_correct(rt: &mut Runtime<App>) -> MeetingId {
+/// The prototype's recording with passages to check and a suggested merge.
+fn recording_to_correct(rt: &mut Runtime<App>) -> RecordingId {
     let id = state(rt, |s| {
         s.core
-            .meetings()
+            .recordings()
             .iter()
             .find(|m| m.status == Status::Done && m.pending_passages() >= 3 && m.speakers.iter().any(|p| p.suggested_merge.is_some()))
-            .expect("a meeting with passages to check and a suggested merge")
+            .expect("a recording with passages to check and a suggested merge")
             .id
     });
     tap(rt, &format!("m{id}"));
@@ -26,8 +26,8 @@ fn meeting_to_correct(rt: &mut Runtime<App>) -> MeetingId {
     id
 }
 
-fn meeting(rt: &mut Runtime<App>) -> Meeting {
-    state(rt, |s| s.meeting().expect("a meeting's page").clone())
+fn recording(rt: &mut Runtime<App>) -> Recording {
+    state(rt, |s| s.recording().expect("a recording's page").clone())
 }
 
 /// ⌘4, then the page scrolled to `key`.
@@ -47,14 +47,14 @@ fn retype(rt: &mut Runtime<App>, text: &str) {
 #[test]
 fn confirming_the_proposed_name_gives_it_to_that_speaker() {
     let mut rt = app_on(demo_core());
-    meeting_to_correct(&mut rt);
-    let m = meeting(&mut rt);
+    recording_to_correct(&mut rt);
+    let m = recording(&mut rt);
     let i = (0..m.speakers.len()).rev().find(|&i| m.speakers[i].name.is_none() && m.speakers[i].suggested_merge.is_none() && m.speakers[i].proposal.is_some()).expect("an unnamed speaker with a proposal");
     on_speakers_tab(&mut rt, &format!("spk{i}-confirm"));
 
     tap(&mut rt, &format!("spk{i}-confirm"));
 
-    let after = meeting(&mut rt);
+    let after = recording(&mut rt);
     assert_eq!(after.speakers[i].name, m.speakers[i].proposal);
     assert!((0..m.speakers.len()).filter(|&j| j != i).all(|j| after.speakers[j].name == m.speakers[j].name), "the other speakers keep their names");
 }
@@ -62,7 +62,7 @@ fn confirming_the_proposed_name_gives_it_to_that_speaker() {
 #[test]
 fn correcting_a_name_gives_the_typed_name_on_return() {
     let mut rt = app_on(demo_core());
-    meeting_to_correct(&mut rt);
+    recording_to_correct(&mut rt);
     let i = 1;
     on_speakers_tab(&mut rt, &format!("spk{i}-rename"));
 
@@ -70,7 +70,7 @@ fn correcting_a_name_gives_the_typed_name_on_return() {
     retype(&mut rt, "Samuel");
     press(&mut rt, named(Key::Enter));
 
-    assert_eq!(meeting(&mut rt).speakers[i].name.as_deref(), Some("Samuel"));
+    assert_eq!(recording(&mut rt).speakers[i].name.as_deref(), Some("Samuel"));
     assert!(state(&mut rt, |s| s.picking.is_none()), "the field closes");
 }
 
@@ -79,21 +79,21 @@ fn correcting_a_name_gives_the_typed_name_on_return() {
 #[test]
 fn accepting_the_suggested_merge_merges_that_speaker_into_the_suggested_voice() {
     let mut rt = app_on(demo_core());
-    meeting_to_correct(&mut rt);
-    let m = meeting(&mut rt);
+    recording_to_correct(&mut rt);
+    let m = recording(&mut rt);
     let (i, into) = m.speakers.iter().enumerate().find_map(|(i, p)| Some((i, p.suggested_merge?))).expect("a suggested merge");
     on_speakers_tab(&mut rt, &format!("spk{i}-merge-suggested"));
 
     tap(&mut rt, &format!("spk{i}-merge-suggested"));
 
-    assert_eq!(meeting(&mut rt).speakers[i].merged_into, Some(into));
+    assert_eq!(recording(&mut rt).speakers[i].merged_into, Some(into));
 }
 
 #[test]
 fn merging_by_hand_merges_the_speaker_into_the_voice_picked() {
     let mut rt = app_on(demo_core());
-    meeting_to_correct(&mut rt);
-    let m = meeting(&mut rt);
+    recording_to_correct(&mut rt);
+    let m = recording(&mut rt);
     let (i, into) = (m.speakers.len() - 1, 1);
     on_speakers_tab(&mut rt, &format!("spk{i}-merge"));
 
@@ -101,7 +101,7 @@ fn merging_by_hand_merges_the_speaker_into_the_voice_picked() {
     scroll_page_to(&mut rt, &format!("spk{i}-into{into}"));
     tap(&mut rt, &format!("spk{i}-into{into}"));
 
-    let after = meeting(&mut rt);
+    let after = recording(&mut rt);
     assert_eq!(after.speakers[i].merged_into, Some(into));
     assert_eq!(after.speakers[into].merged_into, None);
 }
@@ -109,32 +109,32 @@ fn merging_by_hand_merges_the_speaker_into_the_voice_picked() {
 #[test]
 fn splitting_gives_the_merged_speaker_back_its_own_voice() {
     let mut rt = app_on(demo_core());
-    let id = meeting_to_correct(&mut rt);
+    let id = recording_to_correct(&mut rt);
     // Given two merges into the same voice (the merge gestures are tested above).
     rt.update(|s, _| {
-        s.command(greffier_core::Command::MergeSpeakers { meeting: id, speaker: 2, into: 0 });
-        s.command(greffier_core::Command::MergeSpeakers { meeting: id, speaker: 4, into: 0 });
+        s.command(greffier_core::Command::MergeSpeakers { recording: id, speaker: 2, into: 0 });
+        s.command(greffier_core::Command::MergeSpeakers { recording: id, speaker: 4, into: 0 });
     });
     on_speakers_tab(&mut rt, "spk0-split4");
 
     tap(&mut rt, "spk0-split4");
 
-    let after = meeting(&mut rt);
+    let after = recording(&mut rt);
     assert_eq!(after.speakers[4].merged_into, None, "split");
     assert_eq!(after.speakers[2].merged_into, Some(0), "the other merge stays");
 }
 
 // --- E3: the passages to check, with the keyboard ---------------------------------------------
 
-fn pending(m: &Meeting) -> Vec<usize> {
+fn pending(m: &Recording) -> Vec<usize> {
     (0..m.passages.len()).filter(|&i| m.passages[i].status == PassageStatus::Pending).collect()
 }
 
-/// The meeting's page on « À vérifier » (⌘3).
-fn on_passages(rt: &mut Runtime<App>) -> Meeting {
-    meeting_to_correct(rt);
+/// The recording's page on « À vérifier » (⌘3).
+fn on_passages(rt: &mut Runtime<App>) -> Recording {
+    recording_to_correct(rt);
     press(rt, cmd('3'));
-    meeting(rt)
+    recording(rt)
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn a_accepts_the_hypothesis_of_the_selected_passage_and_moves_to_the_next() {
 
     press(&mut rt, key('a'));
 
-    let after = meeting(&mut rt);
+    let after = recording(&mut rt);
     assert_eq!(after.passages[p[1]].status, PassageStatus::HypothesisAccepted);
     assert_eq!(pending(&after).len(), pending(&m).len() - 1, "only that passage is settled");
     assert_eq!(state(&mut rt, |s| s.doubt), p[1] + 1);
@@ -196,7 +196,7 @@ fn g_keeps_the_original_text_of_the_selected_passage() {
 
     press(&mut rt, key('g'));
 
-    assert_eq!(meeting(&mut rt).passages[i].status, PassageStatus::OriginalKept);
+    assert_eq!(recording(&mut rt).passages[i].status, PassageStatus::OriginalKept);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn c_then_typing_and_return_saves_the_typed_correction_of_the_selected_passage()
     type_text(&mut rt, "push en prod");
     press(&mut rt, named(Key::Enter));
 
-    assert_eq!(meeting(&mut rt).passages[i].status, PassageStatus::CorrectedManually("push en prod".into()));
+    assert_eq!(recording(&mut rt).passages[i].status, PassageStatus::CorrectedManually("push en prod".into()));
     assert!(state(&mut rt, |s| s.correction.is_none()), "the field closes");
 }
 
@@ -224,17 +224,17 @@ fn annuler_on_a_settled_passage_puts_it_back_to_check() {
 
     tap(&mut rt, &format!("dz{i}-reopen"));
 
-    assert_eq!(meeting(&mut rt).passages[i].status, PassageStatus::Pending);
+    assert_eq!(recording(&mut rt).passages[i].status, PassageStatus::Pending);
 }
 
 // --- E4: correcting an utterance in the Transcript tab ----------------------------------------
 
-/// The meeting's page on the Transcript tab (⌘2), the transcript scrolled into the window, and
+/// The recording's page on the Transcript tab (⌘2), the transcript scrolled into the window, and
 /// one of its first utterances that has no passage to check (those are settled in « À vérifier »).
-fn on_transcript(rt: &mut Runtime<App>) -> (Meeting, usize) {
-    meeting_to_correct(rt);
+fn on_transcript(rt: &mut Runtime<App>) -> (Recording, usize) {
+    recording_to_correct(rt);
     press(rt, cmd('2'));
-    let m = meeting(rt);
+    let m = recording(rt);
     let i = (1..m.utterances.len()).find(|&i| m.utterances[i].passages.is_empty()).expect("an utterance without passage to check");
     scroll_page_to(rt, &format!("u{i}"));
     (m, i)
@@ -249,7 +249,7 @@ fn a_right_click_on_an_utterance_then_return_saves_its_corrected_text() {
     type_text(&mut rt, " Merci.");
     press(&mut rt, named(Key::Enter));
 
-    let after = meeting(&mut rt);
+    let after = recording(&mut rt);
     assert_eq!(after.utterances[i].text, format!("{} Merci.", m.utterances[i].text));
     assert!(state(&mut rt, |s| s.correction.is_none()), "the field closes");
 }
@@ -282,5 +282,5 @@ fn escape_abandons_the_correction_and_leaves_the_utterance_as_it_was() {
     press(&mut rt, named(Key::Escape));
 
     assert!(state(&mut rt, |s| s.correction.is_none()));
-    assert_eq!(meeting(&mut rt).utterances[i].text, m.utterances[i].text);
+    assert_eq!(recording(&mut rt).utterances[i].text, m.utterances[i].text);
 }

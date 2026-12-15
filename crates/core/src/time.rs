@@ -1,4 +1,4 @@
-//! Meeting dates and times, without a time zone: local time as the clock gives it.
+//! Recording dates and times, without a time zone: local time as the clock gives it.
 
 /// An instant to the nearest minute, in local time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,13 +72,13 @@ impl DateTime {
         format!("{:02}h{:02}", self.hour, self.minute)
     }
 
-    /// "2026-11-21 14h02", the start of a meeting's folder name.
+    /// "2026-11-21 14h02", the start of a recording's folder name.
     pub fn timestamp(&self) -> String {
         format!("{:04}-{:02}-{:02} {}", self.year, self.month, self.day, self.short_time())
     }
 }
 
-/// Seconds since the start of the meeting.
+/// Seconds since the start of the recording.
 pub fn hms(h: u32, m: u32, s: u32) -> f64 {
     f64::from(h * 3600 + m * 60 + s)
 }

@@ -6,7 +6,7 @@
 use rune::{El, TextEdit, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
-use greffier_core::{Command, Meeting};
+use greffier_core::{Command, Recording};
 
 use crate::ui::{self, dot, glyph, muted, spk_color};
 use crate::{App, Tab};
@@ -37,7 +37,7 @@ impl Picking {
 /// correction outlives a tab change (it is back with its text on return), so elsewhere its field
 /// takes no keys.
 pub fn naming_shown(s: &App) -> bool {
-    matches!(&s.picking, Some(Picking { mode: Mode::Name { .. }, .. })) && s.tab == Tab::Speakers && s.meeting().is_some()
+    matches!(&s.picking, Some(Picking { mode: Mode::Name { .. }, .. })) && s.tab == Tab::Speakers && s.recording().is_some()
 }
 
 impl App {
@@ -47,7 +47,7 @@ impl App {
             self.picking = None;
             return;
         }
-        let Some(spk) = self.meeting().and_then(|m| m.speakers.get(speaker)) else { return };
+        let Some(spk) = self.recording().and_then(|m| m.speakers.get(speaker)) else { return };
         let mut edit = TextEdit::new(spk.name.clone().or_else(|| spk.proposal.clone()).unwrap_or_default());
         edit.focused = true;
         self.picking = Some(Picking { speaker, mode: Mode::Name { edit: Box::new(edit), error: None } });
@@ -62,8 +62,8 @@ impl App {
 
     /// Gives this name to the speaker; a refusal (empty name) stays shown under the field.
     pub fn name_speaker(&mut self, speaker: usize, name: String) {
-        let Some(id) = self.meeting().map(|m| m.id) else { return };
-        match self.try_command(Command::NameSpeaker { meeting: id, speaker, name }) {
+        let Some(id) = self.recording().map(|m| m.id) else { return };
+        match self.try_command(Command::NameSpeaker { recording: id, speaker, name }) {
             Ok(()) => self.picking = None,
             Err(e) => {
                 if let Some(Picking { mode: Mode::Name { error, .. }, .. }) = &mut self.picking {
@@ -84,11 +84,11 @@ impl App {
 }
 
 /// The names offered in one click: the lexicon's, then those already given or proposed in the
-/// meeting, without duplicates.
-fn known_names(s: &App, m: &Meeting) -> Vec<String> {
+/// recording, without duplicates.
+fn known_names(s: &App, m: &Recording) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
-    let meeting = m.speakers.iter().flat_map(|l| l.name.iter().chain(&l.proposal)).cloned();
-    for n in s.people.iter().cloned().chain(meeting) {
+    let recording = m.speakers.iter().flat_map(|l| l.name.iter().chain(&l.proposal)).cloned();
+    for n in s.people.iter().cloned().chain(recording) {
         if !v.contains(&n) {
             v.push(n);
         }
@@ -96,7 +96,7 @@ fn known_names(s: &App, m: &Meeting) -> Vec<String> {
     v
 }
 
-pub fn tab(s: &App, m: &Meeting, k: &Kit) -> El {
+pub fn tab(s: &App, m: &Recording, k: &Kit) -> El {
     let active: Vec<usize> = m.active_speakers().collect();
     if active.is_empty() {
         return muted(k, "Pas encore de locuteurs : ils viennent avec la transcription.");
@@ -126,7 +126,7 @@ fn chip(k: &Kit, label: String, color: Option<rune::Color>) -> El {
     c.child(text(label).font(k.ty.small_medium).color(k.c.text_base))
 }
 
-fn card(s: &App, m: &Meeting, si: usize, k: &Kit) -> El {
+fn card(s: &App, m: &Recording, si: usize, k: &Kit) -> El {
     let spk = &m.speakers[si];
     let id = m.id;
     let share = (m.speaking_time(si) * 100.0).round().max(0.0);
@@ -165,7 +165,7 @@ fn card(s: &App, m: &Meeting, si: usize, k: &Kit) -> El {
                 .center_y()
                 .child(dot(spk_color(m.speakers[j].tint), 7.0))
                 .child(text(label).font(k.ty.small).color(k.c.text_muted).grow(1.0).min_w(0.0))
-                .child(small("Séparer", ButtonVariant::GhostFaint).help("Défaire la fusion : ce locuteur retrouve ses répliques").on_press(move |s: &mut App| s.command(Command::SplitSpeaker { meeting: id, speaker: j })).build(k).key(format!("spk{si}-split{j}"))),
+                .child(small("Séparer", ButtonVariant::GhostFaint).help("Défaire la fusion : ce locuteur retrouve ses répliques").on_press(move |s: &mut App| s.command(Command::SplitSpeaker { recording: id, speaker: j })).build(k).key(format!("spk{si}-split{j}"))),
         );
     }
 
@@ -176,7 +176,7 @@ fn card(s: &App, m: &Meeting, si: usize, k: &Kit) -> El {
     }
     if let Some(target) = spk.suggested_merge {
         let tname = m.speakers[m.displayed_speaker(target)].display_name();
-        buttons = buttons.child(small(format!("Fusionner avec {tname}"), ButtonVariant::Submit).on_press(move |s: &mut App| s.command(Command::MergeSpeakers { meeting: id, speaker: si, into: target })).build(k).key(format!("spk{si}-merge-suggested")));
+        buttons = buttons.child(small(format!("Fusionner avec {tname}"), ButtonVariant::Submit).on_press(move |s: &mut App| s.command(Command::MergeSpeakers { recording: id, speaker: si, into: target })).build(k).key(format!("spk{si}-merge-suggested")));
     }
     let naming = matches!(&s.picking, Some(Picking { speaker, mode: Mode::Name { .. } }) if *speaker == si);
     let merging = matches!(&s.picking, Some(Picking { speaker, mode: Mode::Fusion }) if *speaker == si);
@@ -212,7 +212,7 @@ fn card(s: &App, m: &Meeting, si: usize, k: &Kit) -> El {
         for j in m.active_speakers().filter(|&j| j != si) {
             let other = &m.speakers[j];
             chips = chips.child(chip(k, other.display_name(), Some(spk_color(other.tint))).key(format!("spk{si}-into{j}")).on_press(move |s: &mut App| {
-                s.command(Command::MergeSpeakers { meeting: id, speaker: si, into: j });
+                s.command(Command::MergeSpeakers { recording: id, speaker: si, into: j });
                 s.picking = None;
             }));
         }

@@ -1,14 +1,14 @@
-//! The bounded sidebar (issue #84): whatever the number of meetings, the first screen lists the
-//! pinned meetings, those to review, the two weeks of the window and a collapsed « Plus tôt »;
-//! older meetings wait there by month, 20 at a time. A collapsed section shows its most urgent
-//! status, and the open meeting stays visible under it. The pin round-trips through the sheet.
+//! The bounded sidebar (issue #84): whatever the number of recordings, the first screen lists the
+//! pinned recordings, those to review, the two weeks of the window and a collapsed « Plus tôt »;
+//! older recordings wait there by month, 20 at a time. A collapsed section shows its most urgent
+//! status, and the open recording stays visible under it. The pin round-trips through the sheet.
 
 mod support;
 
 use std::collections::BTreeSet;
 
 use greffier::{App, Page, Period, period};
-use greffier_core::{DateTime, Greffier, Meeting, MeetingId, PassageStatus, PassageToCheck, Role, Status, demo};
+use greffier_core::{DateTime, Greffier, Recording, RecordingId, PassageStatus, PassageToCheck, Role, Status, demo};
 use rune::Runtime;
 use support::*;
 
@@ -28,8 +28,8 @@ fn next_day(d: DateTime) -> DateTime {
     }
 }
 
-fn done(id: MeetingId, start: DateTime, title: &str) -> Meeting {
-    let mut m = Meeting::new(id, format!("{} - {title}", start.timestamp()), start, 1800.0);
+fn done(id: RecordingId, start: DateTime, title: &str) -> Recording {
+    let mut m = Recording::new(id, format!("{} - {title}", start.timestamp()), start, 1800.0);
     m.title = title.to_string();
     m.status = Status::Done;
     m
@@ -39,17 +39,17 @@ fn passage() -> PassageToCheck {
     PassageToCheck { utterance: 0, excerpt: "la recette".into(), hypothesis: None, relisten: String::new(), status: PassageStatus::Pending }
 }
 
-/// A meetings folder of two years: a daily on every weekday, a review on Mondays and, in
-/// September 2026, an afternoon meeting every weekday (a month of more than 40 meetings).
-/// Among them: two pinned (one old, one in the window), an old meeting to process, an old failed
+/// A recordings folder of two years: a daily on every weekday, a review on Mondays and, in
+/// September 2026, an afternoon recording every weekday (a month of more than 40 recordings).
+/// Among them: two pinned (one old, one in the window), an old recording to process, an old failed
 /// one, an old one with passages to check (it stays in « Plus tôt »), a recent one with
 /// passages (to review), a summary not opened yet in the window (it stays in its period).
 struct Library {
     core: Greffier,
-    pinned: Vec<MeetingId>,
-    to_review: Vec<MeetingId>,
-    old_passages: MeetingId,
-    unread: MeetingId,
+    pinned: Vec<RecordingId>,
+    to_review: Vec<RecordingId>,
+    old_passages: RecordingId,
+    unread: RecordingId,
 }
 
 fn library() -> Library {
@@ -57,7 +57,7 @@ fn library() -> Library {
     let mut d = DateTime::new(2024, 11, 22, 0, 0);
     let mut v = Vec::new();
     let mut id = 1;
-    let mut add = |v: &mut Vec<Meeting>, start: DateTime, title: &str| {
+    let mut add = |v: &mut Vec<Recording>, start: DateTime, title: &str| {
         v.push(done(id, start, title));
         id += 1;
         id - 1
@@ -76,8 +76,8 @@ fn library() -> Library {
     }
     add(&mut v, DateTime { hour: 9, minute: 0, ..today }, "Point du samedi");
     v.sort_by_key(|a| std::cmp::Reverse(a.start));
-    fn find(v: &mut [Meeting], y: i32, mo: u8, day: u8) -> &mut Meeting {
-        v.iter_mut().find(|m| (m.start.year, m.start.month, m.start.day) == (y, mo, day)).expect("a meeting that day")
+    fn find(v: &mut [Recording], y: i32, mo: u8, day: u8) -> &mut Recording {
+        v.iter_mut().find(|m| (m.start.year, m.start.month, m.start.day) == (y, mo, day)).expect("a recording that day")
     }
     let old_pinned = find(&mut v, 2025, 6, 2);
     old_pinned.pinned = true;
@@ -100,12 +100,12 @@ fn library() -> Library {
     let unread = find(&mut v, 2026, 11, 19);
     unread.is_new = true;
     let unread = unread.id;
-    assert!(v.len() > 500, "several hundred meetings: {}", v.len());
+    assert!(v.len() > 500, "several hundred recordings: {}", v.len());
     Library { core: core_with(v), pinned: vec![recent_pinned, old_pinned], to_review: vec![recent_passages, failed, to_process], old_passages, unread }
 }
 
-/// The meetings listed as rows in the sidebar, by id.
-fn rows(rt: &Runtime<App>) -> BTreeSet<MeetingId> {
+/// The recordings listed as rows in the sidebar, by id.
+fn rows(rt: &Runtime<App>) -> BTreeSet<RecordingId> {
     rt.elements()
         .into_iter()
         .filter(|e| !e.exiting && e.path.contains("/sidebar-list/"))
@@ -113,10 +113,10 @@ fn rows(rt: &Runtime<App>) -> BTreeSet<MeetingId> {
         .collect()
 }
 
-/// The meetings listed under the element keyed `group`.
-fn rows_in(rt: &Runtime<App>, group: &str) -> Vec<MeetingId> {
+/// The recordings listed under the element keyed `group`.
+fn rows_in(rt: &Runtime<App>, group: &str) -> Vec<RecordingId> {
     let within = format!("/{group}/");
-    let mut ids: Vec<MeetingId> = rt
+    let mut ids: Vec<RecordingId> = rt
         .elements()
         .into_iter()
         .filter(|e| !e.exiting && e.path.contains(&within))
@@ -157,9 +157,9 @@ fn toggle(rt: &mut Runtime<App>, group: &str) {
     wait_for_motion(rt);
 }
 
-fn the_window(core: &Greffier) -> BTreeSet<MeetingId> {
+fn the_window(core: &Greffier) -> BTreeSet<RecordingId> {
     let today = core.today();
-    core.meetings().iter().filter(|m| period(m.start, today) != Period::Earlier).map(|m| m.id).collect()
+    core.recordings().iter().filter(|m| period(m.start, today) != Period::Earlier).map(|m| m.id).collect()
 }
 
 // --- Sections ---------------------------------------------------------------------------------
@@ -170,10 +170,10 @@ fn the_first_screen_holds_the_pinned_the_to_review_the_window_and_a_collapsed_ea
     let window = the_window(&l.core);
     let rt = app_on(l.core);
 
-    let mut expected: BTreeSet<MeetingId> = window;
+    let mut expected: BTreeSet<RecordingId> = window;
     expected.extend(&l.pinned);
     expected.extend(&l.to_review);
-    assert_eq!(rows(&rt), expected, "nothing else is listed: not the hundreds of older meetings");
+    assert_eq!(rows(&rt), expected, "nothing else is listed: not the hundreds of older recordings");
     assert!(expected.len() < 30, "the first screen stays short: {} rows", expected.len());
 
     assert_eq!(rows_in(&rt, "sec-pinned"), l.pinned, "pinned first, most recent first");
@@ -185,13 +185,13 @@ fn the_first_screen_holds_the_pinned_the_to_review_the_window_and_a_collapsed_ea
 }
 
 #[test]
-fn each_meeting_is_listed_in_one_section_only() {
+fn each_recording_is_listed_in_one_section_only() {
     let l = library();
     let mut rt = app_on(l.core);
-    let ids: Vec<MeetingId> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/sidebar-list/")).filter_map(|e| e.key.as_deref()?.strip_prefix('m')?.parse().ok()).collect();
-    let unique: BTreeSet<MeetingId> = ids.iter().copied().collect();
-    assert_eq!(ids.len(), unique.len(), "a meeting appears once");
-    // A meeting waiting for the user, once pinned, is listed with the pinned ones only.
+    let ids: Vec<RecordingId> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/sidebar-list/")).filter_map(|e| e.key.as_deref()?.strip_prefix('m')?.parse().ok()).collect();
+    let unique: BTreeSet<RecordingId> = ids.iter().copied().collect();
+    assert_eq!(ids.len(), unique.len(), "a recording appears once");
+    // A recording waiting for the user, once pinned, is listed with the pinned ones only.
     let waiting = l.to_review[2];
     rt.update(|s, _| s.pin(waiting, true));
     settle(&mut rt);
@@ -210,10 +210,10 @@ fn a_summary_not_opened_yet_keeps_its_period_and_its_unread_dot() {
 }
 
 #[test]
-fn passages_to_check_bring_a_meeting_to_review_only_within_the_window() {
+fn passages_to_check_bring_a_recording_to_review_only_within_the_window() {
     let l = library();
     let mut rt = app_on(l.core);
-    assert!(!rows(&rt).contains(&l.old_passages), "an old meeting with passages stays in « Plus tôt »");
+    assert!(!rows(&rt).contains(&l.old_passages), "an old recording with passages stays in « Plus tôt »");
     toggle(&mut rt, "sec-earlier");
     toggle(&mut rt, "month-2026-06");
     assert!(rows_in(&rt, "month-2026-06").contains(&l.old_passages), "among the month's 20 most recent");
@@ -240,9 +240,9 @@ fn earlier_lists_the_twelve_latest_months_then_the_previous_months() {
 }
 
 #[test]
-fn an_expanded_month_lists_twenty_meetings_then_twenty_more_on_demand() {
+fn an_expanded_month_lists_twenty_recordings_then_twenty_more_on_demand() {
     let l = library();
-    let in_september: Vec<MeetingId> = l.core.meetings().iter().filter(|m| (m.start.year, m.start.month) == (2026, 9) && !m.pinned).map(|m| m.id).collect();
+    let in_september: Vec<RecordingId> = l.core.recordings().iter().filter(|m| (m.start.year, m.start.month) == (2026, 9) && !m.pinned).map(|m| m.id).collect();
     assert!(in_september.len() > 40);
     let mut rt = app_on(l.core);
     toggle(&mut rt, "sec-earlier");
@@ -286,7 +286,7 @@ fn a_collapsed_section_shows_its_most_urgent_status_in_place_of_its_count() {
 }
 
 #[test]
-fn a_meeting_being_processed_is_more_urgent_than_an_unread_one() {
+fn a_recording_being_processed_is_more_urgent_than_an_unread_one() {
     let today = demo::TODAY;
     let monday = DateTime::new(today.year, today.month, today.day - today.weekday() as u8, 9, 30);
     let mut unread = done(1, DateTime { hour: 11, ..monday }, "Bilan pas encore lu");
@@ -308,23 +308,23 @@ fn a_section_with_nothing_urgent_keeps_its_count_once_collapsed() {
 }
 
 #[test]
-fn the_open_meeting_stays_visible_under_its_collapsed_section_or_month() {
+fn the_open_recording_stays_visible_under_its_collapsed_section_or_month() {
     let l = library();
     let mut rt = app_on(l.core);
-    let this_week = state(&mut rt, |s| s.core.meetings().iter().find(|m| period(m.start, s.core.today()) == Period::ThisWeek && !m.pinned && m.pending_passages() == 0).map(|m| m.id).unwrap());
+    let this_week = state(&mut rt, |s| s.core.recordings().iter().find(|m| period(m.start, s.core.today()) == Period::ThisWeek && !m.pinned && m.pending_passages() == 0).map(|m| m.id).unwrap());
     let others = rows_in(&rt, "sec-this-week").len();
     assert!(others > 1);
     tap(&mut rt, &format!("m{this_week}"));
     toggle(&mut rt, "sec-this-week");
-    assert_eq!(rows_in(&rt, "sec-this-week"), [this_week], "only the open meeting");
+    assert_eq!(rows_in(&rt, "sec-this-week"), [this_week], "only the open recording");
 
-    // An old meeting, opened from its month: it stays under the month, then under « Plus tôt ».
+    // An old recording, opened from its month: it stays under the month, then under « Plus tôt ».
     toggle(&mut rt, "sec-earlier");
     toggle(&mut rt, "month-2026-03");
     let old = rows_in(&rt, "month-2026-03")[3];
     scroll_sidebar_to(&mut rt, &format!("m{old}"));
     tap(&mut rt, &format!("m{old}"));
-    assert!(state(&mut rt, |s| s.page == Page::Meeting(old)));
+    assert!(state(&mut rt, |s| s.page == Page::Recording(old)));
     toggle(&mut rt, "month-2026-03");
     assert_eq!(rows_in(&rt, "month-2026-03"), [old]);
     toggle(&mut rt, "sec-earlier");
@@ -357,14 +357,14 @@ fn which_sections_and_months_are_collapsed_is_remembered_across_launches() {
 
 // --- Pin --------------------------------------------------------------------------------------
 
-/// The core tests' sample meetings, on disk.
+/// The core tests' sample recordings, on disk.
 fn library_on_disk() -> Runtime<App> {
     app_on(Greffier::open(fixtures_folder(), demo::adapters()))
 }
 
-fn sheet_of(rt: &mut Runtime<App>, id: MeetingId) -> std::path::PathBuf {
+fn sheet_of(rt: &mut Runtime<App>, id: RecordingId) -> std::path::PathBuf {
     state(rt, |s| {
-        let name = s.core.meeting(id).unwrap().folder_name.clone();
+        let name = s.core.recording(id).unwrap().folder_name.clone();
         s.core.folder().file(&name, Role::Sheet)
     })
 }
@@ -372,9 +372,9 @@ fn sheet_of(rt: &mut Runtime<App>, id: MeetingId) -> std::path::PathBuf {
 #[test]
 fn pin_and_unpin_from_the_right_click_menu_round_trip_through_the_sheet() {
     let mut rt = library_on_disk();
-    let id = state(&mut rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done).unwrap().id);
+    let id = state(&mut rt, |s| s.core.recordings().iter().find(|m| m.status == Status::Done).unwrap().id);
     let sheet = sheet_of(&mut rt, id);
-    assert!(!shown(&rt, "sec-pinned"), "no pinned meeting: no section");
+    assert!(!shown(&rt, "sec-pinned"), "no pinned recording: no section");
 
     secondary_tap(&mut rt, &format!("m{id}"));
     choose(&mut rt, &format!("menu{id}"), "Épingler");
@@ -390,7 +390,7 @@ fn pin_and_unpin_from_the_right_click_menu_round_trip_through_the_sheet() {
 #[test]
 fn a_pin_made_outside_the_app_is_taken_into_account() {
     let mut rt = library_on_disk();
-    let id = state(&mut rt, |s| s.core.meetings()[0].id);
+    let id = state(&mut rt, |s| s.core.recordings()[0].id);
     let sheet = sheet_of(&mut rt, id);
     let md = std::fs::read_to_string(&sheet).unwrap();
     std::fs::write(&sheet, md.replacen("statut:", "epinglee: true\nstatut:", 1)).unwrap();

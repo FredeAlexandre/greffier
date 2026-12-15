@@ -37,7 +37,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::{LexiconAddition, SpeakerChange, ConfidentCorrection, CorrectedPassage};
-use crate::meeting::{ManualCorrection, ReviewLog, Speaker, Word, PassageToCheck, Utterance, Meeting, PassageStatus, HUES, SpeakerTurn};
+use crate::recording::{ManualCorrection, ReviewLog, Speaker, Word, PassageToCheck, Utterance, Recording, PassageStatus, HUES, SpeakerTurn};
 use crate::time::playback_timestamp;
 
 pub const VERSION: u32 = 1;
@@ -178,7 +178,7 @@ impl StructuredTranscription {
         s
     }
 
-    pub fn from_meeting(r: &Meeting) -> StructuredTranscription {
+    pub fn from_recording(r: &Recording) -> StructuredTranscription {
         let label = |i: usize| r.speakers.get(i).map(|l| l.label.clone()).unwrap_or_else(|| "SPEAKER_00".into());
         let write = |x: &Utterance| StoredUtterance { speaker: label(x.speaker), start: x.start, end: x.end, text: x.text.clone() };
         // A word's speaker: the one attribution gave it, otherwise (words read back from a
@@ -222,9 +222,9 @@ impl StructuredTranscription {
         }
     }
 
-    /// Replaces the meeting's transcription (speakers, words, utterances, review, passages).
+    /// Replaces the recording's transcription (speakers, words, utterances, review, passages).
     /// With no speaker anywhere, everything goes to a single speaker, SPEAKER_00.
-    pub fn apply(self, r: &mut Meeting) {
+    pub fn apply(self, r: &mut Recording) {
         let mut labels = self.speakers;
         let others = self.utterances.iter().chain(&self.raw).map(|x| &x.speaker).chain(self.turns.iter().map(|t| &t.speaker)).chain(self.words.iter().filter_map(|m| m.speaker.as_ref()));
         let mut added: Vec<String> = others.filter(|e| !labels.contains(e)).cloned().collect();
@@ -280,7 +280,7 @@ impl StructuredTranscription {
 
 /// The readable transcription: one line per utterance, `[h:mm:ss] Name : text`, with the
 /// speaker's name when known (merges followed), and the passages to check quoted below.
-pub fn readable_transcription(r: &Meeting) -> String {
+pub fn readable_transcription(r: &Recording) -> String {
     let mut s = format!("# {} — transcription\n\nRéunion du {:04}-{:02}-{:02} à {}, {}.\n", r.title, r.start.year, r.start.month, r.start.day, r.start.short_time(), playback_timestamp(r.duration.round()));
     for x in &r.utterances {
         let name = r.speaker_name(x.speaker).unwrap_or(&r.speakers[r.displayed_speaker(x.speaker)].label);

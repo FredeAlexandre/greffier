@@ -1,7 +1,7 @@
-//! Trimming a capture left running (#47): when a long capture stops, the meeting's page says
+//! Trimming a capture left running (#47): when a long capture stops, the recording's page says
 //! Greffier looks for its end, then shows the proposed end on the timeline, which the user drags
 //! to adjust; « Recadrer » trims, « Ignorer » keeps the whole media, and only then is the
-//! meeting processed. After an import, the now-or-later question waits for the same answer.
+//! recording processed. After an import, the now-or-later question waits for the same answer.
 
 mod support;
 
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use greffier::{App, Page};
 use greffier_core::fake::{FakeAudioLevels, FakeCapture, FakeTrash, FakeTrimmer};
 use greffier_core::trim::TrimState;
-use greffier_core::{Greffier, MeetingId, Stage, demo};
+use greffier_core::{Greffier, RecordingId, Stage, demo};
 use rune::Runtime;
 use support::*;
 
@@ -25,14 +25,14 @@ fn app_with(trash: &FakeTrash) -> Runtime<App> {
 /// [`app_with`], the adapters changed further by `change`.
 fn app_changed(trash: &FakeTrash, change: impl FnOnce(&mut greffier_core::adapters::Adapters)) -> Runtime<App> {
     let trash = trash.clone();
-    app_on(Greffier::with_meetings(
+    app_on(Greffier::with_recordings(
         temp_folder(),
         adapters_with(|a| {
             a.capture = Box::new(FakeCapture::new(SPEED, 60.0));
             a.trash = Box::new(trash);
             change(a);
         }),
-        demo::meetings(),
+        demo::recordings(),
     ))
 }
 
@@ -64,18 +64,18 @@ fn drag_handle(rt: &mut Runtime<App>, dx: f32) {
     settle(rt);
 }
 
-/// Records 40 minutes; returns the meeting, whose page is open.
-fn record_40_minutes(rt: &mut Runtime<App>) -> MeetingId {
+/// Records 40 minutes; returns the recording, whose page is open.
+fn record_40_minutes(rt: &mut Runtime<App>) -> RecordingId {
     tap(rt, "record");
     wait(rt, 2400.0 / SPEED);
     tap(rt, "stop");
-    let id = state(rt, |s| s.core.meetings()[0].id);
-    assert!(state(rt, |s| s.page == Page::Meeting(id)), "the meeting opens at stop");
+    let id = state(rt, |s| s.core.recordings()[0].id);
+    assert!(state(rt, |s| s.page == Page::Recording(id)), "the recording opens at stop");
     id
 }
 
 /// Waits for the analysis (1.5 s in the demo); returns the proposed end.
-fn wait_for_proposal(rt: &mut Runtime<App>, id: MeetingId) -> f64 {
+fn wait_for_proposal(rt: &mut Runtime<App>, id: RecordingId) -> f64 {
     wait(rt, 2.0);
     match state(rt, |s| s.core.trim(id)) {
         Some(TrimState::Proposed { end, .. }) => end,
@@ -83,8 +83,8 @@ fn wait_for_proposal(rt: &mut Runtime<App>, id: MeetingId) -> f64 {
     }
 }
 
-fn queued(rt: &mut Runtime<App>, id: MeetingId) -> Option<Stage> {
-    state(rt, |s| queued_at(&s.core.meeting(id).expect("the meeting").status))
+fn queued(rt: &mut Runtime<App>, id: RecordingId) -> Option<Stage> {
+    state(rt, |s| queued_at(&s.core.recording(id).expect("the recording").status))
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn the_search_for_the_end_then_the_proposal_hold_the_processing() {
     assert_eq!(queued(&mut rt, id), None);
 
     let end = wait_for_proposal(&mut rt, id);
-    let call_end = 0.7 * state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let call_end = 0.7 * state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
     assert!((call_end..call_end + 10.0).contains(&end), "proposed {end}, the call ends at {call_end}");
     assert!(shown(&rt, "trim-proposal"));
     assert!(shown(&rt, "trim-handle"), "the proposed end is on the timeline");
@@ -105,7 +105,7 @@ fn the_search_for_the_end_then_the_proposal_hold_the_processing() {
 }
 
 #[test]
-fn recadrer_trims_at_the_proposed_end_and_processes_the_meeting() {
+fn recadrer_trims_at_the_proposed_end_and_processes_the_recording() {
     let trash = FakeTrash::new();
     let mut rt = app_with(&trash);
     let id = record_40_minutes(&mut rt);
@@ -117,11 +117,11 @@ fn recadrer_trims_at_the_proposed_end_and_processes_the_meeting() {
 
     assert_eq!(trash.trashed().iter().map(|p| p.file_name()).collect::<Vec<_>>(), [file.file_name()], "the original goes to the Trash, under its name");
     state(&mut rt, |s| {
-        assert_eq!(s.core.meeting(id).expect("the meeting").duration, end);
+        assert_eq!(s.core.recording(id).expect("the recording").duration, end);
         assert_eq!(s.core.trim(id), None);
     });
     assert!(!shown(&rt, "trim-handle"));
-    assert!(queued(&mut rt, id).is_some(), "processing on stop is on: the trimmed meeting is processed");
+    assert!(queued(&mut rt, id).is_some(), "processing on stop is on: the trimmed recording is processed");
 }
 
 #[test]
@@ -130,18 +130,18 @@ fn ignorer_keeps_the_whole_media_and_processes_it() {
     let mut rt = app_with(&trash);
     let id = record_40_minutes(&mut rt);
     wait_for_proposal(&mut rt, id);
-    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let duration = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
 
     tap(&mut rt, "trim-decline");
 
     assert!(trash.trashed().is_empty());
-    assert_eq!(state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration), duration);
+    assert_eq!(state(&mut rt, |s| s.core.recording(id).expect("the recording").duration), duration);
     assert_eq!(queued(&mut rt, id), Some(Stage::Transcription));
     assert!(!shown(&rt, "trim-proposal"));
 }
 
 #[test]
-fn ignorer_during_the_search_stops_it_and_processes_the_meeting() {
+fn ignorer_during_the_search_stops_it_and_processes_the_recording() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     wait_for_motion(&mut rt);
@@ -156,7 +156,7 @@ fn dragging_the_handle_moves_the_end_that_recadrer_keeps() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     let found = wait_for_proposal(&mut rt, id);
-    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let duration = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
 
     // 100 points to the left along the timeline's area.
     let width = rect(&rt, "tl-area")[2];
@@ -178,7 +178,7 @@ fn dragging_the_handle_moves_the_end_that_recadrer_keeps() {
 
     tap(&mut rt, "trim-accept");
     wait(&mut rt, 1.5);
-    let kept = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let kept = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
     assert!((kept - moved).abs() < 0.01, "kept {kept}, chosen {moved}");
 }
 
@@ -207,7 +207,7 @@ fn the_card_the_handle_and_the_ruler_say_times_as_the_player_does() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     let found = wait_for_proposal(&mut rt, id);
-    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let duration = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
     let Some(TrimState::Proposed { others, closing: None, .. }) = state(&mut rt, |s| s.core.trim(id)) else { panic!("a proposal set by the others") };
 
     let card = texts_in(&rt, "trim-proposal").join(" ");
@@ -215,13 +215,13 @@ fn the_card_the_handle_and_the_ruler_say_times_as_the_player_does() {
     assert!(card.contains(&format!("L'enregistrement dure {}, mais le son du Mac se tait à {}", said(duration), said(others))), "{card}");
     assert!(card.contains(&format!("garde les {} du début", said(found))), "{card}");
     assert_eq!(texts_in(&rt, "trim-label"), [said(found)]);
-    // The ruler of the whole meeting too: « 0:10:00 », not « 0:10 », which could be seconds.
+    // The ruler of the whole recording too: « 0:10:00 », not « 0:10 », which could be seconds.
     let ruler: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/tl-ruler/")).filter_map(|e| e.text).collect();
     assert!(!ruler.is_empty() && ruler.iter().all(|t| is_player_time(t)), "{ruler:?}");
     // And the card while the trim runs: what the trimmed media will play to.
     tap(&mut rt, "trim-accept");
     let running = texts_in(&rt, "trim-running").join(" ");
-    assert!(running.contains(&format!("gardera {} d'enregistrement", said(found))), "{running}");
+    assert!(running.contains(&format!("L'enregistrement durera {} ;", said(found))), "{running}");
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn the_handle_label_at_the_very_end_stays_on_the_timeline() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     wait_for_proposal(&mut rt, id);
-    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let duration = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
     rt.update(move |s, _| s.move_trim_end(id, duration));
     settle(&mut rt);
     let band = rect(&rt, "tl-area");
@@ -280,7 +280,7 @@ fn a_proposal_while_greffier_is_not_in_front_is_notified_and_shown_in_the_menu_b
     let id = record_40_minutes(&mut rt);
     assert!(notifications.posted().is_empty(), "nothing yet during the search");
     let found = wait_for_proposal(&mut rt, id);
-    let folder = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").folder_name.clone());
+    let folder = state(&mut rt, |s| s.core.recording(id).expect("the recording").folder_name.clone());
     let expected = rune_notify::Notification::new(format!("trim:{folder}"), format!("Fin de réunion détectée à {}", said(found)))
         .body("Ouvre Greffier pour recadrer ou tout garder : le traitement attend ta réponse.")
         .info("folder", folder.clone());
@@ -306,7 +306,7 @@ fn with_the_end_at_the_very_end_nothing_is_offered_to_cut() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     wait_for_proposal(&mut rt, id);
-    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let duration = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
     rt.update(move |s, _| s.move_trim_end(id, duration));
     settle(&mut rt);
     assert!(!shown(&rt, "trim-accept"), "« Recadrer » would cut nothing");
@@ -341,7 +341,7 @@ fn after_the_trim_the_player_starts_again_from_a_place_still_in_the_media() {
 }
 
 #[test]
-fn the_sidebar_says_a_meeting_waits_for_its_trim() {
+fn the_sidebar_says_a_recording_waits_for_its_trim() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     wait_for_motion(&mut rt);
@@ -370,8 +370,8 @@ fn cmd_wheel(rt: &mut Runtime<App>, (x, y): (f32, f32), dy: f32) {
 }
 
 /// The timeline's view: its first instant and its length.
-fn view(rt: &mut Runtime<App>, id: MeetingId) -> (f64, f64) {
-    state(rt, |s| s.timeline.range(s.core.meeting(id).expect("the meeting").duration.max(1.0)))
+fn view(rt: &mut Runtime<App>, id: RecordingId) -> (f64, f64) {
+    state(rt, |s| s.timeline.range(s.core.recording(id).expect("the recording").duration.max(1.0)))
 }
 
 #[test]
@@ -379,7 +379,7 @@ fn zoomed_in_the_handle_follows_the_view_and_drags_by_the_instants_it_shows() {
     let mut rt = app_with(&FakeTrash::new());
     let id = record_40_minutes(&mut rt);
     let found = wait_for_proposal(&mut rt, id);
-    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let duration = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
 
     // ⌘ + wheel over the handle zooms the timeline around it: the handle does not take the wheel.
     let (x, _) = on_screen(&rt, "trim-handle");
@@ -456,7 +456,7 @@ fn after_an_import_the_now_or_later_question_waits_for_the_trim_answer() {
     settle(&mut rt);
     wait_for_motion(&mut rt);
     tap(&mut rt, "import-ok");
-    let id = state(&mut rt, |s| s.core.meetings().iter().find(|m| m.title == "réunion oubliée").expect("imported").id);
+    let id = state(&mut rt, |s| s.core.recordings().iter().find(|m| m.title == "réunion oubliée").expect("imported").id);
 
     assert!(shown(&rt, "trim-searching"));
     assert!(!shown(&rt, "import-now"), "the question waits");
@@ -534,13 +534,13 @@ fn after_an_import_with_no_end_found_the_question_comes_on_its_own() {
 }
 
 #[test]
-fn recadrer_on_a_meeting_left_to_process_looks_for_the_end_again() {
+fn recadrer_on_a_recording_left_to_process_looks_for_the_end_again() {
     let trash = FakeTrash::new();
     let mut rt = app_with(&trash);
     without_processing_on_stop(&mut rt);
     let id = record_40_minutes(&mut rt);
     wait_for_proposal(&mut rt, id);
-    // The proposal is set aside (as when the app quits): the meeting waits, whole.
+    // The proposal is set aside (as when the app quits): the recording waits, whole.
     tap(&mut rt, "trim-decline");
     assert_eq!(state(&mut rt, |s| s.core.trim(id)), None);
     assert!(shown(&rt, "process"));
@@ -552,13 +552,13 @@ fn recadrer_on_a_meeting_left_to_process_looks_for_the_end_again() {
     wait(&mut rt, 1.5);
 
     assert_eq!(trash.trashed().len(), 1);
-    assert_eq!(state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration), end);
+    assert_eq!(state(&mut rt, |s| s.core.recording(id).expect("the recording").duration), end);
     assert_eq!(queued(&mut rt, id), None, "processing stays the user's");
     assert!(shown(&rt, "process"));
 }
 
 #[test]
-fn recadrer_is_also_in_the_meeting_s_right_click_menu() {
+fn recadrer_is_also_in_the_recording_s_right_click_menu() {
     let mut rt = app_with(&FakeTrash::new());
     without_processing_on_stop(&mut rt);
     let id = record_40_minutes(&mut rt);
@@ -586,12 +586,12 @@ fn when_no_end_is_found_on_request_the_end_is_placed_by_hand() {
     assert!(!shown(&rt, "trim-accept"), "nothing to trim before the end is placed");
     drag_handle(&mut rt, -200.0);
     let placed = state(&mut rt, |s| s.trim_end(id).expect("an end"));
-    let duration = state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration);
+    let duration = state(&mut rt, |s| s.core.recording(id).expect("the recording").duration);
     assert!(placed < duration - 60.0, "{placed} of {duration}");
 
     tap(&mut rt, "trim-accept");
     wait(&mut rt, 1.5);
-    assert!((state(&mut rt, |s| s.core.meeting(id).expect("the meeting").duration) - placed).abs() < 0.01);
+    assert!((state(&mut rt, |s| s.core.recording(id).expect("the recording").duration) - placed).abs() < 0.01);
     assert_eq!(trash.trashed().len(), 1);
 }
 
@@ -617,14 +617,14 @@ fn the_end_moved_stays_when_the_trim_fails() {
 
 // --- Round 3: two imports, « Écouter la fin », the trim's progress -----------------------------
 
-/// Drops `media` on the window and confirms the import; returns the new meeting.
-fn import_media(rt: &mut Runtime<App>, media: PathBuf) -> MeetingId {
-    let before: Vec<MeetingId> = state(rt, |s| s.core.meetings().iter().map(|m| m.id).collect());
+/// Drops `media` on the window and confirms the import; returns the new recording.
+fn import_media(rt: &mut Runtime<App>, media: PathBuf) -> RecordingId {
+    let before: Vec<RecordingId> = state(rt, |s| s.core.recordings().iter().map(|m| m.id).collect());
     rt.drop_files(vec![media], Some((SIZE.0 / 2.0, SIZE.1 / 2.0)));
     settle(rt);
     wait_for_motion(rt);
     tap(rt, "import-ok");
-    state(rt, |s| s.core.meetings().iter().map(|m| m.id).find(|id| !before.contains(id)).expect("a new meeting"))
+    state(rt, |s| s.core.recordings().iter().map(|m| m.id).find(|id| !before.contains(id)).expect("a new recording"))
 }
 
 #[test]

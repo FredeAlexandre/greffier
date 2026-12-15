@@ -1,31 +1,31 @@
-//! Changing a meeting's title: a click on the title (or « Changer le titre… » in the sidebar
+//! Changing a recording's title: a click on the title (or « Changer le titre… » in the sidebar
 //! menu) opens a window; the core renames the folder and its files.
 
 use rune::{TextEdit, col, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, TextInput};
 
 use crate::ui::{self, muted};
-use crate::{App, Command, El, MeetingId};
+use crate::{App, Command, El, RecordingId};
 
 /// The title window, open.
 pub struct Renaming {
-    pub meeting: MeetingId,
+    pub recording: RecordingId,
     pub edit: TextEdit,
     pub error: Option<String>,
 }
 
 impl App {
-    pub fn start_rename(&mut self, id: MeetingId) {
-        let Some(m) = self.core.meeting(id) else { return };
+    pub fn start_rename(&mut self, id: RecordingId) {
+        let Some(m) = self.core.recording(id) else { return };
         let mut edit = TextEdit::new(m.title.clone());
         edit.focused = true;
-        self.rename = Some(Renaming { meeting: id, edit, error: None });
+        self.rename = Some(Renaming { recording: id, edit, error: None });
         self.menu = None;
     }
 
     pub fn confirm_rename(&mut self) {
         let Some(r) = &self.rename else { return };
-        let c = Command::ChangeTitle { meeting: r.meeting, title: r.edit.text.clone() };
+        let c = Command::ChangeTitle { recording: r.recording, title: r.edit.text.clone() };
         match self.try_command(c) {
             Ok(()) => self.rename = None,
             Err(e) => {
@@ -39,8 +39,8 @@ impl App {
 
 pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(r) = &s.rename else { return };
-    let Some(m) = s.core.meeting(r.meeting) else { return };
-    let input = TextInput::new(&r.edit).width(None).on_edit(|s: &mut App| &mut s.rename.as_mut().expect("title window open").edit).on_submit(|s: &mut App, _| s.confirm_rename()).build(k).key("rename-input").label("Titre de la réunion").w_full();
+    let Some(m) = s.core.recording(r.recording) else { return };
+    let input = TextInput::new(&r.edit).width(None).on_edit(|s: &mut App| &mut s.rename.as_mut().expect("title window open").edit).on_submit(|s: &mut App, _| s.confirm_rename()).build(k).key("rename-input").label("Titre de l'enregistrement").w_full();
     let mut body = col()
         .w_full()
         .px(16.0)

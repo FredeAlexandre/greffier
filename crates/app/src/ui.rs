@@ -99,15 +99,15 @@ pub fn step(e: Stage) -> &'static str {
     }
 }
 
-/// A meeting's remaining time in the queue (its own and that of the meetings ahead), at least one
+/// A recording's remaining time in the queue (its own and that of the recordings ahead), at least one
 /// minute.
-pub fn eta(s: &App, id: greffier_core::MeetingId) -> String {
+pub fn eta(s: &App, id: greffier_core::RecordingId) -> String {
     dur(s.core.time_remaining(id).unwrap_or(0.0).max(60.0))
 }
 
-/// A meeting's status as a short line, with where it stands in the queue: « 2ᵉ dans la
+/// A recording's status as a short line, with where it stands in the queue: « 2ᵉ dans la
 /// file · 15 min », « Transcription 40 % · 7 min », otherwise [`status`] in lowercase.
-pub fn status_line(s: &App, m: &greffier_core::Meeting) -> String {
+pub fn status_line(s: &App, m: &greffier_core::Recording) -> String {
     match &m.status {
         Status::Pending(_) => format!("{}ᵉ dans la file · {}", s.core.rank(m.id).map_or(1, |r| r + 1), eta(s, m.id)),
         Status::Running { stage, progress } => format!("{} {:.0} % · {}", step(*stage), progress * 100.0, eta(s, m.id)),
@@ -115,7 +115,7 @@ pub fn status_line(s: &App, m: &greffier_core::Meeting) -> String {
     }
 }
 
-/// A meeting's status in the UI.
+/// A recording's status in the UI.
 pub fn status(s: &Status) -> String {
     match s {
         Status::Capturing => "Enregistrement en cours".into(),
@@ -124,7 +124,7 @@ pub fn status(s: &Status) -> String {
         Status::Pending(_) => "En attente".into(),
         Status::Running { stage, .. } => step(*stage).into(),
         Status::Failed { stage, .. } => format!("Échec : {}", step(*stage)),
-        Status::Done => "Terminée".into(),
+        Status::Done => "Terminé".into(),
     }
 }
 

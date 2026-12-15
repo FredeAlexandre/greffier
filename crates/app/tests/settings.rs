@@ -1,5 +1,5 @@
 //! The settings page: the recorded sources, processing on stop, the agent's context folders, the
-//! meetings folder (cycle 1 QA, I1, I2) and the opening at login (#48). Not live, nothing is
+//! recordings folder (cycle 1 QA, I1, I2) and the opening at login (#48). Not live, nothing is
 //! remembered on disk.
 
 mod support;
@@ -63,7 +63,7 @@ fn a_context_folder_picked_is_opened_to_the_agent_once_and_removed_with_its_butt
 }
 
 #[test]
-fn the_meetings_folder_cannot_be_changed_during_a_capture() {
+fn the_recordings_folder_cannot_be_changed_during_a_capture() {
     let mut rt = settings_page();
     scroll_to(&mut rt, "settings", "change-folder");
     tap(&mut rt, "change-folder");

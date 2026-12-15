@@ -13,6 +13,6 @@ accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "b39e1b4d32
 [profile.dev.package."*"]
 opt-level = 2
 
-# Audio resampling (one hour of meeting = billions of multiplications).
+# Audio resampling (one hour of audio = billions of multiplications).
 [profile.dev.package.greffier-engines]
 opt-level = 3

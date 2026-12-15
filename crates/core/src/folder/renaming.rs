@@ -1,11 +1,11 @@
-//! Renaming a meeting when its title changes: the folder and each of its files
+//! Renaming a recording when its title changes: the folder and each of its files
 //! (`<name> - <role>`) take the new name, and the internal links of Markdown files that carried
 //! the old name are rewritten.
 
-use super::{MeetingsFolder, folder_name};
+use super::{RecordingsFolder, folder_name};
 use crate::time::DateTime;
 
-impl MeetingsFolder {
+impl RecordingsFolder {
     /// Renames the `old` folder and its files after the new title; returns the new name (the
     /// old one if the title gives the same name). Forbidden characters become dashes, and a name
     /// already taken gets "(2)", "(3)"…
@@ -21,7 +21,7 @@ impl MeetingsFolder {
         }
         let source = self.folder(old);
         if !source.is_dir() {
-            return Err(format!("{} : le dossier de la réunion n'existe plus", source.display()));
+            return Err(format!("{} : le dossier de l'enregistrement n'existe plus", source.display()));
         }
         // The Mac's disk is case-insensitive: "réunion" → "Réunion" is the same folder.
         let available = |name: &str| !self.folder(name).exists() || name.to_lowercase() == old.to_lowercase();

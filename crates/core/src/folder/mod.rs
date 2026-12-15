@@ -1,10 +1,10 @@
-//! The meetings folder (ADR 0001): one subfolder per meeting, named
+//! The recordings folder (ADR 0001): one subfolder per recording, named
 //! `YYYY-MM-DD HHhMM - Title`, whose files each repeat that name followed by their role.
 //!
 //! This module names the folders and files, and reads everything that exists, including
-//! incomplete meetings (a media alone, a media and its transcription…).
+//! incomplete recordings (a media alone, a media and its transcription…).
 //! File fingerprints (`watch`) tell what changed outside the app; `renaming` follows the
-//! title. A deleted meeting goes whole to the Mac's trash (`Trash` adapter, see
+//! title. A deleted recording goes whole to the Mac's trash (`Trash` adapter, see
 //! `Greffier::delete`).
 
 pub mod sheet;
@@ -26,13 +26,13 @@ pub fn has_picture(path: &Path) -> bool {
 
 use std::path::{Path, PathBuf};
 
-use crate::meeting::{Stage, MeetingId, Meeting, Status};
+use crate::recording::{Stage, RecordingId, Recording, Status};
 use sheet::Sheet;
 use transcription::StructuredTranscription;
 pub use import::{FileKind, Import, ImportError, MEDIA_EXTENSIONS};
 use crate::time::DateTime;
 
-/// The role of a file in a meeting's folder.
+/// The role of a file in a recording's folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Role {
     Sheet,
@@ -86,41 +86,41 @@ pub fn read_folder_name(name: &str) -> Option<(DateTime, String)> {
 }
 
 #[derive(Clone, Debug)]
-pub struct MeetingsFolder {
+pub struct RecordingsFolder {
     root: PathBuf,
 }
 
-impl MeetingsFolder {
-    pub fn new(root: impl Into<PathBuf>) -> MeetingsFolder {
-        MeetingsFolder { root: root.into() }
+impl RecordingsFolder {
+    pub fn new(root: impl Into<PathBuf>) -> RecordingsFolder {
+        RecordingsFolder { root: root.into() }
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// A meeting's folder.
+    /// A recording's folder.
     pub fn folder(&self, name: &str) -> PathBuf {
         self.root.join(name)
     }
 
-    /// A meeting's file: `<name>/<name> - <role>`.
+    /// A recording's file: `<name>/<name> - <role>`.
     pub fn file(&self, name: &str, role: Role) -> PathBuf {
         self.folder(name).join(format!("{name} - {}", role.suffix()))
     }
 
-    /// Creates a meeting's folder if it does not exist.
+    /// Creates a recording's folder if it does not exist.
     pub fn create(&self, name: &str) -> Result<(), String> {
         let d = self.folder(name);
         std::fs::create_dir_all(&d).map_err(|e| format!("{} : {e}", d.display()))
     }
 
-    /// A meeting's summary, as it is on disk.
+    /// A recording's summary, as it is on disk.
     pub fn read_summary(&self, name: &str) -> Result<String, String> {
         std::fs::read_to_string(self.file(name, Role::Summary)).map_err(|e| e.to_string())
     }
 
-    /// The names of the meeting folders, most recent first. Anything that does not follow the
+    /// The names of the recording folders, most recent first. Anything that does not follow the
     /// naming rule is ignored.
     pub fn names(&self) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(&self.root) else { return vec![] };
@@ -134,12 +134,12 @@ impl MeetingsFolder {
         names.into_iter().map(|(_, name)| name).collect()
     }
 
-    /// The files present in a meeting's folder.
+    /// The files present in a recording's folder.
     pub fn present_roles(&self, name: &str) -> Vec<Role> {
         Role::ALL.into_iter().filter(|r| if *r == Role::Media { self.media(name).is_some() } else { self.file(name, *r).is_file() }).collect()
     }
 
-    /// A meeting's media as it is on disk: `… - enregistrement.mp4`, or another imported
+    /// A recording's media as it is on disk: `… - enregistrement.mp4`, or another imported
     /// media file that keeps its extension (`… - enregistrement.m4a`).
     pub fn media(&self, name: &str) -> Option<PathBuf> {
         let mp4 = self.file(name, Role::Media);
@@ -154,13 +154,13 @@ impl MeetingsFolder {
         self.folder(name).join(format!("{name} - enregistrement.{extension}"))
     }
 
-    /// All the meetings in the folder, most recent first, numbered from `first_id`.
-    pub fn read_all(&self, first_id: MeetingId) -> Vec<Meeting> {
+    /// All the recordings in the folder, most recent first, numbered from `first_id`.
+    pub fn read_all(&self, first_id: RecordingId) -> Vec<Recording> {
         self.names().iter().zip(first_id..).filter_map(|(name, id)| self.read(name, id)).collect()
     }
 
-    /// A folder's meeting, with what it contains. An unreadable file counts as absent: the
-    /// meeting shows with the rest.
+    /// A folder's recording, with what it contains. An unreadable file counts as absent: the
+    /// recording shows with the rest.
     ///
     /// - Without a sheet: start and title come from the folder name; done if there is a
     ///   summary, to process otherwise.
@@ -169,11 +169,11 @@ impl MeetingsFolder {
     /// - A capture in progress in the sheet is read back as interrupted (the app stopped).
     /// - The duration: the sheet's, otherwise the media's, otherwise the end of the last
     ///   utterance.
-    pub fn read(&self, name: &str, id: MeetingId) -> Option<Meeting> {
+    pub fn read(&self, name: &str, id: RecordingId) -> Option<Recording> {
         let (start, title) = read_folder_name(name)?;
         let files = self.present_roles(name);
         let read = |role: Role| if files.contains(&role) { std::fs::read_to_string(self.file(name, role)).ok() } else { None };
-        let mut r = Meeting::new(id, name.to_string(), start, 0.0);
+        let mut r = Recording::new(id, name.to_string(), start, 0.0);
         r.title = title;
         let mut done = None;
         if let Some(t) = read(Role::StructuredTranscription).and_then(|j| StructuredTranscription::read(&j).ok()) {
@@ -212,26 +212,26 @@ impl MeetingsFolder {
     /// Writes the sheet and, if there is a transcription, the structured and readable
     /// transcriptions. The summary (written by the agent) and the media is not included.
     /// Each file is written alongside then renamed, so a reader never sees it half-written.
-    pub fn write(&self, r: &Meeting) -> Result<(), String> {
+    pub fn write(&self, r: &Recording) -> Result<(), String> {
         self.write_files(r).map(|_| ())
     }
 
-    /// Like [`MeetingsFolder::write`], and returns the roles of the files written.
-    pub fn write_files(&self, r: &Meeting) -> Result<Vec<Role>, String> {
+    /// Like [`RecordingsFolder::write`], and returns the roles of the files written.
+    pub fn write_files(&self, r: &Recording) -> Result<Vec<Role>, String> {
         let name = &r.folder_name;
         let folder = self.folder(name);
         std::fs::create_dir_all(&folder).map_err(|e| format!("{} : {e}", folder.display()))?;
         let media = self.media(name).map_or_else(|| Role::Media.suffix().to_string(), |f| format!("enregistrement.{}", import::extension(&f)));
-        write_atomically(&self.file(name, Role::Sheet), &Sheet::from_meeting(r).markdown(name, &media))?;
+        write_atomically(&self.file(name, Role::Sheet), &Sheet::from_recording(r).markdown(name, &media))?;
         if r.completed_stage.is_some() || !r.utterances.is_empty() {
-            write_atomically(&self.file(name, Role::StructuredTranscription), &StructuredTranscription::from_meeting(r).json())?;
+            write_atomically(&self.file(name, Role::StructuredTranscription), &StructuredTranscription::from_recording(r).json())?;
             write_atomically(&self.file(name, Role::ReadableTranscription), &transcription::readable_transcription(r))?;
             return Ok(vec![Role::Sheet, Role::StructuredTranscription, Role::ReadableTranscription]);
         }
         Ok(vec![Role::Sheet])
     }
 
-    /// A free folder name for a new meeting ("(2)", "(3)"… if needed).
+    /// A free folder name for a new recording ("(2)", "(3)"… if needed).
     pub fn available_name(&self, start: DateTime, title: &str) -> String {
         let base = folder_name(start, title);
         let mut name = base.clone();

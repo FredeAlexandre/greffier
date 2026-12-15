@@ -1,9 +1,9 @@
-//! Importing a past meeting (glossary: Import): a media (video or audio only), with or
+//! Importing a past recording (glossary: Import): a media (video or audio only), with or
 //! without its transcription, with or without its summary.
 //!
 //! [`Import`] says which files to take, with the date and title chosen in the import window;
 //! `Greffier::propose_import` prepares it from the dropped files. The core then copies the
-//! files into a new meeting folder: the originals are never touched. A media file of the MP4
+//! files into a new recording folder: the originals are never touched. A media file of the MP4
 //! family (`.mov`, `.m4a`, `.m4v`) becomes `… - enregistrement.mp4` there without re-encoding
 //! ([`Mp4Muxer`]); if it cannot, or for other media (`.wav`, `.mp3`…), it keeps its
 //! extension, and its duration comes from AVFoundation ([`Mp4Muxer::duration`]). A copied video that starts after a gap gets its first frame from 0
@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::transcription::{self, StoredUtterance, StructuredTranscription};
-use super::{MeetingsFolder, Role, mp4};
+use super::{RecordingsFolder, Role, mp4};
 use crate::adapters::Mp4Muxer;
-use crate::meeting::{Stage, MeetingId, Speaker, Meeting, Status};
+use crate::recording::{Stage, RecordingId, Speaker, Recording, Status};
 use crate::time::DateTime;
 
 /// What is imported, as confirmed in the import window.
@@ -85,14 +85,14 @@ impl ImportError {
             ImportError::NoUtterance(p) => format!("{}: no utterance read.", p.display()),
             ImportError::UnknownKind(name) => format!("\"{name}\": Greffier imports a medium (video or audio), a transcription (.vtt, .srt, .json) and a summary (.md)."),
             ImportError::Several(kind) => format!(
-                "Only one {} file per meeting.",
+                "Only one {} file per recording.",
                 match kind {
                     FileKind::Media => "media",
                     FileKind::Transcription => "transcription",
                     FileKind::Summary => "summary",
                 }
             ),
-            ImportError::NoMedia => "A medium (video or audio) is needed to import a meeting.".into(),
+            ImportError::NoMedia => "A medium (video or audio) is needed to import a recording.".into(),
         }
     }
 }
@@ -110,14 +110,14 @@ impl std::fmt::Display for ImportError {
             ImportError::UnknownKind(name) => write!(f, "« {name} » : Greffier importe un média (vidéo ou audio), une transcription (.vtt, .srt, .json) et un bilan (.md)."),
             ImportError::Several(kind) => write!(
                 f,
-                "Un seul fichier de {} par réunion.",
+                "Un seul fichier de {} par enregistrement.",
                 match kind {
                     FileKind::Media => "média",
                     FileKind::Transcription => "transcription",
                     FileKind::Summary => "bilan",
                 }
             ),
-            ImportError::NoMedia => f.write_str("Il faut un média (vidéo ou audio) pour importer une réunion."),
+            ImportError::NoMedia => f.write_str("Il faut un média (vidéo ou audio) pour importer un enregistrement."),
         }
     }
 }
@@ -143,11 +143,11 @@ pub(crate) const VIDEO_EXTENSIONS: [&str; 6] = ["mp4", "m4v", "mov", "qt", "3gp"
 /// The extensions of the media AVFoundation reads, video or audio only.
 pub const MEDIA_EXTENSIONS: [&str; 17] = ["mp4", "m4v", "mov", "qt", "3gp", "3g2", "m4a", "m4b", "mp3", "wav", "aif", "aiff", "aifc", "caf", "aac", "flac", "amr"];
 
-impl MeetingsFolder {
-    /// Copies the import's files into a new meeting folder and returns the meeting, not yet
-    /// written: the sheet and transcriptions come next with [`MeetingsFolder::write`].
-    /// On error, nothing is left in the meetings folder.
-    pub fn import(&self, import: &Import, id: MeetingId, mp4_muxing: &dyn Mp4Muxer) -> Result<Meeting, ImportError> {
+impl RecordingsFolder {
+    /// Copies the import's files into a new recording folder and returns the recording, not yet
+    /// written: the sheet and transcriptions come next with [`RecordingsFolder::write`].
+    /// On error, nothing is left in the recordings folder.
+    pub fn import(&self, import: &Import, id: RecordingId, mp4_muxing: &dyn Mp4Muxer) -> Result<Recording, ImportError> {
         let read = |p: &Path| std::fs::read_to_string(p).map_err(io(p));
         if !MEDIA_EXTENSIONS.contains(&extension(&import.media).as_str()) {
             return Err(ImportError::NotMedia(import.media.clone()));
@@ -164,7 +164,7 @@ impl MeetingsFolder {
         std::fs::create_dir_all(&folder).map_err(io(&folder))?;
         let copy_to = |from: &Path, to: PathBuf| std::fs::copy(from, &to).map(|_| ()).map_err(io(from));
         let result = (|| {
-            let mut r = Meeting::new(id, name.clone(), import.start, 0.0);
+            let mut r = Recording::new(id, name.clone(), import.start, 0.0);
             r.title = title.to_string();
             r.status = Status::ToProcess;
             if let Some(t) = &import.transcription {
@@ -176,7 +176,7 @@ impl MeetingsFolder {
                 copy_to(b, self.file(&name, Role::Summary))?;
                 r.brief = crate::summary::brief(&md);
                 r.set_summary(md);
-                // With its transcription, the meeting is complete; without it, processing redoes everything.
+                // With its transcription, the recording is complete; without it, processing redoes everything.
                 if r.completed_stage.is_some() {
                     r.completed_stage = Some(Stage::Summary);
                     r.status = Status::Done;
@@ -185,7 +185,7 @@ impl MeetingsFolder {
             self.copy_media(&import.media, &name, mp4_muxing)?;
             if let Some(f) = self.media(&name) {
                 // A video that starts after a gap would not play. Should the repair fail, the
-                // meeting is still worth importing: the player tries again (`media_to_play`).
+                // recording is still worth importing: the player tries again (`media_to_play`).
                 let _ = mp4::fill_leading_video_gap(&f);
             }
             // An MP4 states its duration in its boxes; another medium (`.wav`, `.mp3`…) is
@@ -202,7 +202,7 @@ impl MeetingsFolder {
     }
 }
 
-impl MeetingsFolder {
+impl RecordingsFolder {
     /// Copies the media as `… - enregistrement.mp4`: as is for an `.mp4`, muxed to MP4 for the
     /// MP4 family; otherwise (or if muxing to MP4 fails), copied with its extension.
     fn copy_media(&self, media: &Path, name: &str, mp4_muxing: &dyn Mp4Muxer) -> Result<(), ImportError> {
@@ -235,10 +235,10 @@ struct Line {
     text: String,
 }
 
-/// Reads the imported transcription into the meeting: Greffier's structured file, WebVTT or SRT.
+/// Reads the imported transcription into the recording: Greffier's structured file, WebVTT or SRT.
 /// It is treated as not reviewed. Named speakers ("Alexandre") become SPEAKER_00, SPEAKER_01…
 /// in the order they speak, with their name; without speakers, everything goes to SPEAKER_00.
-fn apply_transcription(path: &Path, r: &mut Meeting) -> Result<(), ImportError> {
+fn apply_transcription(path: &Path, r: &mut Recording) -> Result<(), ImportError> {
     let text = std::fs::read_to_string(path).map_err(io(path))?;
     let (transcription, names) = match extension(path).as_str() {
         "json" => {
@@ -440,9 +440,9 @@ pub(crate) fn propose(paths: &[PathBuf], to_local_time: impl Fn(SystemTime) -> D
     Ok(Import { media, transcription, summary, start, title, find_end: true })
 }
 
-/// A title from a media file's name, without what a meetings folder adds to it: the leading
+/// A title from a media file's name, without what a recordings folder adds to it: the leading
 /// `YYYY-MM-DD HHhMM - ` and the trailing role (`- enregistrement`, `- transcription`…), so a
-/// file from another meetings folder does not give its date twice. « Réunion » if nothing is left.
+/// file from another recordings folder does not give its date twice. « Réunion » if nothing is left.
 fn title_from_file_name(stem: &str) -> String {
     let stem = stem.trim();
     let mut title = match super::read_folder_name(stem) {

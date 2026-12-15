@@ -10,11 +10,11 @@ use rune::Label;
 use support::*;
 
 #[test]
-fn reglages_in_the_application_menu_opens_the_settings_page_from_a_meeting() {
+fn reglages_in_the_application_menu_opens_the_settings_page_from_a_recording() {
     let mut rt = app_on(demo_core());
-    let id = state(&mut rt, |s| s.core.meetings().iter().find(|m| m.status == Status::Done).expect("a processed meeting").id);
+    let id = state(&mut rt, |s| s.core.recordings().iter().find(|m| m.status == Status::Done).expect("a processed recording").id);
     tap(&mut rt, &format!("m{id}"));
-    assert!(state(&mut rt, |s| s.page == Page::Meeting(id)));
+    assert!(state(&mut rt, |s| s.page == Page::Recording(id)));
 
     rt.update(|s, _| s.choose_in_app_menu(AppChoice::Settings));
     settle(&mut rt);
