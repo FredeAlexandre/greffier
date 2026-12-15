@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use bench::Bench;
 use greffier_core::folder::{Import, has_picture, mp4_duration, mp4_leading_video_gap};
-use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Role, Status};
+use greffier_core::{Command, DateTime, Stage, Event, Kind, RecordingId, Role, Status};
 
 /// The fixtures' video (12 s).
 fn video() -> PathBuf {
@@ -98,7 +98,7 @@ fn run_import(bench: &mut Bench, import: Import) -> RecordingId {
 }
 
 fn import(media: PathBuf) -> Import {
-    Import { media, transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point client".into(), find_end: true }
+    Import { media, transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point client".into(), kind: Kind::Meeting, find_end: true }
 }
 
 #[test]
@@ -408,7 +408,7 @@ fn dropped_files_give_the_media_transcription_summary_date_and_title() {
     let summary = outside.write("notes.md", "---\ntype: bilan\n---\n\n# Bilan — Point client Axe\n\n## En bref\n\nRien.\n");
 
     let import = bench.greffier.propose_import(&[vtt.clone(), summary.clone(), media.clone()]).unwrap();
-    assert_eq!(import, Import { media: media, transcription: Some(vtt), summary: Some(summary), start: DateTime::new(2026, 10, 2, 7, 30), title: "Point client Axe".into(), find_end: true });
+    assert_eq!(import, Import { media: media, transcription: Some(vtt), summary: Some(summary), start: DateTime::new(2026, 10, 2, 7, 30), title: "Point client Axe".into(), kind: Kind::Meeting, find_end: true });
     assert_eq!(bench.greffier.folder().names(), Vec::<String>::new(), "proposing writes nothing");
 }
 

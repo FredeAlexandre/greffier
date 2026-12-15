@@ -17,7 +17,7 @@ use greffier_core::demo;
 use greffier_core::fake::FakeTrash;
 use greffier_core::folder::Import;
 use greffier_core::trim::TrimState;
-use greffier_core::{Command as CoreCommand, DateTime, Event, Greffier, RecordingId};
+use greffier_core::{Command as CoreCommand, DateTime, Event, Greffier, Kind, RecordingId};
 use greffier_engines::MacAudioLevels;
 use serde_json::Value;
 
@@ -48,7 +48,7 @@ fn a_capture_left_running_is_trimmed_at_the_end_of_the_call_without_re_encoding(
         ..demo::adapters()
     };
     let mut core = Greffier::open(&folder, adapters);
-    let import = Import { media: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion oubliée".into(), find_end: true };
+    let import = Import { media: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion oubliée".into(), kind: Kind::Meeting, find_end: true };
     let id = core
         .execute(CoreCommand::Import(import))
         .expect("import")
@@ -136,7 +136,7 @@ fn a_trim_cut_short_by_a_quit_leaves_the_original_and_nothing_else() {
     std::fs::create_dir_all(&folder).expect("recordings folder");
     let adapters = || Adapters { audio_levels: Box::new(MacAudioLevels), trimmer: Box::new(MacTrimmer), mp4_muxing: Box::new(MacMp4Muxer), trash: Box::new(FakeTrash::new()), ..demo::adapters() };
     let mut core = Greffier::open(&folder, adapters());
-    let import = Import { media: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion".into(), find_end: true };
+    let import = Import { media: media.clone(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Réunion".into(), kind: Kind::Meeting, find_end: true };
     let id = core.execute(CoreCommand::Import(import)).expect("import").into_iter().find_map(|e| if let Event::RecordingImported(id) = e { Some(id) } else { None }).expect("imported");
     let copy = core.media_file(id).expect("media");
     let original = std::fs::read(&copy).expect("media");

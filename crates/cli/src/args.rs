@@ -2,7 +2,9 @@
 //! positional arguments in any order, `--name value` or `--name=value`; after `--`, only
 //! positional arguments (a text that starts with `-`).
 
-use crate::Failure;
+use greffier_core::Kind;
+
+use crate::{Failure, text};
 
 /// A command's arguments once parsed.
 pub(crate) struct Args {
@@ -57,6 +59,13 @@ impl Args {
     /// All the option's values, in order.
     pub fn values(&self, name: &str) -> Vec<&str> {
         self.values.iter().filter(|(n, _)| *n == name).map(|(_, v)| v.as_str()).collect()
+    }
+
+    /// `--kind meeting|session`, if given.
+    pub fn kind(&self) -> Result<Option<Kind>, Failure> {
+        self.value("--kind")
+            .map(|v| Kind::ALL.into_iter().find(|k| text::kind_name(*k) == v).ok_or_else(|| Failure::Usage(format!("unknown kind: \"{v}\" (meeting or session)"))))
+            .transpose()
     }
 
     pub fn help(&self) -> bool {

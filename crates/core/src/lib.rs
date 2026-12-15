@@ -763,7 +763,7 @@ impl Greffier {
             }
         }
         let start = self.adapters.clock.now();
-        let name = self.folder.available_name(start, "Réunion");
+        let name = self.folder.available_name(start, Kind::Meeting.french());
         self.folder.create(&name).map_err(|detail| Reason::Failed { what: Operation::CreateRecordingFolder, detail })?;
         let request = CaptureRequest { file: self.folder.file(&name, Role::Media), sources };
         self.adapters.capture.start(request).map_err(|detail| Reason::Failed { what: Operation::StartCapture, detail })?;

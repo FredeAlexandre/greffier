@@ -182,27 +182,33 @@ fn a_process_on_another_recordings_folder_is_refused() {
     assert!(other.0.join(RELEASE).exists() && s.folder.0.join(RELEASE).exists(), "nothing renamed");
 }
 
-/// The Greffier installed before the protocol said `recording` (version 4), as it greets: its
-/// answer is still read, so that the refusal says what to do, and it is asked nothing else.
+/// A Greffier installed before this protocol, as it greets: version 4 said `meeting`, version 5
+/// would import a session as a meeting without a word. Their greeting is still read, so that the
+/// refusal says what to do, and they are asked nothing else.
 #[test]
-fn a_process_speaking_protocol_4_is_refused() {
+fn a_process_speaking_an_older_protocol_is_refused() {
     use std::io::{BufRead, BufReader, Write};
-    let f = fixtures();
-    let app = Temp::new();
-    let listener = std::os::unix::net::UnixListener::bind(greffier_cli::server::socket_path(&app.0)).expect("socket");
-    let folder = f.0.canonicalize().unwrap();
-    let old = std::thread::spawn(move || {
-        let (stream, _) = listener.accept().expect("a connection");
-        let mut writer = stream.try_clone().unwrap();
-        let mut lines = BufReader::new(stream).lines();
-        let hello = lines.next().expect("a request").unwrap();
-        writeln!(writer, r#"{{"hello":{{"version":4,"pid":4242,"meetings_folder":{:?},"background":true}}}}"#, folder.display().to_string()).unwrap();
-        (hello, lines.next().map(Result::unwrap))
-    });
-    let o = failed(&on(&f.0, &app.0), &["rename", "2026-11-20", "Autre"], 3);
-    assert_eq!(o.err, "greffier: Greffier (pid 4242) speaks another version of the protocol (4, the command expects 5): update it (cargo xtask install-app) or quit it.\n");
-    assert_eq!(old.join().unwrap(), ("\"hello\"".to_string(), None), "nothing asked beyond the greeting");
-    assert!(f.0.join(RELEASE).exists(), "nothing renamed");
+    let (_outside, file) = media();
+    for (version, folder_key) in [(4, "meetings_folder"), (5, "recordings_folder")] {
+        let f = fixtures();
+        let app = Temp::new();
+        let listener = std::os::unix::net::UnixListener::bind(greffier_cli::server::socket_path(&app.0)).expect("socket");
+        let folder = f.0.canonicalize().unwrap();
+        let old = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("a connection");
+            let mut writer = stream.try_clone().unwrap();
+            let mut lines = BufReader::new(stream).lines();
+            let hello = lines.next().expect("a request").unwrap();
+            writeln!(writer, r#"{{"hello":{{"version":{version},"pid":4242,"{folder_key}":{:?},"background":true}}}}"#, folder.display().to_string()).unwrap();
+            (hello, lines.next().map(Result::unwrap))
+        });
+        let o = failed(&on(&f.0, &app.0), &["import", file.to_str().unwrap(), "--kind", "session"], 3);
+        assert_eq!(
+            o.err,
+            format!("greffier: Greffier (pid 4242) speaks another version of the protocol ({version}, the command expects 6): update it (cargo xtask install-app) or quit it.\n")
+        );
+        assert_eq!(old.join().unwrap(), ("\"hello\"".to_string(), None), "nothing asked beyond the greeting");
+    }
 }
 
 #[test]
@@ -472,4 +478,42 @@ fn pin_and_unpin_take_one_recording() {
     let cx = on(&f.0, &Temp::new().0);
     assert_eq!(failed(&cx, &["pin"], 2).err, "greffier: missing the recording (see greffier help)\n");
     assert_eq!(failed(&cx, &["unpin", "2026-11-20", "2026-11-19"], 2).err, "greffier: extra argument: \"2026-11-19\" (see greffier help)\n");
+}
+
+#[test]
+fn import_takes_the_kind_and_every_reading_command_gives_it() {
+    let s = serve(fixtures(), adapters, 60.0);
+    let cx = cx(&s);
+    let (_outside, file) = media();
+    let file = file.to_str().unwrap();
+    let json = |args: &[&str]| -> serde_json::Value { serde_json::from_str(&ok(&cx, args)).unwrap() };
+    let sheet = |id: &str| json(&["show", id, "--sheet", "--json"])["sheet"].as_str().unwrap().to_string();
+
+    // One file, so one minute: the identifiers (`…`, `…-2`) follow the titles' order.
+    let meeting = ok(&cx, &["import", file, "--no-process", "--title", "Appel client"]).trim().to_string();
+    let session = ok(&cx, &["import", file, "--no-process", "--title", "Essai", "--kind", "session"]).trim().to_string();
+    assert!(sheet(&meeting).contains("\nnature: reunion\n"), "a meeting by default");
+    assert!(sheet(&session).contains("\nnature: session\n"), "{}", sheet(&session));
+    for (id, kind) in [(&meeting, "meeting"), (&session, "session")] {
+        assert_eq!(json(&["show", id, "--json"])["kind"], kind);
+        assert_eq!(json(&["status", id, "--json"])["kind"], kind);
+    }
+    assert_eq!(json(&["list", "--kind", "session", "--json"])[0]["identifier"], session.as_str());
+
+    // Written again by the commands that change it, and by the processing.
+    ok(&cx, &["rename", &session, "Essai du tableau"]);
+    ok(&cx, &["pin", &session]);
+    let waited = run_in(&cx, &["process", &session, "--wait", "--timeout", "30", "--json"]);
+    assert_eq!(waited.code, 0, "{}", waited.err);
+    let end: serde_json::Value = serde_json::from_str(&waited.out).unwrap();
+    assert_eq!((end["status"].as_str(), end["kind"].as_str()), (Some("done"), Some("session")));
+    assert!(sheet(&session).contains("\nnature: session\n"), "{}", sheet(&session));
+}
+
+#[test]
+fn import_refuses_an_unknown_kind_before_reaching_greffier() {
+    let f = fixtures();
+    let (_outside, file) = media();
+    let o = failed(&on(&f.0, &Temp::new().0), &["import", file.to_str().unwrap(), "--kind", "demo"], 2);
+    assert_eq!(o.err, "greffier: unknown kind: \"demo\" (meeting or session) (see greffier help)\n");
 }

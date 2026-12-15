@@ -47,12 +47,14 @@ pub fn page(s: &App, m: &Recording, k: &Kit, cx: &mut Cx<App>, layer: &mut Vec<E
     col().key("recording").w_full().h_full().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(inner)
 }
 
-/// The displayed title: the summary's, otherwise « Réunion du sam. 21/11 · 14h02 ».
+/// The displayed title: the one given by the user or the summary, otherwise « Réunion du
+/// sam. 21/11 · 14h02 », or « Session du … ».
 pub fn display_title(m: &Recording, with_time: bool) -> String {
-    match m.title.as_str() {
-        "Réunion" | "" if with_time => format!("Réunion du {} · {}", m.start.short_day(), m.start.short_time()),
-        "Réunion" | "" => format!("Réunion du {}", m.start.short_day()),
-        t => t.to_string(),
+    let kind = m.kind.french();
+    match m.is_untitled() {
+        true if with_time => format!("{kind} du {} · {}", m.start.short_day(), m.start.short_time()),
+        true => format!("{kind} du {}", m.start.short_day()),
+        false => m.title.clone(),
     }
 }
 
@@ -548,4 +550,22 @@ fn pending(s: &App, m: &Recording, k: &Kit) -> El {
         .child(row().gap(10.0).center_y().child(heading(k, if matches!(m.status, Status::Failed { .. }) { "Traitement en échec" } else { "Traitement en cours" })).child(el().grow(1.0)).child(button))
         .child(muted(k, status))
         .child(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use greffier_core::Kind;
+
+    #[test]
+    fn a_recording_nobody_named_is_shown_under_its_kind() {
+        let mut m = greffier_core::demo::recordings().remove(0);
+        let day = m.start.short_day();
+        m.title = Kind::Meeting.french().into();
+        assert_eq!(display_title(&m, false), format!("Réunion du {day}"));
+        m.kind = Kind::Session;
+        assert_eq!(display_title(&m, true), format!("Session du {day} · {}", m.start.short_time()));
+        m.title = "Essai".into();
+        assert_eq!(display_title(&m, false), "Essai");
+    }
 }

@@ -8,6 +8,29 @@ use crate::time::DateTime;
 /// A recording's id in the core, stable while the app runs.
 pub type RecordingId = u32;
 
+/// What a recording is, by the voices it holds (ADR 0008). Processing does not look at it yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// The user talks with other people.
+    #[default]
+    Meeting,
+    /// The user is alone and comments what they do or think.
+    Session,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 2] = [Kind::Meeting, Kind::Session];
+
+    /// The kind's French name, which is also the title of a recording of this kind that nobody
+    /// named yet, in its sheet and its folder's name.
+    pub fn french(self) -> &'static str {
+        match self {
+            Kind::Meeting => "Réunion",
+            Kind::Session => "Session",
+        }
+    }
+}
+
 /// A link in the processing chain, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Stage {
@@ -253,6 +276,12 @@ pub struct Recording {
     pub id: RecordingId,
     /// The name of the recording's folder in the recordings folder.
     pub folder_name: String,
+    /// The sheet's `nature`; absent, or without a sheet, a meeting.
+    pub kind: Kind,
+    /// What the sheet's `nature` says when it names no kind (a misspelling): the recording then
+    /// counts as a meeting, and each write of the sheet puts this back for the user to correct.
+    /// Whoever changes `kind` clears it.
+    pub unread_kind: Option<String>,
     pub start: DateTime,
     pub duration: f64,
     pub title: String,
@@ -298,9 +327,11 @@ impl Recording {
         Recording {
             id,
             folder_name,
+            kind: Kind::default(),
+            unread_kind: None,
             start,
             duration,
-            title: "Réunion".into(),
+            title: Kind::default().french().into(),
             status: Status::ToProcess,
             completed_stage: None,
             speaker_count: None,
@@ -325,6 +356,13 @@ impl Recording {
             files: vec![],
             old_files: vec![],
         }
+    }
+
+    /// Whether nobody named it, neither the user nor the summary: its title is its kind's default,
+    /// or « Réunion », which a recording bears when its kind is changed in the sheet alone.
+    pub fn is_untitled(&self) -> bool {
+        let title = self.title.trim();
+        title.is_empty() || title == self.kind.french() || title == Kind::Meeting.french()
     }
 
     /// Replaces the summary and derives the topics and decisions from it.

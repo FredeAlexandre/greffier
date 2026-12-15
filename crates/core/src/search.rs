@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::summary::first_timestamp;
 use crate::folder::watch::Fingerprints;
-use crate::recording::{RecordingId, Recording};
+use crate::recording::{Kind, Recording, RecordingId};
 use crate::{DateTime, Greffier};
 
 /// Where the word was found.
@@ -62,6 +62,8 @@ pub struct SearchQuery {
     /// is ignored).
     pub since: Option<DateTime>,
     pub until: Option<DateTime>,
+    /// Only the recordings of this kind.
+    pub kind: Option<Kind>,
     /// Only the utterances of the speakers whose displayed name contains this.
     pub speaker: Option<String>,
     /// Where to search; empty: everywhere.
@@ -78,7 +80,7 @@ pub struct SearchQuery {
 
 impl Default for SearchQuery {
     fn default() -> SearchQuery {
-        SearchQuery { text: String::new(), since: None, until: None, speaker: None, locations: Vec::new(), summary_lines: 5, utterances: 5, results: 30, context: 0, width: 200 }
+        SearchQuery { text: String::new(), since: None, until: None, kind: None, speaker: None, locations: Vec::new(), summary_lines: 5, utterances: 5, results: 30, context: 0, width: 200 }
     }
 }
 
@@ -203,7 +205,7 @@ struct IndexEntry {
 
 impl IndexEntry {
     fn from(r: &Recording, fingerprints: Fingerprints) -> IndexEntry {
-        let title = (!r.title.trim().is_empty() && r.title != "Réunion").then(|| Line::new(r.title.clone(), None, None));
+        let title = (!r.is_untitled()).then(|| Line::new(r.title.clone(), None, None));
         let transcription = r
             .utterances
             .iter()
@@ -265,7 +267,7 @@ fn summary_lines(md: &str) -> Vec<Line> {
 
 /// Lowercase, without accents, straight apostrophe: one character for one character, to find
 /// the passage again in the original text.
-fn fold_text(s: &str) -> String {
+pub(crate) fn fold_text(s: &str) -> String {
     s.chars().map(fold_char).collect()
 }
 
@@ -427,6 +429,9 @@ impl Greffier {
         let searched = |l: Location| (query.locations.is_empty() || query.locations.contains(&l)) && (speaker.is_none() || l == Location::Transcription);
         for r in &self.recordings {
             if query.since.is_some_and(|d| day(r.start) < day(d)) || query.until.is_some_and(|d| day(r.start) > day(d)) {
+                continue;
+            }
+            if query.kind.is_some_and(|k| k != r.kind) {
                 continue;
             }
             let Some(e) = self.index.entries.get(&r.folder_name) else { continue };

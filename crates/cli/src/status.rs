@@ -3,7 +3,7 @@
 //! process's live data (rank in the queue, progress, time remaining), when a [`crate::LiveSource`]
 //! gives it, takes over the same output.
 
-use greffier_core::Status;
+use greffier_core::{Kind, Status};
 use serde::Serialize;
 
 use crate::reading::{Entry, RecordingJson, Reading};
@@ -76,7 +76,8 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
             return Ok(crate::json(&StatusJson::new(&e, &reading)));
         }
         let m = &e.recording;
-        let mut s = format!("{} · {}\nStatus: {}\n", e.identifier, m.title, text::status(m, e.live.as_ref()));
+        let kind = if m.kind == Kind::Session { "Kind: session\n" } else { "" };
+        let mut s = format!("{} · {}\n{kind}Status: {}\n", e.identifier, m.title, text::status(m, e.live.as_ref()));
         s += &format!("Completed stage: {}\n", m.completed_stage.map_or("none", text::stage));
         if let Status::Failed { message, .. } = &m.status {
             s += &format!("Error: {message}\n");
@@ -99,7 +100,7 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
                 Status::Failed { message, .. } => format!(" · {message}"),
                 _ => String::new(),
             };
-            format!("{} · {} · {}{error}\n", e.identifier, text::status(m, e.live.as_ref()), m.title)
+            format!("{} · {} · {}{}{error}\n", e.identifier, text::status(m, e.live.as_ref()), text::kind_mark(m.kind), m.title)
         })
         .collect())
 }

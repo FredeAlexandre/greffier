@@ -136,13 +136,14 @@ fn dispatch(cx: &Context, args: &[String], out: &mut dyn Write, err: &mut dyn Wr
 pub(crate) const HELP: &str = "\
 greffier: the recordings of the recordings folder, on the command line. Without a command, opens Greffier.
 
-greffier search <query> [--since D] [--until D] [--date D|M] [--speaker NAME] [--in WHERE] [--context N] [--limit N]
+greffier search <query> [--kind K] [--since D] [--until D] [--date D|M] [--speaker NAME] [--in WHERE] [--context N] [--limit N]
   What was said: the lines that have all the words and \"exact phrases\" (case and accents
   ignored; a word finds the words that contain it: bookmark finds bookmarks, type the stem),
   by recording, most recent first: summary then utterances, [h:mm:ss] Name: excerpt.
   --in summary,transcription,title. --context N: N utterances around. --limit: 30 in all.
-greffier list [--date D|M] [--since D] [--until D] [--limit N]
-  The recordings, most recent first: identifier · duration · status · title.
+greffier list [--kind K] [--date D|M] [--since D] [--until D] [--limit N]
+  The recordings, most recent first: identifier · duration · status · title
+  (a session has \"session · \" before its title).
 greffier show <recording> [--summary | --transcription | --sheet | --speakers | --actions | --passages]
   Without a view: header, brief, topics, decisions. --summary: the whole summary. --sheet: the sheet.
   --transcription [--from T] [--to T] [--numbers]: the utterances, [h:mm:ss] Name: text.
@@ -153,8 +154,9 @@ greffier status [<recording>]
 greffier help
 
 These commands go through Greffier, started without a window if it is not running:
-greffier import <files…> [--title T] [--speakers N] [--no-process] [--wait [--timeout S]]
+greffier import <files…> [--title T] [--kind K] [--speakers N] [--no-process] [--wait [--timeout S]]
   Imports a media file (with its transcription, its summary) and queues it; prints the identifier.
+  A meeting, unless --kind says otherwise.
   Never looks for the end of a long recording: to trim it, import with --no-process and leave the
   trim to the user (« Recadrer… » in Greffier's window), who then processes it.
 greffier process <recording> [--speakers N] [--wait [--timeout S]]
@@ -175,6 +177,7 @@ greffier delete <recording> --yes
   date (2026-11-20) or start of an identifier.
 <speaker>: index (0), label (SPEAKER_00) or displayed name. <utterance>: number (#3) or instant (h:mm:ss).
 <passage>, <n>: number, as show gives it (#1).
+K: meeting (with other people) or session (the user alone).
 D: YYYY-MM-DD. M: YYYY-MM. T: h:mm:ss, m:ss or seconds.
 --json on every command. Exit: 0 success, 1 failure, 2 usage error, 3 Greffier out of reach,
 4 --timeout elapsed before the processing ended.

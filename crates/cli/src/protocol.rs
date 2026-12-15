@@ -12,8 +12,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 /// The protocol's version, given by [`Request::Hello`]: the command line refuses a process
-/// that speaks another one. Version 5 says `recording` where version 4 said `meeting`.
-pub const VERSION: u32 = 5;
+/// that speaks another one. Version 5 says `recording` where version 4 said `meeting`; in version 6,
+/// an import and a live recording say their kind, which a version 5 process would ignore.
+pub const VERSION: u32 = 6;
 
 /// A request, one JSON line: `"hello"`, `{"status":{"recording":null}}`,
 /// `{"execute":{"rename":{"recording":"2026-11-20","title":"Revue"}}}`, `"open_window"`.
@@ -59,7 +60,33 @@ pub enum Action {
     Delete { recording: String },
     /// Adds a recording from these files (absolute paths): a media, a transcription, a summary.
     /// `process`: queue it at once (with `speakers` if given).
-    Import { files: Vec<PathBuf>, title: Option<String>, speakers: Option<u8>, process: bool },
+    Import { files: Vec<PathBuf>, title: Option<String>, kind: Kind, speakers: Option<u8>, process: bool },
+}
+
+/// A recording's kind, by the command line's name for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Meeting,
+    Session,
+}
+
+impl From<Kind> for greffier_core::Kind {
+    fn from(k: Kind) -> greffier_core::Kind {
+        match k {
+            Kind::Meeting => greffier_core::Kind::Meeting,
+            Kind::Session => greffier_core::Kind::Session,
+        }
+    }
+}
+
+impl From<greffier_core::Kind> for Kind {
+    fn from(k: greffier_core::Kind) -> Kind {
+        match k {
+            greffier_core::Kind::Meeting => Kind::Meeting,
+            greffier_core::Kind::Session => Kind::Session,
+        }
+    }
 }
 
 /// A processing stage, by the command line's name for it.
@@ -155,6 +182,7 @@ pub struct LiveRecording {
     pub identifier: Option<String>,
     pub folder_name: String,
     pub title: String,
+    pub kind: Kind,
     pub status: LiveStatus,
     /// Its place in the queue, from 1 (the recording being processed is 1).
     pub rank: Option<usize>,

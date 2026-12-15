@@ -5,7 +5,7 @@
 //! is 0).
 
 use greffier_core::summary::{self, checkboxes, without_front_matter};
-use greffier_core::{Decision, Recording, PassageStatus, Role, Topic, playback_timestamp};
+use greffier_core::{Decision, Kind, Recording, PassageStatus, Role, Topic, playback_timestamp};
 use serde::Serialize;
 
 use crate::reading::{Entry, RecordingJson, Reading};
@@ -99,6 +99,9 @@ struct ShowJson {
     /// Files left under their old name next to the one read ([`unread_files`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unread_files: Vec<String>,
+    /// What the sheet's `nature` says, when it names no kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unread_kind: Option<String>,
 }
 
 /// A topic (`title`) or a decision (`text`) of the summary, at its moment.
@@ -150,7 +153,7 @@ impl Outline {
     }
 }
 
-/// The header (identifier · title; date and time, duration, status; failure; speakers; folder),
+/// The header (identifier · title; date and time, duration, status, and a session's kind; failure; speakers; folder),
 /// then the summary's outline or where the recording stands.
 fn default(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> {
     let m = &e.recording;
@@ -165,9 +168,14 @@ fn default(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> 
             decisions: outline.as_ref().map(|o| o.decisions.iter().map(|d| moment(d.instant, None, Some(d.text.clone()))).collect()),
             actions: outline.as_ref().map(|o| o.actions),
             unread_files: unread_files(m),
+            unread_kind: m.unread_kind.clone(),
         }));
     }
-    let mut s = format!("{} · {}\n{} · {} · {}\n", e.identifier, m.title, text::start(m.start), playback_timestamp(m.duration), text::status(m, e.live.as_ref()));
+    let kind = if m.kind == Kind::Session { " · session" } else { "" };
+    let mut s = format!("{} · {}\n{} · {} · {}{kind}\n", e.identifier, m.title, text::start(m.start), playback_timestamp(m.duration), text::status(m, e.live.as_ref()));
+    if let Some(nature) = &m.unread_kind {
+        s += &format!("Kind not read: \"{nature}\" (the sheet's nature is reunion or session; counted as a meeting)\n");
+    }
     if let greffier_core::Status::Failed { message, .. } = &m.status {
         s += &format!("Error: {message}\n");
     }

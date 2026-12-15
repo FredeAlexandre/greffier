@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::args::{self, Args};
 use crate::client::Connection;
-use crate::protocol::{Action, Done, LiveRecording, LiveStatus, Request, Resolution, Response, Stage};
+use crate::protocol::{Action, Done, Kind, LiveRecording, LiveStatus, Request, Resolution, Response, Stage};
 use crate::{Context, Failure, HELP, text};
 
 /// The commands of this module.
@@ -65,7 +65,7 @@ fn wait(a: &Args) -> Result<Option<Wait>, Failure> {
 /// Reads a command's arguments into what it asks.
 fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
     let (flags, valued): (&[&'static str], &[&'static str]) = match command {
-        "import" => (&["--json", "--no-process", "--wait"], &["--title", "--speakers", "--timeout"]),
+        "import" => (&["--json", "--no-process", "--wait"], &["--title", "--kind", "--speakers", "--timeout"]),
         "process" => (&["--json", "--wait"], &["--speakers", "--timeout"]),
         "redo" => (&["--json", "--wait"], &["--timeout"]),
         "check-action" => (&["--json", "--undo"], &[]),
@@ -86,7 +86,7 @@ fn parse(command: &str, args: &[String]) -> Result<Option<Asked>, Failure> {
                 return Err(usage("--wait does not go with --no-process"));
             }
             let files = a.positionals.iter().map(|f| absolute(f)).collect::<Result<_, _>>()?;
-            Action::Import { files, title: a.value("--title").map(str::to_string), speakers: speakers(&a)?, process: !a.flag("--no-process") }
+            Action::Import { files, title: a.value("--title").map(str::to_string), kind: a.kind()?.unwrap_or_default().into(), speakers: speakers(&a)?, process: !a.flag("--no-process") }
         }
         "process" => {
             a.at_most(1)?;
@@ -193,6 +193,7 @@ struct EndJson<'a> {
     identifier: &'a str,
     status: &'static str,
     title: &'a str,
+    kind: Kind,
 }
 
 pub(crate) fn run(cx: &Context, command: &str, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<String, Failure> {
@@ -234,12 +235,13 @@ pub(crate) fn run(cx: &Context, command: &str, args: &[String], out: &mut dyn Wr
 struct End {
     identifier: String,
     title: String,
+    kind: Kind,
 }
 
 impl End {
     fn render(&self, json: bool) -> String {
         if json {
-            return crate::json(&EndJson { identifier: &self.identifier, status: "done", title: &self.title });
+            return crate::json(&EndJson { identifier: &self.identifier, status: "done", title: &self.title, kind: self.kind });
         }
         format!("{} · done · {}\n", self.identifier, self.title)
     }
@@ -279,7 +281,7 @@ fn follow(c: &mut Connection, done: &Done, w: Wait, poll: Duration, err: &mut dy
             return Err(Failure::Failed(format!("{identifier} is no longer in the recordings folder")));
         };
         match &m.status {
-            LiveStatus::Done => return Ok(End { identifier, title: m.title.clone() }),
+            LiveStatus::Done => return Ok(End { identifier, title: m.title.clone(), kind: m.kind }),
             LiveStatus::Failed { stage, message } => return Err(Failure::Failed(format!("{identifier} · failed: {}: {message}", text::stage((*stage).into())))),
             LiveStatus::ToProcess | LiveStatus::CaptureInterrupted | LiveStatus::Capturing => return Err(Failure::Failed(format!("{identifier} · processing stopped"))),
             LiveStatus::Pending { .. } | LiveStatus::Running { .. } => {}

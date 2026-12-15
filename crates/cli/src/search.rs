@@ -18,7 +18,7 @@ use greffier_core::adapters::{
     Task, TaskProgress, Transcriber, TranscriptionRequest, Trash, LevelsRequest, RecordingLevels, TrimRequest, Trimmer,
 };
 use greffier_core::search::{Found, Location, NearbyUtterance, SearchQuery};
-use greffier_core::{DateTime, Greffier, RecordingId, SpeakerTurn, Word, playback_timestamp};
+use greffier_core::{DateTime, Greffier, Kind, RecordingId, SpeakerTurn, Word, playback_timestamp};
 use serde::Serialize;
 
 use crate::reading::Reading;
@@ -37,7 +37,7 @@ const PER_RECORDING: usize = 5;
 const LISTED: usize = 10;
 
 pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
-    let a = args::parse(args, &["--json"], &["--since", "--until", "--date", "--speaker", "--in", "--context", "--limit"])?;
+    let a = args::parse(args, &["--json"], &["--kind", "--since", "--until", "--date", "--speaker", "--in", "--context", "--limit"])?;
     if a.help() {
         return Ok(HELP.into());
     }
@@ -68,13 +68,15 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
     let limit = number("--limit", 1)?.unwrap_or(LIMIT);
     let context = number("--context", 0)?.unwrap_or(0);
 
+    let kind = a.kind()?;
+
     let reading = Reading::open(cx)?;
     let mut g = Greffier::open(reading.folder.root(), read_only());
     if let Some(app) = &cx.app_folder {
         g.read_search_cache(&greffier_core::settings::search_cache(app));
     }
     let day = |d: Day| DateTime::new(d.0, d.1, d.2, 0, 0);
-    let mut query = SearchQuery { text: text.clone(), since: first.map(day), until: last.map(day), speaker, locations, results: limit, context, ..SearchQuery::default() };
+    let mut query = SearchQuery { text: text.clone(), since: first.map(day), until: last.map(day), kind, speaker, locations, results: limit, context, ..SearchQuery::default() };
     // Every line found, to share the limit and count what it leaves out, recording by recording.
     let everything = g.find(&SearchQuery { summary_lines: usize::MAX, utterances: usize::MAX, results: usize::MAX, context: 0, width: usize::MAX, ..query.clone() });
     let mut found: Vec<(RecordingId, Count)> = Vec::new();
@@ -105,7 +107,7 @@ pub(crate) fn run(cx: &Context, args: &[String]) -> Result<String, Failure> {
     let mut s = String::new();
     let mut shown: HashMap<RecordingId, usize> = HashMap::new();
     for recording in results.chunk_by(|a, b| a.found.recording == b.found.recording) {
-        s += &format!("{} · {}\n", recording[0].identifier, recording[0].title);
+        s += &format!("{} · {}{}\n", recording[0].identifier, text::kind_mark(recording[0].kind), recording[0].title);
         shown.insert(recording[0].found.recording, recording.len());
         // The utterances found and those around them, in order, each once: found wins.
         let mut conversation: BTreeMap<usize, String> = BTreeMap::new();
@@ -207,11 +209,12 @@ fn utterance(start: f64, speaker: Option<&str>, text: &str) -> String {
     format!("[{}] {}: {text}", playback_timestamp(start), speaker.unwrap_or("?"))
 }
 
-/// A line found, with its recording's identifier and title, and its excerpt without the
+/// A line found, with its recording's identifier, title and kind, and its excerpt without the
 /// summary's own "(h:mm:ss)", already given by its instant.
 struct Line {
     identifier: String,
     title: String,
+    kind: Kind,
     excerpt: String,
     highlights: Vec<(usize, usize)>,
     found: Found,
@@ -220,12 +223,12 @@ struct Line {
 impl Line {
     fn new(g: &Greffier, reading: &Reading, found: Found) -> Line {
         let identifier = identifier(g, reading, found.recording);
-        let title = g.recording(found.recording).map(|m| m.title.clone()).unwrap_or_default();
+        let (title, kind) = g.recording(found.recording).map(|m| (m.title.clone(), m.kind)).unwrap_or_default();
         let (excerpt, highlights) = match (found.location, found.instant) {
             (Location::Summary, Some(t)) => without_stamp(&found.excerpt, &found.highlights, t),
             _ => (found.excerpt.clone(), found.highlights.clone()),
         };
-        Line { identifier, title, excerpt, highlights, found }
+        Line { identifier, title, kind, excerpt, highlights, found }
     }
 
     fn json(&self) -> ResultJson {
@@ -234,6 +237,7 @@ impl Line {
         ResultJson {
             identifier: self.identifier.clone(),
             title: self.title.clone(),
+            kind: text::kind_name(self.kind),
             location: location_name(f.location),
             instant: f.instant,
             timestamp: f.instant.map(playback_timestamp),
@@ -280,8 +284,9 @@ struct SearchJson {
 #[derive(Serialize)]
 struct ResultJson {
     identifier: String,
-    /// Its recording's title.
+    /// Its recording's title and kind.
     title: String,
+    kind: &'static str,
     /// `title`, `summary` or `transcription`.
     location: &'static str,
     /// The utterance's start, or the moment of a summary line (its own, or its topic's); in

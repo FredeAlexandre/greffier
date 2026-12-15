@@ -143,7 +143,7 @@ pub fn search(s: &App, k: &Kit, layer: &mut Vec<El>) {
 pub fn confirm_delete(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(id) = s.confirm_delete else { return };
     let Some(m) = s.core.recording(id) else { return };
-    let title = if m.status == Status::Done { m.title.clone() } else { format!("Réunion du {}", m.start.short_day()) };
+    let title = if m.status == Status::Done { m.title.clone() } else { format!("{} du {}", m.kind.french(), m.start.short_day()) };
     let body = col()
         .w_full()
         .px(16.0)

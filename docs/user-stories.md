@@ -71,7 +71,7 @@ be shared on its own without being renamed:
 
 | File | Author | Content |
 |---|---|---|
-| `fiche.md` (the **sheet**) | Greffier | Front matter: title, date, start, duration, status, speaker count, speaker names (`SPEAKER_00 → Name`), markers, Claude sessions. Body: brief, 3 main actions, links to the other files. |
+| `fiche.md` (the **sheet**) | Greffier | Front matter: title, kind (`nature: reunion` or `session`), date, start, duration, status, speaker count, speaker names (`SPEAKER_00 → Name`), markers, Claude sessions. Body: brief, 3 main actions, links to the other files. |
 | `bilan.md` (the summary) | the Claude agent | The summary, never rewritten by Greffier. |
 | `transcription.md` | Greffier | Timestamped utterances with the speakers' **names**; passages to check marked. |
 | `transcription.json` | Greffier | Words, timestamps, confidences, speakers, raw transcription from before the review, review log, passages to check. |
@@ -128,6 +128,7 @@ The review and summary prompts ship with the app and are versioned with the code
     start of the utterance (`<v Name>`, `[Name]:` or `Name :`); summary = any `.md`, kept as is.
   - The date comes from the media (creation date, otherwise modification date), editable at
     import; the title comes from the summary if there is one, otherwise from the file name.
+  - The kind is chosen at import, meeting or session; a meeting by default.
   - Processing resumes at the first missing stage: media alone → Transcription, Review, Summary;
     with a transcription → Review, Summary; with a summary → nothing. An imported transcription is
     considered unreviewed; without speakers, it is attributed to a single speaker.

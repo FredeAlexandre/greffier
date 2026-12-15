@@ -105,6 +105,8 @@ pub(crate) struct RecordingJson {
     /// The recording's folder, absolute.
     pub folder: String,
     pub title: String,
+    /// [`crate::text::kind_name`].
+    pub kind: &'static str,
     /// `2026-11-20`
     pub date: String,
     /// `09:39`
@@ -127,7 +129,7 @@ pub(crate) struct RecordingJson {
 
 impl RecordingJson {
     pub fn new(e: &Entry, folder: &RecordingsFolder) -> RecordingJson {
-        use crate::text::{stage_name, status_name};
+        use crate::text::{kind_name, stage_name, status_name};
         use greffier_core::{Status, playback_timestamp};
         let m = &e.recording;
         let (stage, error) = match &m.status {
@@ -139,6 +141,7 @@ impl RecordingJson {
             identifier: e.identifier.clone(),
             folder: folder.folder(&m.folder_name).to_string_lossy().into_owned(),
             title: m.title.clone(),
+            kind: kind_name(m.kind),
             date: format!("{:04}-{:02}-{:02}", m.start.year, m.start.month, m.start.day),
             start: format!("{:02}:{:02}", m.start.hour, m.start.minute),
             duration: m.duration.max(0.0).round() as u64,

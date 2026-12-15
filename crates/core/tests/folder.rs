@@ -141,6 +141,7 @@ fn sheet_gives_metadata_brief_and_links() {
         sheet,
         r#"---
 titre: "Point d'équipe : démo"
+nature: reunion
 date: 2026-11-21
 debut: "14:02"
 duree: "0:00:05"
