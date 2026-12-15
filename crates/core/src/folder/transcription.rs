@@ -281,7 +281,7 @@ impl StructuredTranscription {
 /// The readable transcription: one line per utterance, `[h:mm:ss] Name : text`, with the
 /// speaker's name when known (merges followed), and the passages to check quoted below.
 pub fn readable_transcription(r: &Recording) -> String {
-    let mut s = format!("# {} — transcription\n\nRéunion du {:04}-{:02}-{:02} à {}, {}.\n", r.title, r.start.year, r.start.month, r.start.day, r.start.short_time(), playback_timestamp(r.duration.round()));
+    let mut s = format!("# {} — transcription\n\n{} du {:04}-{:02}-{:02} à {}, {}.\n", r.title, r.kind.french(), r.start.year, r.start.month, r.start.day, r.start.short_time(), playback_timestamp(r.duration.round()));
     for x in &r.utterances {
         let name = r.speaker_name(x.speaker).unwrap_or(&r.speakers[r.displayed_speaker(x.speaker)].label);
         s.push_str(&format!("\n[{}] {name} : {}\n", playback_timestamp(x.start), x.text));

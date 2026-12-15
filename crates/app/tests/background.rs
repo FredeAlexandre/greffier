@@ -7,7 +7,7 @@ mod support;
 use std::path::PathBuf;
 
 use greffier::{App, Launch, Page};
-use greffier_cli::protocol::{Action, Request, Response};
+use greffier_cli::protocol::{Action, Kind, Request, Response};
 use greffier_core::fake::FakeTrash;
 use greffier_core::{Greffier, RecordingId, Stage, Status, demo};
 use rune::{Env, Runtime, Shell};
@@ -108,7 +108,7 @@ fn an_import_from_the_command_line_asks_nothing_and_leaves_the_page_alone() {
     let mut rt = app_on(demo_core());
     let before: Vec<RecordingId> = state(&mut rt, |s| s.core.recordings().iter().map(|m| m.id).collect());
 
-    execute(&mut rt, Action::Import { files: files_to_import(), title: Some("Point banc".into()), speakers: None, process: false });
+    execute(&mut rt, Action::Import { files: files_to_import(), title: Some("Point banc".into()), kind: Kind::Meeting, speakers: None, process: false });
 
     let id = new_recording(&mut rt, &before);
     state(&mut rt, |s| {
@@ -126,7 +126,7 @@ fn an_import_processed_at_once_from_the_command_line_asks_nothing() {
     let mut rt = app_on(demo_core());
     let before: Vec<RecordingId> = state(&mut rt, |s| s.core.recordings().iter().map(|m| m.id).collect());
 
-    execute(&mut rt, Action::Import { files: files_to_import(), title: None, speakers: None, process: true });
+    execute(&mut rt, Action::Import { files: files_to_import(), title: None, kind: Kind::Meeting, speakers: None, process: true });
 
     let id = new_recording(&mut rt, &before);
     state(&mut rt, |s| {
@@ -149,7 +149,7 @@ fn a_long_recording_imported_from_the_command_line_without_processing_is_left_to
     let mut rt = app_on(demo_core());
     let before: Vec<RecordingId> = state(&mut rt, |s| s.core.recordings().iter().map(|m| m.id).collect());
 
-    execute(&mut rt, Action::Import { files: vec![long_media()], title: None, speakers: None, process: false });
+    execute(&mut rt, Action::Import { files: vec![long_media()], title: None, kind: Kind::Meeting, speakers: None, process: false });
     let id = new_recording(&mut rt, &before);
     wait(&mut rt, 2.0);
 
@@ -168,7 +168,7 @@ fn a_long_recording_imported_and_processed_from_the_command_line_is_queued_whole
     let mut rt = app_on(demo_core());
     let before: Vec<RecordingId> = state(&mut rt, |s| s.core.recordings().iter().map(|m| m.id).collect());
 
-    execute(&mut rt, Action::Import { files: vec![long_media()], title: None, speakers: None, process: true });
+    execute(&mut rt, Action::Import { files: vec![long_media()], title: None, kind: Kind::Meeting, speakers: None, process: true });
     let id = new_recording(&mut rt, &before);
     wait(&mut rt, 2.0);
 

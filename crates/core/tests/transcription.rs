@@ -13,7 +13,7 @@ use bench::{Bench, word};
 use greffier_core::adapters::{Adapters, SingleSpeaker};
 use greffier_core::folder::Import;
 use greffier_core::fake::{FakeDiarizer, FakeTranscriber};
-use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Word, Settings, Role, Status};
+use greffier_core::{Command, DateTime, Stage, Event, Kind, RecordingId, Word, Settings, Role, Status};
 
 /// The fixtures' video (12 s).
 fn video() -> PathBuf {
@@ -29,7 +29,7 @@ fn with_transcriber(t: FakeTranscriber) -> Adapters {
 }
 
 fn import_media(bench: &mut Bench) -> RecordingId {
-    let import = Import { media: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), find_end: true };
+    let import = Import { media: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), kind: Kind::Meeting, find_end: true };
     let ev = bench.execute(Command::Import(import));
     ev.iter().find_map(|e| if let Event::RecordingImported(id) = e { Some(*id) } else { None }).expect("imported recording")
 }

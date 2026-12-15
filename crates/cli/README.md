@@ -38,8 +38,9 @@ Limits: 30 lines in all (`--limit`). Everything found is shown when it fits. Oth
 recording shows as many summary lines and as many utterances as the limit allows for all the
 recordings found, at least 5 of each, most recent recordings first: one talkative recording does not
 hide the others, and a search narrowed to one recording (`--date`) shows up to `--limit` of its
-lines. A long line is cut to 200 characters around the first word found. The last lines count
-what the limits left out, by recording (the 10 most recent named), and how to narrow down.
+lines. `--kind meeting|session` keeps one kind. A long line is cut to 200 characters around the first
+word found. The last lines count what the limits left out, by recording (the 10 most recent named),
+and how to narrow down.
 
 ```
 $ greffier search recette --in transcription --context 1
@@ -65,6 +66,27 @@ must all be on the same line (a summary line or an utterance) and to search fewe
 The command opens the core with adapters that refuse everything and reads the search cache
 without writing it: entries missing or stale there are built in memory, and the recordings folder
 and the app folder are left byte for byte as they were.
+
+## The kind
+
+A recording is a meeting (with other people) or a session (the user alone), as its sheet's `nature:
+reunion | session` says; without it, a meeting. `list` and `search` take `--kind meeting|session`,
+any other value is a usage error (exit code 2). The JSON always says the `kind`. The text says it for
+a session only: `session · ` before the title in `list`, `search` and `status`, at the end of
+`show`'s second line, and `Kind: session` in `status <recording>`:
+
+```
+$ greffier list
+2026-11-21-0939 · 0:08:12 · done · session · Essai du tableau
+2026-11-20-1000 · 0:00:12 · done, 1 to check · Revue de release
+```
+
+Capitals and accents do not matter in the sheet (`Réunion`). Any other `nature` counts as a meeting
+and its value stays in the sheet until it is corrected; `show` says so: `Kind not read: "sesion"
+(the sheet's nature is reunion or session; counted as a meeting)`.
+
+Processing does not look at the kind yet: a session is processed as a meeting is, with its speakers
+detected and a summary.
 
 ## `show`
 
@@ -113,13 +135,13 @@ stage: transcription|review|summary}`, `stop`, `rename {recording, title}`, `nam
 {recording, speaker, name}`, `merge_speaker {recording, speaker, into}`, `split_speaker`, `correct
 {recording, utterance, text}`, `resolve {recording, passage, resolution: "accept"|"keep"|"reopen"|
 {"correct": text}}`, `check_action {recording, action, done}`, `pin {recording, pinned}`, `delete {recording}`, `import {files,
-title, speakers, process}`. The process reads the recordings folder again before each status and
+title, kind: "meeting"|"session", speakers, process}`. The process reads the recordings folder again before each status and
 action, so that a recording is named against the folder as `list` reads it. Responses:
 `{"hello":{version, pid, recordings_folder, background}}`,
-`{"status":{busy, recordings: [{identifier, folder_name, title, status, rank, time_remaining}]}}`,
+`{"status":{busy, recordings: [{identifier, folder_name, title, kind, status, rank, time_remaining}]}}`,
 `{"ok":{message, recording, folder_name}}`, `{"error":{message}}`; messages are in English. The
-protocol is at version 5 (English since version 3, `pin` since 4, `recording` in place of
-`meeting` in its keys since 5): the command line refuses a process that speaks another one.
+protocol is at version 6 (English since version 3, `pin` since 4, `recording` in place of
+`meeting` in its keys since 5, `kind` since 6): the command line refuses a process that speaks another one.
 Types in `src/protocol.rs`.
 
 The command line refuses a process on another recordings folder. If nobody answers, it launches
@@ -137,12 +159,15 @@ complete, to be checked with `greffier list` or `greffier status`.
 Writing prints one line: `2026-11-20-1000 · renamed: Review` (`import`: the new identifier).
 With `--json`: `{"identifier", "folder", "message"}`. `--wait` follows the processing on
 stderr, one line per stage, then prints `<identifier> · done · <title>` (`{"identifier",
-"status", "title"}`).
+"status", "title", "kind"}`).
 
 `pin` and `unpin` pin a recording first in the app's sidebar (« Épinglées ») or unpin it:
 `2026-11-20-1000 · pinned`, `· unpinned`. The pin is the sheet's `epinglee: true` (absent: not
 pinned), so a pin set by hand in the sheet is read as well; `list` and `show` give it as
 `pinned`.
+
+`import` adds a meeting, or a session with `--kind session`. Without `--title`, the title is the
+summary's, else the file's name, else « Réunion » or « Session ».
 
 `import` never looks for the end of a long recording (the trim, ADR 0007): the Greffier process
 may have no window and quit before anyone answers a proposal. Without `--no-process`, the whole
@@ -164,6 +189,7 @@ Times are in seconds, with an `h:mm:ss` string next to them where it helps.
 | `identifier` | `2026-11-20-0939` |
 | `folder` | absolute path of the recording's folder |
 | `title` | title |
+| `kind` | `meeting`, `session` |
 | `date`, `start` | `2026-11-20`, `09:39` |
 | `duration`, `duration_text` | seconds (integer), `2:34:22` |
 | `status` | `recording`, `recording_interrupted`, `to_process`, `queued`, `running`, `failed`, `done` (`recording`: being captured; `recording_interrupted`: its capture did not end normally) |
@@ -174,7 +200,7 @@ Times are in seconds, with an `h:mm:ss` string next to them where it helps.
 | `pinned` | pinned in the app's sidebar (`true`, `false`) |
 
 **`search`**: `results`, `total` (the lines found, without the limits) and `recordings` (the
-recordings they come from). A result: `identifier`, `title` (its recording's), `location` (`title`,
+recordings they come from). A result: `identifier`, `title` and `kind` (its recording's), `location` (`title`,
 `summary`, `transcription`), `instant` (seconds) and `timestamp` (`null` for the title and a
 summary line without a moment), `speaker` (displayed name, utterances only), `utterance` (the
 utterance's number, from 1, as `show --transcription --numbers`), `excerpt` (the line, cut to
@@ -188,7 +214,8 @@ from 1), `progress` (0 to 1) and `time_remaining` (seconds), `null` while read f
 **`show <recording>`**: a recording plus `speakers` (see below) and the summary's outline, each
 `null` until there is a summary: `brief` (the brief's first paragraph), `topics` (`start`,
 `timestamp`, `title`), `decisions` (`start`, `timestamp`, `text`) and `actions` (how many).
-`unread_files`, only if there are any: the files under an old name (below) that are not read.
+`unread_files`, only if there are any: the files under an old name (above) that are not read.
+`unread_kind`, only if there is one: the sheet's `nature`, when it is neither kind.
 Views, each with `identifier`:
 
 - `--summary`: `summary`; `--sheet`: `sheet` (the file as is).

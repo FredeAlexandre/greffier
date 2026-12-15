@@ -6,7 +6,7 @@ mod support;
 use std::path::PathBuf;
 
 use greffier::{App, Page};
-use greffier_core::{RecordingId, Stage, Status};
+use greffier_core::{Kind, RecordingId, Role, Stage, Status};
 use rune::Runtime;
 use support::*;
 
@@ -52,6 +52,69 @@ fn dropped_files_are_imported_with_the_date_and_title_proposed_from_them() {
         assert!(s.page == Page::Recording(id), "the imported recording opens");
         assert_eq!(s.process_imported, [id], "and we ask when to process it");
     });
+}
+
+/// Opens the import window on `files`, as a drop does.
+fn drop_files(rt: &mut Runtime<App>, files: &[PathBuf]) {
+    rt.drop_files(files.to_vec(), Some((SIZE.0 / 2.0, SIZE.1 / 2.0)));
+    settle(rt);
+    wait_for_motion(rt);
+}
+
+/// The segments of the window's « Nature »: the kinds in order.
+const MEETING: &str = "import-kind/segment0";
+const SESSION: &str = "import-kind/segment1";
+
+fn pick(rt: &mut Runtime<App>, segment: &str) {
+    let [x, y, w, h] = rect(rt, segment);
+    click_at(rt, x + w / 2.0, y + h / 2.0);
+}
+
+fn draft(rt: &mut Runtime<App>) -> (Kind, String) {
+    state(rt, |s| s.import.as_ref().map(|d| (d.import.kind, d.title.text.clone())).expect("the import window"))
+}
+
+#[test]
+fn an_import_is_a_meeting_unless_session_is_picked() {
+    let mut rt = app_on(demo_core());
+    let meeting = drop_and_import(&mut rt, &dropped_files());
+    assert_eq!(state(&mut rt, |s| s.core.recording(meeting).unwrap().kind), Kind::Meeting);
+    wait_for_motion(&mut rt);
+    tap(&mut rt, "import-later");
+    wait_for_motion(&mut rt);
+
+    drop_files(&mut rt, &dropped_files());
+    pick(&mut rt, SESSION);
+    assert_eq!(draft(&mut rt), (Kind::Session, "Point banc de test".into()), "a title taken from the files stays");
+    // Adding a file does not undo the choice.
+    let summary = temp_folder().join("bilan.md");
+    std::fs::write(&summary, "# Bilan — Essai du tableau\n").unwrap();
+    drop_files(&mut rt, &[summary]);
+    assert_eq!(draft(&mut rt), (Kind::Session, "Essai du tableau".into()));
+    tap(&mut rt, "import-ok");
+    state(&mut rt, |s| {
+        let m = s.core.recordings().iter().find(|m| m.title == "Essai du tableau").expect("imported");
+        assert_eq!(m.kind, Kind::Session);
+        let sheet = std::fs::read_to_string(s.core.folder().file(&m.folder_name, Role::Sheet)).unwrap();
+        assert!(sheet.contains("\nnature: session\n"), "{sheet}");
+    });
+}
+
+#[test]
+fn the_default_title_follows_the_kind_and_a_typed_one_stays() {
+    let mut rt = app_on(demo_core());
+    // Named as in a recordings folder, without a title of its own.
+    let file = temp_folder().join("média.mp4");
+    std::fs::copy(&dropped_files()[0], &file).unwrap();
+    drop_files(&mut rt, &[file]);
+    assert_eq!(draft(&mut rt), (Kind::Meeting, "Réunion".into()));
+    pick(&mut rt, SESSION);
+    assert_eq!(draft(&mut rt), (Kind::Session, "Session".into()));
+    pick(&mut rt, MEETING);
+    assert_eq!(draft(&mut rt), (Kind::Meeting, "Réunion".into()));
+    rt.update(|s, _| s.import.as_mut().unwrap().title = rune::TextEdit::new("Essai"));
+    pick(&mut rt, SESSION);
+    assert_eq!(draft(&mut rt), (Kind::Session, "Essai".into()));
 }
 
 #[test]

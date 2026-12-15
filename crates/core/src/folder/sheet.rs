@@ -3,6 +3,7 @@
 //! ```markdown
 //! ---
 //! titre: "Revue de release"
+//! nature: reunion               # or session; absent: reunion. Anything else is kept as written
 //! date: 2026-11-20
 //! debut: "10:00"
 //! duree: "0:12:34"
@@ -52,7 +53,8 @@
 //! JSON): any YAML reader reads it, and this module reads back what it writes.
 
 use crate::folder::Role;
-use crate::recording::{Stage, Marker, Recording, AgentSessions, Status};
+use crate::recording::{AgentSessions, Kind, Marker, Recording, Stage, Status};
+use crate::search::fold_text;
 use crate::time::{DateTime, playback_timestamp};
 
 /// What the summary agent proposes for a speaker.
@@ -70,6 +72,9 @@ pub struct Proposal {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sheet {
     pub title: String,
+    pub kind: Kind,
+    /// See [`Recording::unread_kind`].
+    pub unread_kind: Option<String>,
     pub start: DateTime,
     /// In seconds (written to the nearest second).
     pub duration: f64,
@@ -102,6 +107,8 @@ impl Sheet {
         let label = |i: usize| r.speakers[i].label.clone();
         Sheet {
             title: r.title.clone(),
+            kind: r.kind,
+            unread_kind: r.unread_kind.clone(),
             start: r.start,
             duration: r.duration,
             status: r.status.clone(),
@@ -135,6 +142,8 @@ impl Sheet {
     /// transcription); a speaker named in the sheet but unknown is ignored.
     pub fn apply(&self, r: &mut Recording) {
         r.title = self.title.clone();
+        r.kind = self.kind;
+        r.unread_kind = self.unread_kind.clone();
         r.start = self.start;
         if self.duration > 0.0 {
             r.duration = self.duration;
@@ -183,6 +192,7 @@ impl Sheet {
         let mut y = String::from("---\n");
         let mut line = |key: &str, value: String| y.push_str(&format!("{key}: {value}\n"));
         line("titre", c_string(&self.title));
+        line("nature", self.unread_kind.as_deref().map_or_else(|| kind_name(self.kind).into(), c_string));
         line("date", format!("{:04}-{:02}-{:02}", self.start.year, self.start.month, self.start.day));
         line("debut", c_string(&format!("{:02}:{:02}", self.start.hour, self.start.minute)));
         line("duree", c_string(&instant(self.duration)));
@@ -339,8 +349,12 @@ impl Sheet {
         // id only the old one has is kept.
         let session = |key: &str| ["sessions_claude", "sessions"].iter().find_map(|s| root.get(s)?.get(key)?.text()).map(str::to_string);
         let (brief, key_actions) = read_body(body);
+        let nature = text("nature").map(str::trim).filter(|n| !n.is_empty());
+        let kind = nature.and_then(read_kind);
         Ok(Sheet {
-            title: text("titre").unwrap_or("Réunion").to_string(),
+            title: text("titre").unwrap_or(kind.unwrap_or_default().french()).to_string(),
+            kind: kind.unwrap_or_default(),
+            unread_kind: nature.filter(|_| kind.is_none()).map(str::to_string),
             start: DateTime::new(year, month, day, hour, minute),
             duration: text("duree").and_then(read_timestamp).unwrap_or(0.0),
             status,
@@ -402,6 +416,21 @@ pub fn stage_name(e: Stage) -> &'static str {
         Stage::Review => "relecture",
         Stage::Summary => "bilan",
     }
+}
+
+/// A kind's name in the sheet's `nature`: `reunion`, `session`.
+pub fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Meeting => "reunion",
+        Kind::Session => "session",
+    }
+}
+
+/// The kind `nature` names, with or without capitals and accents (« Réunion »): the user may write
+/// it by hand.
+fn read_kind(s: &str) -> Option<Kind> {
+    let s = fold_text(s);
+    Kind::ALL.into_iter().find(|k| kind_name(*k) == s)
 }
 
 fn read_stage(s: &str) -> Option<Stage> {
@@ -508,13 +537,20 @@ mod yaml {
         Some((k.trim(), v.trim()))
     }
 
+    /// `key:value`, a line typed by hand without its space: read all the same, or the whole sheet
+    /// would count as absent and the next write would replace it.
+    fn key_without_space(l: &str) -> Option<(&str, &str)> {
+        let (k, v) = l.split_once(':')?;
+        (!k.is_empty() && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then_some((k, v))
+    }
+
     fn table(l: &mut Vec<(usize, String)>, i: &mut usize, indent: usize) -> Value {
         let mut t = Vec::new();
         while let Some((r, line)) = l.get(*i).cloned() {
             if r != indent || is_dash(&line) {
                 break;
             }
-            let Some((k, v)) = key(&line) else { break };
+            let Some((k, v)) = key(&line).or_else(|| key_without_space(&line)) else { break };
             *i += 1;
             let value = if !v.is_empty() {
                 Value::Text(scalar(v))

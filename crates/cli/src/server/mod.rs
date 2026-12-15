@@ -18,7 +18,7 @@ use greffier_core::{Command, Event, Greffier, RecordingId, Status};
 pub use idle::{IDLE_QUIT, IdlePolicy};
 pub use listener::{InstanceLock, LockError, Listener, MAX_SOCKET_PATH, Reply, listen, lock_instance, lock_path, socket_path};
 
-use crate::protocol::{Action, Done, Hello, LiveRecording, Request, Resolution, Response, Snapshot, VERSION};
+use crate::protocol::{Action, Done, Hello, Kind, LiveRecording, Request, Resolution, Response, Snapshot, VERSION};
 use crate::text;
 use resolve::{recording_named, number, speaker, utterance};
 
@@ -90,12 +90,13 @@ pub fn snapshot(core: &Greffier, recording: Option<&str>) -> Result<Snapshot, St
         let identifier = identifiers.of(&r.folder_name).map(str::to_string);
         // Its title is the one its folder carries (the files' default until the summary names it).
         let title = greffier_core::folder::read_folder_name(&r.folder_name).map(|(_, t)| t).unwrap_or_default();
-        recordings.push(LiveRecording { identifier, folder_name: r.folder_name.clone(), title, status: (&Status::Capturing).into(), rank: None, time_remaining: None });
+        recordings.push(LiveRecording { identifier, folder_name: r.folder_name.clone(), title, kind: Kind::Meeting, status: (&Status::Capturing).into(), rank: None, time_remaining: None });
     }
     let live = |m: &greffier_core::Recording| LiveRecording {
         identifier: identifiers.of(&m.folder_name).map(str::to_string),
         folder_name: m.folder_name.clone(),
         title: m.title.clone(),
+        kind: m.kind.into(),
         status: (&m.status).into(),
         rank: core.rank(m.id).map(|r| r + 1),
         time_remaining: core.time_remaining(m.id),
@@ -234,12 +235,13 @@ fn execute<H: Host + ?Sized>(host: &mut H, action: Action, events: &mut Vec<Even
             host.deleted(id);
             Ok(Done { recording: None, folder_name: None, ..before })
         }
-        Action::Import { files, title, speakers, process } => {
+        Action::Import { files, title, kind, speakers, process } => {
             let mut import = host.core().propose_import(&files).map_err(|r| r.english())?;
             // The end of a long recording is not looked for (ADR 0007): this process may have no
             // window, and quit before anyone sees the proposal. The user trims it with
             // « Recadrer… » in the window, before processing.
             import.find_end = false;
+            import.set_kind(kind.into());
             if let Some(t) = title {
                 if t.trim().is_empty() {
                     return Err("the title is empty".into());

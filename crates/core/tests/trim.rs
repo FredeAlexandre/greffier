@@ -661,7 +661,7 @@ use greffier_core::adapters::{Adapters, RecordingLevels};
 use greffier_core::fake::{FakeAudioLevels, FakeCapture, FakeTrash, FakeTrimmer};
 use greffier_core::folder::{Import, mp4_creation_date, mp4_duration};
 use greffier_core::trim::{TrimOrigin, TrimState};
-use greffier_core::{Command, DateTime, Event, RecordingId, Reason, Rejection, Role, Settings, Stage, Status};
+use greffier_core::{Command, DateTime, Event, Kind, RecordingId, Reason, Rejection, Role, Settings, Stage, Status};
 
 /// The capture runs 20 times faster than time: a 25-minute capture takes 75 s of bench time.
 const SPEED: f64 = 20.0;
@@ -1011,7 +1011,7 @@ fn outside(bench: &Bench) -> PathBuf {
 }
 
 fn import(bench: &mut Bench, media: &Path) -> RecordingId {
-    let import = Import { media: media.to_path_buf(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Point client".into(), find_end: true };
+    let import = Import { media: media.to_path_buf(), transcription: None, summary: None, start: DateTime::new(2026, 11, 24, 13, 48), title: "Point client".into(), kind: Kind::Meeting, find_end: true };
     bench
         .execute(Command::Import(import))
         .iter()

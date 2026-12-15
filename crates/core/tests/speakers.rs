@@ -12,14 +12,14 @@ use std::rc::Rc;
 use bench::{Bench, word, turn};
 use greffier_core::folder::Import;
 use greffier_core::fake::{FakeDiarizer, FakeTranscriber};
-use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Word, Recording, Role, Status, SpeakerTurn};
+use greffier_core::{Command, DateTime, Stage, Event, Kind, RecordingId, Word, Recording, Role, Status, SpeakerTurn};
 
 fn video() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - média.mp4")
 }
 
 fn import_media(bench: &mut Bench) -> RecordingId {
-    let import = Import { media: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), find_end: true };
+    let import = Import { media: video(), transcription: None, summary: None, start: DateTime::new(2026, 10, 2, 9, 30), title: "Point Ormeau".into(), kind: Kind::Meeting, find_end: true };
     let ev = bench.execute(Command::Import(import));
     ev.iter().find_map(|e| if let Event::RecordingImported(id) = e { Some(*id) } else { None }).expect("imported recording")
 }

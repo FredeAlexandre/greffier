@@ -1,14 +1,14 @@
 //! Importing a past recording: files dropped on the window or chosen through Fichier › Importer…,
-//! the import window (editable date and title), then the now-or-later question for the
+//! the import window (its kind, editable date and title), then the now-or-later question for the
 //! processing.
 
 use std::path::PathBuf;
 
 use rune::{El, FileDialogOptions, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Kit, SegmentedControl, TextInput};
 
 use greffier_core::folder::{MEDIA_EXTENSIONS, Import};
-use greffier_core::{Command, DateTime, RecordingId, Status};
+use greffier_core::{Command, DateTime, Kind, RecordingId, Status};
 
 use crate::ui::{self, glyph, muted};
 use crate::{App, Toast};
@@ -24,6 +24,18 @@ pub struct Draft {
     pub error: Option<String>,
 }
 
+impl Draft {
+    /// Changes the kind. The proposed title may follow it ([`Import::set_kind`]); one the user
+    /// typed stays.
+    pub fn set_kind(&mut self, kind: Kind) {
+        self.import.set_kind(kind);
+        if self.title.text.trim() == self.proposed_title && self.proposed_title != self.import.title {
+            self.title = rune::TextEdit::new(self.import.title.clone());
+        }
+        self.proposed_title = self.import.title.clone();
+    }
+}
+
 const TRANSCRIPTIONS: [&str; 3] = ["vtt", "srt", "json"];
 
 impl App {
@@ -35,10 +47,9 @@ impl App {
         let mut all: Vec<PathBuf> = files.to_vec();
         if let Some(d) = &self.import {
             let i = &d.import;
-            let kinds = |p: &PathBuf| kind(p);
-            let new_kinds: Vec<u8> = files.iter().map(kinds).collect();
+            let new_kinds: Vec<u8> = files.iter().map(|p| file_kind(p)).collect();
             for old in [Some(i.media.clone()), i.transcription.clone(), i.summary.clone()].into_iter().flatten() {
-                if !new_kinds.contains(&kind(&old)) {
+                if !new_kinds.contains(&file_kind(&old)) {
                     all.push(old);
                 }
             }
@@ -54,13 +65,11 @@ impl App {
             }
         };
         match &mut self.import {
-            // The files change; a date and title already edited stay.
+            // The files change; the kind chosen, and a date and title already edited, stay.
             Some(d) => {
-                if d.title.text.trim() == d.proposed_title {
-                    d.title = rune::TextEdit::new(proposal.title.clone());
-                }
-                d.proposed_title = proposal.title.clone();
-                d.import = Import { start: d.import.start, title: d.import.title.clone(), ..proposal };
+                let kind = d.import.kind;
+                d.import = Import { start: d.import.start, ..proposal };
+                d.set_kind(kind);
                 d.error = None;
             }
             None => {
@@ -153,7 +162,7 @@ impl App {
 }
 
 /// 0 media, 1 transcription, 2 summary, 3 other.
-fn kind(p: &std::path::Path) -> u8 {
+fn file_kind(p: &std::path::Path) -> u8 {
     let e = p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
     if MEDIA_EXTENSIONS.contains(&e.as_str()) {
         0
@@ -237,6 +246,16 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let input = |edit: &rune::TextEdit, key: &str, width: Option<f32>, get: fn(&mut App) -> &mut rune::TextEdit| {
         TextInput::new(edit).width(width).on_edit(get).build(k).key(key.to_owned())
     };
+    let kind = SegmentedControl::new(&Kind::ALL.map(Kind::french), Kind::ALL.iter().position(|x| *x == i.kind))
+        .label("Nature")
+        .fit()
+        .on_pick(|s: &mut App, i, _| {
+            if let Some(d) = &mut s.import {
+                d.set_kind(Kind::ALL[i]);
+            }
+        })
+        .build(k)
+        .key("import-kind");
     let what = match (&i.transcription, &i.summary) {
         (None, _) => "Le traitement passera par la transcription, la relecture et le bilan.",
         (Some(_), None) => "La transcription sera reprise telle quelle, non relue ; le traitement passera par la relecture et le bilan.",
@@ -250,6 +269,7 @@ pub fn window(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .child(file_row(k, "import-media", "Média", Some(&i.media), None))
         .child(file_row(k, "import-transcription", "Transcription", i.transcription.as_ref(), Some(transcription)))
         .child(file_row(k, "import-summary", "Bilan", i.summary.as_ref(), Some(summary)))
+        .child(field(k, "Nature", kind))
         .child(field(k, "Date", row().gap(8.0).child(input(&d.date, "import-date", Some(120.0), |s| &mut s.import.as_mut().expect("import open").date)).child(input(&d.hour, "import-time", Some(72.0), |s| &mut s.import.as_mut().expect("import open").hour))))
         .child(field(k, "Titre", input(&d.title, "import-title", None, |s| &mut s.import.as_mut().expect("import open").title).grow(1.0)))
         .child(muted(k, format!("{what} Les fichiers sont copiés dans un nouveau dossier d'enregistrement ; les originaux ne bougent pas.")));

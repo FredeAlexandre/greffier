@@ -1,7 +1,7 @@
 //! Importing a past recording (glossary: Import): a media (video or audio only), with or
 //! without its transcription, with or without its summary.
 //!
-//! [`Import`] says which files to take, with the date and title chosen in the import window;
+//! [`Import`] says which files to take, with the kind, date and title chosen in the import window;
 //! `Greffier::propose_import` prepares it from the dropped files. The core then copies the
 //! files into a new recording folder: the originals are never touched. A media file of the MP4
 //! family (`.mov`, `.m4a`, `.m4v`) becomes `… - média.mp4` there without re-encoding
@@ -15,7 +15,7 @@ use std::time::SystemTime;
 use super::transcription::{self, StoredUtterance, StructuredTranscription};
 use super::{RecordingsFolder, Role, mp4};
 use crate::adapters::Mp4Muxer;
-use crate::recording::{Stage, RecordingId, Speaker, Recording, Status};
+use crate::recording::{Kind, Recording, RecordingId, Speaker, Stage, Status};
 use crate::time::DateTime;
 
 /// What is imported, as confirmed in the import window.
@@ -28,7 +28,9 @@ pub struct Import {
     /// Any Markdown, copied as is.
     pub summary: Option<PathBuf>,
     pub start: DateTime,
+    /// Empty: the kind's default.
     pub title: String,
+    pub kind: Kind,
     /// Look for the meeting's end, for a trim proposal (ADR 0007): an import in the window, where
     /// the user sees it. The command line's does not: a process without a window may quit before
     /// anyone answers.
@@ -36,9 +38,17 @@ pub struct Import {
 }
 
 impl Import {
-    /// The media alone, with its start and title; its end looked for.
+    /// The media alone, a meeting with its start and title; its end looked for.
     pub fn new(media: impl Into<PathBuf>, start: DateTime, title: &str) -> Import {
-        Import { media: media.into(), transcription: None, summary: None, start, title: title.into(), find_end: true }
+        Import { media: media.into(), transcription: None, summary: None, start, title: title.into(), kind: Kind::default(), find_end: true }
+    }
+
+    /// Changes the kind. The default title, proposed for want of a better one, follows it.
+    pub fn set_kind(&mut self, kind: Kind) {
+        if self.title == self.kind.french() {
+            self.title = kind.french().into();
+        }
+        self.kind = kind;
     }
 }
 
@@ -156,7 +166,7 @@ impl RecordingsFolder {
             return Err(ImportError::NotFound(import.media.clone()));
         }
         let title = match import.title.trim() {
-            "" => "Réunion",
+            "" => import.kind.french(),
             t => t,
         };
         let name = self.available_name(import.start, title);
@@ -166,6 +176,7 @@ impl RecordingsFolder {
         let result = (|| {
             let mut r = Recording::new(id, name.clone(), import.start, 0.0);
             r.title = title.to_string();
+            r.kind = import.kind;
             r.status = Status::ToProcess;
             if let Some(t) = &import.transcription {
                 apply_transcription(t, &mut r)?;
@@ -414,7 +425,8 @@ fn name_and_colon(s: &str) -> Option<(String, String)> {
 /// What the import window proposes for these dropped files: the media, the transcription and
 /// the summary (at most one of each, sorted by extension), the date (the creation date stored
 /// in the media, otherwise the file's modification date) and the title (the summary's,
-/// otherwise the media's name).
+/// otherwise the media's name). Nothing in the files tells the kind: a meeting, until the user
+/// says otherwise ([`Import::set_kind`]).
 pub(crate) fn propose(paths: &[PathBuf], to_local_time: impl Fn(SystemTime) -> DateTime) -> Result<Import, ImportError> {
     let (mut media, mut transcriptions, mut summaries) = (vec![], vec![], vec![]);
     for c in paths {
@@ -437,12 +449,13 @@ pub(crate) fn propose(paths: &[PathBuf], to_local_time: impl Fn(SystemTime) -> D
     let start = instant.map(to_local_time).ok_or_else(|| ImportError::NotFound(media.clone()))?;
     let title = summary.as_ref().and_then(|b| std::fs::read_to_string(b).ok()).and_then(|md| summary_title(&md));
     let title = title.unwrap_or_else(|| title_from_file_name(&media.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()));
-    Ok(Import { media, transcription, summary, start, title, find_end: true })
+    Ok(Import { media, transcription, summary, start, title, kind: Kind::default(), find_end: true })
 }
 
 /// A title from a media file's name, without what a recordings folder adds to it: the leading
 /// `YYYY-MM-DD HHhMM - ` and the trailing role (`- média`, `- transcription`…), so a
-/// file from another recordings folder does not give its date twice. « Réunion » if nothing is left.
+/// file from another recordings folder does not give its date twice. The default title if nothing is
+/// left.
 fn title_from_file_name(stem: &str) -> String {
     let stem = stem.trim();
     let mut title = match super::read_folder_name(stem) {
@@ -460,7 +473,7 @@ fn title_from_file_name(stem: &str) -> String {
             }
         }
     }
-    if title.is_empty() { "Réunion".to_string() } else { title.to_string() }
+    if title.is_empty() { Kind::default().french().to_string() } else { title.to_string() }
 }
 
 fn file_name(c: &Path) -> String {

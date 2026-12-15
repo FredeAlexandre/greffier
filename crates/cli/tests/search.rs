@@ -274,7 +274,7 @@ fn search_in_json() {
         r["highlights"].as_array().unwrap().iter().map(|s| excerpt[s[0].as_u64().unwrap() as usize..s[1].as_u64().unwrap() as usize].to_string()).collect()
     };
     assert_eq!(r[0], json!({
-        "identifier": "2026-11-20-1000", "title": "Revue de release", "location": "summary", "instant": null, "timestamp": null,
+        "identifier": "2026-11-20-1000", "title": "Revue de release", "kind": "meeting", "location": "summary", "instant": null, "timestamp": null,
         "speaker": null, "utterance": null, "excerpt": "On publie la release lundi si la recette passe vendredi.", "highlights": [[33, 40]], "before": [], "after": [],
     }));
     assert_eq!((r[2]["excerpt"].as_str(), r[2]["instant"].as_f64(), highlighted(&r[2])), (Some("Release lundi si la recette passe vendredi."), Some(2.0), vec!["recette".to_string()]), "its own timestamp left out");
@@ -349,4 +349,27 @@ fn search_reads_the_apps_cache_and_writes_nothing() {
     let empty = temp();
     assert_eq!(run(&f.0, Some(&empty.0), &["search", "recette"]).code, 0);
     assert!(std::fs::read_dir(&empty.0).unwrap().next().is_none(), "no cache written");
+}
+
+#[test]
+fn a_search_keeps_one_kind_and_a_session_says_it() {
+    let f = recordings();
+    let release = "2026-11-20 10h00 - Revue de release";
+    let sheet = f.0.join(release).join(format!("{release} - fiche.md"));
+    let md = std::fs::read_to_string(&sheet).unwrap();
+    std::fs::write(&sheet, md.replacen("statut:", "nature: session\nstatut:", 1)).unwrap();
+
+    let all = search(&f, &["re", "--json"]).json();
+    let of_kind = |kind: &str| -> Vec<Value> { all["results"].as_array().unwrap().iter().filter(|r| r["kind"] == kind).cloned().collect() };
+    for kind in ["meeting", "session"] {
+        let v = search(&f, &["re", "--kind", kind, "--json"]).json();
+        assert!(!of_kind(kind).is_empty(), "{kind}");
+        assert_eq!(v["results"].as_array().unwrap(), &of_kind(kind));
+        assert_eq!((v["total"].as_u64(), v["recordings"].as_u64()), (Some(of_kind(kind).len() as u64), Some(of_kind(kind).iter().map(|r| r["identifier"].to_string()).collect::<std::collections::BTreeSet<_>>().len() as u64)));
+    }
+    assert!(search(&f, &["recette"]).out.starts_with("2026-11-20-1000 · session · Revue de release\n"));
+    assert!(search(&f, &["bookmarks"]).out.starts_with("2026-11-23-0932 · Démo bookmarks\n"), "a meeting says nothing more");
+    assert_eq!(search(&f, &["recette", "--kind", "meeting"]).out, "No results for \"recette\".\n");
+    let o = search(&f, &["recette", "--kind", "demo"]);
+    assert_eq!((o.code, o.err.as_str()), (2, "greffier: unknown kind: \"demo\" (meeting or session) (see greffier help)\n"));
 }

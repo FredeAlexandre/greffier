@@ -2,7 +2,7 @@
 //! statuses, durations, and their names in JSON; and reading the dates and instants a user or
 //! an agent types.
 
-use greffier_core::{DateTime, Recording, Stage, Status};
+use greffier_core::{DateTime, Kind, Recording, Stage, Status};
 
 use crate::Live;
 
@@ -21,6 +21,23 @@ pub(crate) fn stage_name(e: Stage) -> &'static str {
         Stage::Transcription => "transcription",
         Stage::Review => "review",
         Stage::Summary => "summary",
+    }
+}
+
+/// A kind's name in JSON and on the command line (`--kind`): `meeting`, `session`.
+pub(crate) fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Meeting => "meeting",
+        Kind::Session => "session",
+    }
+}
+
+/// What a line about a recording says of its kind, before its title: "session · ", and nothing for
+/// a meeting, the usual kind.
+pub(crate) fn kind_mark(k: Kind) -> &'static str {
+    match k {
+        Kind::Meeting => "",
+        Kind::Session => "session · ",
     }
 }
 

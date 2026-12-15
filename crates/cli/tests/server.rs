@@ -7,7 +7,7 @@ mod common;
 use std::path::PathBuf;
 
 use common::{Temp, fixtures, long_media, media};
-use greffier_cli::protocol::{Action, Done, LiveStatus, Request, Resolution, Response, Stage};
+use greffier_cli::protocol::{Action, Done, Kind, LiveStatus, Request, Resolution, Response, Stage};
 use greffier_cli::server::{self, Host};
 use greffier_core::{Event, Greffier, RecordingId, PassageStatus, Status};
 
@@ -410,7 +410,7 @@ fn a_refusing_trash_is_said_in_english_with_its_own_message() {
 fn import_adds_the_recording_and_queues_it() {
     let mut h = host();
     let (outside, file) = media();
-    let done = h.ok(Action::Import { files: vec![file.clone()], title: Some(s("Point client")), speakers: Some(2), process: true });
+    let done = h.ok(Action::Import { files: vec![file.clone()], title: Some(s("Point client")), kind: Kind::Meeting, speakers: Some(2), process: true });
     let id = done.recording.clone().expect("identifier");
     let name = done.folder_name.clone().expect("folder");
     assert!(name.ends_with(" - Point client"), "{name}");
@@ -427,7 +427,7 @@ fn import_adds_the_recording_and_queues_it() {
 fn import_without_processing_leaves_it_to_process() {
     let mut h = host();
     let (_outside, file) = media();
-    let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: false });
+    let done = h.ok(Action::Import { files: vec![file], title: None, kind: Kind::Meeting, speakers: None, process: false });
     assert_eq!(done.message, format!("{} · imported", done.recording.clone().unwrap()));
     assert_eq!(h.named(&done.folder_name.unwrap()).status, Status::ToProcess);
     assert!(!h.core.busy());
@@ -439,7 +439,7 @@ fn import_of_a_long_recording_queues_it_at_once_without_a_trim_proposal() {
     // would see from here.
     let mut h = host();
     let (_outside, file) = long_media();
-    let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: true });
+    let done = h.ok(Action::Import { files: vec![file], title: None, kind: Kind::Meeting, speakers: None, process: true });
     assert_eq!(done.message, format!("{} · imported, queued: Transcription", done.recording.clone().unwrap()));
     let m = h.named(&done.folder_name.unwrap());
     assert_eq!(m.status, Status::Pending(greffier_core::Stage::Transcription));
@@ -453,7 +453,7 @@ fn import_of_a_long_recording_without_processing_leaves_it_to_process_untouched(
     // trims it, and processing it from here queues the whole recording.
     let mut h = host();
     let (_outside, file) = long_media();
-    let done = h.ok(Action::Import { files: vec![file], title: None, speakers: None, process: false });
+    let done = h.ok(Action::Import { files: vec![file], title: None, kind: Kind::Meeting, speakers: None, process: false });
     let (id, identifier) = (h.named(done.folder_name.as_deref().unwrap()).id, done.recording.clone().unwrap());
     assert_eq!(done.message, format!("{identifier} · imported"));
     assert_eq!(h.core.trim(id), None);
@@ -463,12 +463,40 @@ fn import_of_a_long_recording_without_processing_leaves_it_to_process_untouched(
 }
 
 #[test]
+fn import_of_a_session_is_one_and_is_called_session_for_want_of_a_title() {
+    let mut h = host();
+    let outside = Temp::new();
+    let file = outside.0.join("média.mp4");
+    std::fs::copy(media().1, &file).unwrap();
+    let import = |title: Option<&str>, kind: Kind| Action::Import { files: vec![file.clone()], title: title.map(s), kind, speakers: None, process: false };
+    for (title, kind, named) in [(None, Kind::Session, "Session"), (None, Kind::Meeting, "Réunion"), (Some("Essai"), Kind::Session, "Essai")] {
+        let done = h.ok(import(title, kind));
+        let m = h.named(&done.folder_name.unwrap());
+        assert_eq!((m.kind, m.title.as_str()), (kind.into(), named));
+    }
+    let wire = greffier_cli::protocol::encode(&Request::Execute(Action::Import { files: vec![PathBuf::from("/a.mp4")], title: None, kind: Kind::Session, speakers: None, process: true }));
+    assert_eq!(wire, "{\"execute\":{\"import\":{\"files\":[\"/a.mp4\"],\"title\":null,\"kind\":\"session\",\"speakers\":null,\"process\":true}}}\n");
+}
+
+#[test]
+fn status_says_the_kind() {
+    let mut h = host();
+    let Response::Status(snapshot) = server::answer(&mut h, Request::Status { recording: Some(s("2026-11-20")) }) else { panic!() };
+    assert_eq!(snapshot.recordings[0].kind, Kind::Meeting);
+    let sheet = h.folder().join(RELEASE).join(format!("{RELEASE} - fiche.md"));
+    let md = std::fs::read_to_string(&sheet).unwrap();
+    std::fs::write(&sheet, md.replacen("statut:", "nature: session\nstatut:", 1)).unwrap();
+    let Response::Status(snapshot) = server::answer(&mut h, Request::Status { recording: Some(s("2026-11-20")) }) else { panic!() };
+    assert_eq!(snapshot.recordings[0].kind, Kind::Session, "edited outside, read again");
+}
+
+#[test]
 fn import_of_something_else_is_refused() {
     let mut h = host();
-    let message = h.refused(Action::Import { files: vec![PathBuf::from("/tmp/notes.txt")], title: None, speakers: None, process: true });
+    let message = h.refused(Action::Import { files: vec![PathBuf::from("/tmp/notes.txt")], title: None, kind: Kind::Meeting, speakers: None, process: true });
     assert_eq!(message, "\"notes.txt\": Greffier imports a medium (video or audio), a transcription (.vtt, .srt, .json) and a summary (.md).");
     let (_outside, file) = media();
-    let empty = h.refused(Action::Import { files: vec![file], title: Some(s(" ")), speakers: None, process: true });
+    let empty = h.refused(Action::Import { files: vec![file], title: Some(s(" ")), kind: Kind::Meeting, speakers: None, process: true });
     assert_eq!(empty, "the title is empty");
 }
 

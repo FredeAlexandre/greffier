@@ -117,6 +117,8 @@ fn usage_errors_exit_with_2() {
         (&["list", "extra"], "extra argument: \"extra\""),
         (&["list", "--limit"], "--limit needs a value"),
         (&["list", "--limit", "zero"], "--limit needs a number"),
+        (&["list", "--kind", "reunion"], "unknown kind: \"reunion\" (meeting or session)"),
+        (&["list", "--kind"], "--kind needs a value"),
         (&["list", "--date", "20/11/2026"], "invalid date: \"20/11/2026\" (YYYY-MM-DD or YYYY-MM)"),
         (&["show"], "missing the recording"),
         (&["show", "2026-11-20", "--summary", "--sheet"], "one view at a time: --summary or --sheet"),
@@ -188,7 +190,7 @@ fn list_in_json_uses_the_glossary_s_english_terms() {
     assert_eq!(all.len(), 6);
     let failed = &all[2];
     let keys: Vec<&str> = failed.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut expected = ["identifier", "folder", "title", "date", "start", "duration", "duration_text", "status", "stage", "completed_stage", "error", "to_check", "pinned"];
+    let mut expected = ["identifier", "folder", "title", "date", "start", "duration", "duration_text", "status", "stage", "completed_stage", "error", "to_check", "pinned", "kind"];
     expected.sort_unstable();
     assert_eq!(keys, expected);
     assert_eq!(failed["identifier"], "2026-11-21-0939");
@@ -203,12 +205,70 @@ fn list_in_json_uses_the_glossary_s_english_terms() {
     assert_eq!(failed["error"], "La CLI claude a échoué.", "the failure's message, as the sheet keeps it");
     assert_eq!(failed["to_check"], 0);
     assert_eq!(failed["pinned"], false, "absent from the sheet: not pinned");
+    assert!(all.iter().all(|m| m["kind"] == "meeting"), "absent from the sheet: a meeting");
     assert_eq!(failed["folder"], f.0.join("2026-11-21 09h39 - Point d'équipe").to_string_lossy().as_ref());
     let statuses: Vec<&str> = all.iter().map(|m| m["status"].as_str().unwrap()).collect();
     assert_eq!(statuses, ["recording_interrupted", "queued", "failed", "done", "to_process", "to_process"]);
     let done = &all[3];
     assert_eq!((done["stage"].is_null(), done["error"].is_null(), done["to_check"].as_u64(), done["completed_stage"].as_str()), (true, true, Some(1), Some("summary")));
     assert_eq!(greffier(&f, &["list", "--date", "2025-01-01", "--json"]).out, "[]\n");
+}
+
+/// Writes `line` into the release's sheet, as the user would in an editor.
+fn write_in_sheet(f: &Folder, line: &str) {
+    let sheet = f.0.join(RELEASE).join(format!("{RELEASE} - fiche.md"));
+    let md = std::fs::read_to_string(&sheet).unwrap();
+    std::fs::write(&sheet, md.replacen("statut:", &format!("{line}\nstatut:"), 1)).unwrap();
+}
+
+#[test]
+fn a_session_is_listed_and_filtered_as_one() {
+    let f = recordings();
+    let meetings = greffier(&f, &["list"]).out;
+    assert_eq!(greffier(&f, &["list", "--kind", "meeting"]).out, meetings, "all meetings: the same lines");
+    assert_eq!(greffier(&f, &["list", "--kind", "session"]).out, "No recordings.\n");
+
+    write_in_sheet(&f, "nature: session");
+    let line = "2026-11-20-1000 · 0:00:12 · done, 1 to check · session · Revue de release\n";
+    assert_eq!(greffier(&f, &["list", "--kind", "session"]).out, line);
+    assert_eq!(greffier(&f, &["list"]).out, meetings.replace("2026-11-20-1000 · 0:00:12 · done, 1 to check · Revue de release\n", line), "only the session says its kind");
+    assert_eq!(greffier(&f, &["list", "--kind=meeting"]).out, meetings.replace("2026-11-20-1000 · 0:00:12 · done, 1 to check · Revue de release\n", ""));
+    assert_eq!(greffier(&f, &["list", "--kind", "session", "--limit", "1"]).out, line, "the limit counts what the kind keeps");
+    let v = greffier(&f, &["list", "--kind", "session", "--json"]).json();
+    assert_eq!((v.as_array().unwrap().len(), v[0]["kind"].as_str()), (1, Some("session")));
+
+    assert!(greffier(&f, &["show", "2026-11-20"]).out.starts_with("2026-11-20-1000 · Revue de release\n2026-11-20 10:00 · 0:00:12 · done, 1 to check · session\n"));
+    assert!(greffier(&f, &["status", "2026-11-20"]).out.starts_with("2026-11-20-1000 · Revue de release\nKind: session\nStatus: "));
+    for command in ["show", "status"] {
+        assert_eq!(greffier(&f, &[command, "2026-11-20", "--json"]).json()["kind"], "session");
+        assert_eq!(greffier(&f, &[command, "2026-11-19", "--json"]).json()["kind"], "meeting");
+    }
+}
+
+#[test]
+fn status_marks_the_sessions_not_done() {
+    let f = recordings();
+    let before = greffier(&f, &["status"]).out;
+    let folder = RecordingsFolder::new(&f.0);
+    let mut m = folder.read("2026-11-21 09h39 - Rétro", 0).unwrap();
+    m.kind = greffier_core::Kind::Session;
+    folder.write(&m).unwrap();
+    assert_eq!(greffier(&f, &["status"]).out, before.replace("queued · Rétro", "queued · session · Rétro"));
+    let v = greffier(&f, &["status", "--json"]).json();
+    let sessions: Vec<_> = v.as_array().unwrap().iter().filter(|m| m["kind"] == "session").map(|m| m["title"].as_str().unwrap()).collect();
+    assert_eq!(sessions, ["Rétro"]);
+}
+
+#[test]
+fn a_kind_the_sheet_misspells_is_shown_and_counts_as_a_meeting() {
+    let f = recordings();
+    assert!(!greffier(&f, &["show", "2026-11-20", "--json"]).out.contains("unread_kind"), "only when there is one");
+    write_in_sheet(&f, "nature: sesion");
+    assert!(greffier(&f, &["list", "--kind", "meeting"]).out.contains("2026-11-20-1000"));
+    let o = greffier(&f, &["show", "2026-11-20"]);
+    assert!(o.out.contains("\nKind not read: \"sesion\" (the sheet's nature is reunion or session; counted as a meeting)\n"), "{}", o.out);
+    let v = greffier(&f, &["show", "2026-11-20", "--json"]).json();
+    assert_eq!((v["kind"].as_str(), v["unread_kind"].as_str()), (Some("meeting"), Some("sesion")));
 }
 
 // --- show ---
