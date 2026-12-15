@@ -435,8 +435,14 @@ fn info(s: &App, m: &Recording, k: &Kit) -> El {
         .child(row().gap(6.0).center_y().child(glyph(&ui::FOLDER, 13.0, k.c.icon_muted)).child(text(folder).font(k.ty.small).color(k.c.text_muted).truncate_middle().min_w(0.0)));
     for role in Role::ALL {
         let present = m.files.contains(&role);
-        let name = format!("{} {} - {}", if present { "·" } else { "–" }, m.folder_name, role.suffix());
+        // A file that could not be renamed yet shows under the name it has (ADR 0008).
+        let suffix = m.old_files.iter().find(|f| f.role == role && f.read).map_or(role.suffix(), |f| f.suffix.as_str());
+        let name = format!("{} {} - {suffix}", if present { "·" } else { "–" }, m.folder_name);
         files = files.child(text(name).font(k.ty.small).color(if present { k.c.text_muted } else { k.c.text_faint.alpha(0.5) }).truncate_middle().min_w(0.0).pl(20.0));
+    }
+    // Next to a file under the current name, one under the old name is neither read nor touched: say so.
+    for (i, f) in m.old_files.iter().filter(|f| !f.read).enumerate() {
+        files = files.child(text(format!("Pas lu (ancien nom) : {} - {}", m.folder_name, f.suffix)).font(k.ty.small).color(k.c.text_base).truncate_middle().min_w(0.0).pl(20.0).key(format!("unread{i}")));
     }
     let mut marks = card(k).w(0.0).grow(1.0).min_w(320.0).child(heading(k, "Repères"));
     if m.markers.is_empty() {

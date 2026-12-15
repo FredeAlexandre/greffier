@@ -17,7 +17,7 @@ use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Word, Settings
 
 /// The fixtures' video (12 s).
 fn video() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - média.mp4")
 }
 
 /// The bench adapters, with this transcriber and without diarization.

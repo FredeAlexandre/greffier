@@ -155,8 +155,8 @@ fn a_recording_is_named_by_identifier_folder_name_or_date() {
 fn add_behind_the_core(h: &TestHost, folder_name: &str) {
     let dir = h.folder().join(folder_name);
     std::fs::create_dir_all(&dir).unwrap();
-    let media = h.folder().join("2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4");
-    std::fs::copy(media, dir.join(format!("{folder_name} - enregistrement.mp4"))).unwrap();
+    let media = h.folder().join("2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - média.mp4");
+    std::fs::copy(media, dir.join(format!("{folder_name} - média.mp4"))).unwrap();
 }
 
 #[test]

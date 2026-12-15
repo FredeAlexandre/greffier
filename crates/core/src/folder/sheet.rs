@@ -1,4 +1,4 @@
-//! The sheet (`… - réunion.md`): a recording's entry file, written by Greffier alone.
+//! The sheet (`… - fiche.md`): a recording's entry file, written by Greffier alone.
 //!
 //! ```markdown
 //! ---
@@ -28,7 +28,7 @@
 //! reperes:
 //!   - instant: "0:05:12"
 //!     libelle: "Repère 1"
-//! sessions:                     # the agent sessions' ids
+//! sessions_claude:              # the agent sessions' ids (`sessions` before ADR 0008)
 //!   relecture: "…"
 //!   bilan: "…"
 //! nouvelle: true                # the summary has not been opened yet
@@ -177,7 +177,7 @@ impl Sheet {
     }
 
     /// The sheet's file, for the folder `folder_name`. `media` is the media's role and
-    /// extension as on disk (`enregistrement.mp4`, or `enregistrement.wav` for an imported audio
+    /// extension as on disk (`média.mp4`, or `média.wav` for an imported audio
     /// file that stayed as is), so that its link leads to a file that exists.
     pub fn markdown(&self, folder_name: &str, media: &str) -> String {
         let mut y = String::from("---\n");
@@ -244,7 +244,7 @@ impl Sheet {
             }
         }
         if self.agent_sessions != AgentSessions::default() {
-            y.push_str("sessions:\n");
+            y.push_str("sessions_claude:\n");
             for (key, s) in [("relecture", &self.agent_sessions.review), ("bilan", &self.agent_sessions.summary)] {
                 if let Some(s) = s {
                     y.push_str(&format!("  {key}: {}\n", c_string(s)));
@@ -274,7 +274,7 @@ impl Sheet {
             ("Bilan", Role::Summary),
             ("Transcription", Role::ReadableTranscription),
             ("Transcription structurée", Role::StructuredTranscription),
-            ("Enregistrement", Role::Media),
+            ("Média", Role::Media),
         ] {
             let suffix = if role == Role::Media { media } else { role.suffix() };
             y.push_str(&format!("- [{label}](<{folder_name} - {suffix}>)\n"));
@@ -335,7 +335,9 @@ impl Sheet {
                     .collect()
             })
             .unwrap_or_default();
-        let session = |key: &str| root.get("sessions").and_then(|s| s.get(key)).and_then(yaml::Value::text).map(str::to_string);
+        // `sessions` is the key's name before ADR 0008. With both, the current key wins, and an
+        // id only the old one has is kept.
+        let session = |key: &str| ["sessions_claude", "sessions"].iter().find_map(|s| root.get(s)?.get(key)?.text()).map(str::to_string);
         let (brief, key_actions) = read_body(body);
         Ok(Sheet {
             title: text("titre").unwrap_or("Réunion").to_string(),

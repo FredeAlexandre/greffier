@@ -15,7 +15,7 @@ use greffier_core::fake::{FakeDiarizer, FakeTranscriber};
 use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Word, Recording, Role, Status, SpeakerTurn};
 
 fn video() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - média.mp4")
 }
 
 fn import_media(bench: &mut Bench) -> RecordingId {

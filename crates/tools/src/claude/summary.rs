@@ -145,7 +145,7 @@ mod tests {
             recordings_folder: root.clone(),
             context_folders: vec![PathBuf::from("/Users/odile/Notes")],
             summary_file: f("bilan.md"),
-            sheet: f("réunion.md"),
+            sheet: f("fiche.md"),
             transcription: f("transcription.md"),
             title: "Réunion".into(),
             start: DateTime::new(2026, 11, 21, 14, 2),

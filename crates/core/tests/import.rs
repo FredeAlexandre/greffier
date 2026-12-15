@@ -12,7 +12,7 @@ use greffier_core::{Command, DateTime, Stage, Event, RecordingId, Role, Status};
 
 /// The fixtures' video (12 s).
 fn video() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - enregistrement.mp4")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recordings-folder/2026-11-19 15h30 - Réunion/2026-11-19 15h30 - Réunion - média.mp4")
 }
 
 /// An MP4 whose video starts after a gap, as ffmpeg writes it when the first frame comes after 0
@@ -142,7 +142,7 @@ fn an_mp4_family_media_becomes_the_mp4_media_without_touching_the_original() {
         let r = bench.recording(id);
         let folder = bench.greffier.folder();
         let mp4 = folder.file(&r.folder_name, Role::Media);
-        assert!(mp4.is_file(), "{name}: « … - enregistrement.mp4 »");
+        assert!(mp4.is_file(), "{name}: « … - média.mp4 »");
         assert_eq!(folder.media(&r.folder_name), Some(mp4), "{name}: a single media");
         assert_eq!(r.duration, 12.0);
         assert_eq!(std::fs::read(&original).unwrap(), std::fs::read(video()).unwrap(), "{name}: the original stays as is");
@@ -221,7 +221,7 @@ fn a_media_that_cannot_become_mp4_keeps_its_extension() {
     let id = run_import(&mut bench, import(outside.write("point.mov", "pas vraiment une vidéo")));
     let name = bench.recording(id).folder_name.clone();
     let copy = bench.greffier.folder().media(&name).expect("the imported media");
-    assert_eq!(copy.file_name().and_then(|n| n.to_str()), Some("2026-10-02 09h30 - Point client - enregistrement.mov"));
+    assert_eq!(copy.file_name().and_then(|n| n.to_str()), Some("2026-10-02 09h30 - Point client - média.mov"));
     assert_eq!(std::fs::read_to_string(copy).unwrap(), "pas vraiment une vidéo");
     assert!(!bench.greffier.folder().file(&name, Role::Media).exists(), "no half-written MP4");
 
@@ -436,7 +436,7 @@ fn without_date_in_media_the_date_is_the_modification_date_and_the_title_the_fil
     let id = run_import(&mut bench, Import { start: DateTime::new(2026, 11, 16, 9, 0), title: "Daily".into(), ..proposed });
     let name = bench.recording(id).folder_name.clone();
     assert_eq!(name, "2026-11-16 09h00 - Daily");
-    let copy = bench.greffier.folder().folder(&name).join("2026-11-16 09h00 - Daily - enregistrement.m4a");
+    let copy = bench.greffier.folder().folder(&name).join("2026-11-16 09h00 - Daily - média.m4a");
     assert!(copy.is_file());
     assert_eq!(bench.recording(id).files, [Role::Sheet, Role::Media]);
     bench.execute(Command::Process(id));
@@ -449,6 +449,10 @@ fn a_title_from_a_file_name_drops_the_recordings_folder_date_and_role() {
     let bench = Bench::new();
     let outside = Outside::new(&bench);
     let title = |name: &str| bench.greffier.propose_import(&[outside.write(name, "")]).unwrap().title;
+    assert_eq!(title("2026-11-04 14h33 - Point client - média.mp4"), "Point client");
+    assert_eq!(title("2026-11-04 14h33 - média.mp4"), "Réunion");
+    assert_eq!(title("2026-11-04 14h33 - Point client - me\u{301}dia.mp4"), "Point client", "accents decomposed by macOS");
+    // The names before ADR 0008.
     assert_eq!(title("2026-11-04 14h33 - Point client - enregistrement.mp4"), "Point client");
     assert_eq!(title("2026-11-04 14h33 - enregistrement.mp4"), "Réunion");
     assert_eq!(title("Point client - transcription.m4a"), "Point client");
@@ -510,8 +514,8 @@ fn an_audio_file_kept_as_is_has_its_duration_and_the_sheet_links_to_it() {
     assert_eq!(bench.recording(id).duration, 2.5);
     // The sheet's link leads to the file that exists, `.wav`, not to a missing `.mp4`.
     let sheet = std::fs::read_to_string(bench.greffier.folder().file(&name, Role::Sheet)).unwrap();
-    assert!(sheet.contains(&format!("- [Enregistrement](<{name} - enregistrement.wav>)")), "{sheet}");
-    assert!(!sheet.contains("enregistrement.mp4"), "{sheet}");
+    assert!(sheet.contains(&format!("- [Média](<{name} - média.wav>)")), "{sheet}");
+    assert!(!sheet.contains("média.mp4"), "{sheet}");
 
     bench.reopen();
     assert_eq!(bench.named_recording(&name).duration, 2.5, "read back from the sheet");

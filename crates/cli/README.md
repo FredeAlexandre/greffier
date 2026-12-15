@@ -87,6 +87,11 @@ Actions: 2
 Next: --summary for the full summary, --transcription --from h:mm:ss --to h:mm:ss for what was said.
 ```
 
+A recording from before ADR 0008 may still have a `… - réunion.md` and a `… - enregistrement.mp4`
+for its `… - fiche.md` and `… - média.mp4`: the command line reads both names alike and leaves the
+renaming to the Greffier process. With both in the folder, the current name is read, and a line
+says which file is not: `Not read: … - réunion.md (old name; the file under the current name is read)`.
+
 Views: `--summary` (the file without its front matter), `--sheet` (the file as is),
 `--transcription [--from T] [--to T] [--numbers]` (`[h:mm:ss] Name: text`), `--speakers`
 (`index · label · name · speaking time · share`), `--actions` (the summary's checkboxes,
@@ -183,6 +188,7 @@ from 1), `progress` (0 to 1) and `time_remaining` (seconds), `null` while read f
 **`show <recording>`**: a recording plus `speakers` (see below) and the summary's outline, each
 `null` until there is a summary: `brief` (the brief's first paragraph), `topics` (`start`,
 `timestamp`, `title`), `decisions` (`start`, `timestamp`, `text`) and `actions` (how many).
+`unread_files`, only if there are any: the files under an old name (below) that are not read.
 Views, each with `identifier`:
 
 - `--summary`: `summary`; `--sheet`: `sheet` (the file as is).

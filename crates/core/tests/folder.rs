@@ -159,7 +159,7 @@ propositions:
 reperes:
   - instant: "0:00:02"
     libelle: "Repère 1"
-sessions:
+sessions_claude:
   bilan: "session-bilan"
 nouvelle: true
 ---
@@ -178,7 +178,7 @@ Alexandre salue l'équipe.
 - [Bilan](<2026-11-21 14h02 - Point d'équipe - démo - bilan.md>)
 - [Transcription](<2026-11-21 14h02 - Point d'équipe - démo - transcription.md>)
 - [Transcription structurée](<2026-11-21 14h02 - Point d'équipe - démo - transcription.json>)
-- [Enregistrement](<2026-11-21 14h02 - Point d'équipe - démo - enregistrement.mp4>)
+- [Média](<2026-11-21 14h02 - Point d'équipe - démo - média.mp4>)
 "#
     );
 }

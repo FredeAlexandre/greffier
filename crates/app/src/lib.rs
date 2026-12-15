@@ -422,10 +422,16 @@ impl App {
         self.open(id);
         self.seek(t);
     }
+    /// Closes the player, then tells the core that nothing plays the media any more: files that
+    /// still bear their old names may then be renamed.
+    fn close_video(&mut self) {
+        self.video = None;
+        self.core.media_closed();
+    }
     /// Opens the recording's media, sound on, if there is one. A media without a picture
     /// (an imported `.wav`, `.mp3`, `.m4a`…) plays as audio: the video player would fail on it.
     fn load_video(&mut self, id: RecordingId) {
-        self.video = None;
+        self.close_video();
         let Some(m) = self.core.recording(id) else { return };
         if !m.files.contains(&Role::Media) {
             return;
@@ -866,7 +872,7 @@ impl App {
     /// The recording no longer exists (deleted in or outside the app): leave its page.
     fn forget(&mut self, id: RecordingId) {
         if self.video.as_ref().is_some_and(|(v, _)| *v == id) {
-            self.video = None;
+            self.close_video();
         }
         if self.page == Page::Recording(id) {
             self.page = Page::Overview;
@@ -1177,7 +1183,7 @@ fn poll(s: &mut App, clock: f64, tx: &mut Tx) -> bool {
     }
     // The video only plays on its recording's page.
     if s.video.is_some() && s.player().is_none() {
-        s.video = None;
+        s.close_video();
         s.playing = false;
     }
     if let Some(p) = s.player() {
@@ -1691,7 +1697,7 @@ fn scene_import(s: &mut App) {
     let _ = std::fs::create_dir_all(&dir);
     let media = dir.join("Point banc de test.mp4");
     let transcription = dir.join("Point banc de test.json");
-    let _ = std::fs::copy(fixture.join("2026-11-18 09h15 - Réunion - enregistrement.mp4"), &media);
+    let _ = std::fs::copy(fixture.join("2026-11-18 09h15 - Réunion - média.mp4"), &media);
     let _ = std::fs::copy(fixture.join("2026-11-18 09h15 - Réunion - transcription.json"), &transcription);
     s.propose_import(&[media, transcription]);
     // The copied file's date changes at each render: pin it.

@@ -62,23 +62,25 @@ be shared on its own without being renamed:
 ```
 <recordings folder>/
 └── 2026-11-19 09h32 - Revue de release/
-    ├── 2026-11-19 09h32 - Revue de release - réunion.md
+    ├── 2026-11-19 09h32 - Revue de release - fiche.md
     ├── 2026-11-19 09h32 - Revue de release - bilan.md
     ├── 2026-11-19 09h32 - Revue de release - transcription.md
     ├── 2026-11-19 09h32 - Revue de release - transcription.json
-    └── 2026-11-19 09h32 - Revue de release - enregistrement.mp4
+    └── 2026-11-19 09h32 - Revue de release - média.mp4
 ```
 
 | File | Author | Content |
 |---|---|---|
-| `réunion.md` (the **sheet**) | Greffier | Front matter: title, date, start, duration, status, speaker count, speaker names (`SPEAKER_00 → Name`), markers, Claude sessions. Body: brief, 3 main actions, links to the other files. |
+| `fiche.md` (the **sheet**) | Greffier | Front matter: title, date, start, duration, status, speaker count, speaker names (`SPEAKER_00 → Name`), markers, Claude sessions. Body: brief, 3 main actions, links to the other files. |
 | `bilan.md` (the summary) | the Claude agent | The summary, never rewritten by Greffier. |
 | `transcription.md` | Greffier | Timestamped utterances with the speakers' **names**; passages to check marked. |
 | `transcription.json` | Greffier | Words, timestamps, confidences, speakers, raw transcription from before the review, review log, passages to check. |
-| `enregistrement.mp4` (the **media**) | Greffier | H.264 video and 3 audio tracks (mix, microphone only, Mac audio only). |
+| `média.mp4` (the **media**) | Greffier | H.264 video and 3 audio tracks (mix, microphone only, Mac audio only). |
 
 - Before the summary, the title is "Réunion". When the title changes, Greffier renames the folder
   and all its files and updates the links between them; forbidden characters become dashes.
+- A recording from before ADR 0008 has a `réunion.md` and an `enregistrement.mp4`: Greffier reads them,
+  and renames them when it loads the recording.
 - Nothing else at the root of the recordings folder: no index, no README.
 - Greffier only keeps a rebuildable cache (search) in `~/Library/Application Support/Greffier/`.
   It watches the folder: a file changed by the user or an agent is reloaded, a folder deleted in

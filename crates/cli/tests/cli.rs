@@ -340,7 +340,7 @@ fn show_summary_and_sheet_give_the_files() {
     let o = greffier(&f, &["show", "2026-11-20-1000", "--summary"]);
     assert_eq!(o.out, std::fs::read_to_string(f.0.join(RELEASE).join(format!("{RELEASE} - bilan.md"))).unwrap());
     let o = greffier(&f, &["show", "--sheet", "2026-11-20-1000"]);
-    assert_eq!(o.out, std::fs::read_to_string(f.0.join(RELEASE).join(format!("{RELEASE} - réunion.md"))).unwrap());
+    assert_eq!(o.out, std::fs::read_to_string(f.0.join(RELEASE).join(format!("{RELEASE} - fiche.md"))).unwrap());
     let o = greffier(&f, &["show", "2026-11-21-0939", "--summary"]);
     assert_eq!((o.code, o.err.as_str()), (1, "greffier: no summary yet for 2026-11-21-0939 (completed stage: Transcription)\n"));
     let o = greffier(&f, &["show", "2026-11-19", "--sheet"]);
@@ -555,4 +555,57 @@ fn reading_writes_nothing() {
         assert_eq!(greffier(&f, args).code, 0, "{args:?}");
     }
     assert_eq!(snapshot(&f.0), before);
+}
+
+/// The recordings as Greffier wrote them before ADR 0008: `… - réunion.md`, `… - enregistrement.mp4`
+/// and the sheet's `sessions:` key.
+fn old_recordings() -> Folder {
+    let f = recordings();
+    for folder in std::fs::read_dir(&f.0).unwrap().flatten().filter(|d| d.path().is_dir()) {
+        for file in std::fs::read_dir(folder.path()).unwrap().flatten() {
+            let (path, name) = (file.path(), file.file_name().into_string().unwrap());
+            if name.ends_with(" - fiche.md") {
+                let md = std::fs::read_to_string(&path).unwrap();
+                std::fs::write(&path, md.replace("\nsessions_claude:", "\nsessions:").replace(" - média.mp4", " - enregistrement.mp4")).unwrap();
+            }
+            std::fs::rename(&path, path.with_file_name(name.replace(" - fiche.md", " - réunion.md").replace(" - média.mp4", " - enregistrement.mp4"))).unwrap();
+        }
+    }
+    f
+}
+
+#[test]
+fn recordings_under_their_old_names_read_the_same_and_are_not_converted() {
+    let (current, old) = (recordings(), old_recordings());
+    let before = snapshot(&old.0);
+    let root = |f: &Folder| f.0.to_string_lossy().into_owned();
+    for args in [
+        &["list"][..],
+        &["list", "--json"],
+        &["show", "2026-11-20-1000"],
+        &["show", "2026-11-20-1000", "--json"],
+        &["show", "2026-11-20-1000", "--transcription"],
+        &["show", "2026-11-19"],
+        &["search", "support"],
+        &["status"],
+    ] {
+        let (a, b) = (greffier(&current, args), greffier(&old, args));
+        assert_eq!(b.code, 0, "{args:?}: {}", b.err);
+        assert_eq!(b.out.replace(&root(&old), ""), a.out.replace(&root(&current), ""), "{args:?}");
+    }
+    let o = greffier(&old, &["show", "2026-11-20-1000", "--sheet"]);
+    assert_eq!(o.out, std::fs::read_to_string(old.0.join(RELEASE).join(format!("{RELEASE} - réunion.md"))).unwrap(), "the file as is");
+    assert_eq!(snapshot(&old.0), before, "the command line converts nothing (ADR 0006)");
+}
+
+#[test]
+fn show_says_which_file_under_an_old_name_is_not_read() {
+    let f = recordings();
+    let unread = format!("{RELEASE} - réunion.md");
+    std::fs::write(f.0.join(RELEASE).join(&unread), "---\ntitre: \"Autre\"\ndate: 2026-11-20\n---\n").unwrap();
+    let o = greffier(&f, &["show", "2026-11-20-1000"]);
+    assert!(o.out.starts_with("2026-11-20-1000 · Revue de release\n"), "{}", o.out);
+    assert!(o.out.contains(&format!("\nNot read: {unread} (old name; the file under the current name is read)\n")), "{}", o.out);
+    assert_eq!(greffier(&f, &["show", "2026-11-20-1000", "--json"]).json()["unread_files"], serde_json::json!([unread]));
+    assert!(greffier(&f, &["show", "2026-11-19", "--json"]).json().get("unread_files").is_none());
 }

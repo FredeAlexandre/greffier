@@ -30,7 +30,7 @@ fn deleting_sends_the_folder_to_the_trash() {
     // The whole folder is in the trash, media and summary included.
     let trashed = trash.folder().join(RELEASE);
     assert!(trashed.join(format!("{RELEASE} - bilan.md")).is_file());
-    assert!(trashed.join(format!("{RELEASE} - enregistrement.mp4")).is_file());
+    assert!(trashed.join(format!("{RELEASE} - média.mp4")).is_file());
     assert!(bench.greffier.search("prévient").is_empty());
 
     // Nothing comes back: neither on folder rescan nor on the next launch.

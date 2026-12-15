@@ -96,6 +96,9 @@ struct ShowJson {
     decisions: Option<Vec<MomentJson>>,
     /// The number of actions: the summary's checkboxes, as `--actions` numbers them.
     actions: Option<usize>,
+    /// Files left under their old name next to the one read ([`unread_files`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unread_files: Vec<String>,
 }
 
 /// A topic (`title`) or a decision (`text`) of the summary, at its moment.
@@ -161,6 +164,7 @@ fn default(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> 
             topics: outline.as_ref().map(|o| o.topics.iter().map(|t| moment(t.start, Some(t.title.clone()), None)).collect()),
             decisions: outline.as_ref().map(|o| o.decisions.iter().map(|d| moment(d.instant, None, Some(d.text.clone()))).collect()),
             actions: outline.as_ref().map(|o| o.actions),
+            unread_files: unread_files(m),
         }));
     }
     let mut s = format!("{} · {}\n{} · {} · {}\n", e.identifier, m.title, text::start(m.start), playback_timestamp(m.duration), text::status(m, e.live.as_ref()));
@@ -174,6 +178,9 @@ fn default(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> 
         s += &format!("Speakers: {}\n", names.join(", "));
     }
     s += &format!("Folder: {}\n", reading.folder.folder(&m.folder_name).display());
+    for file in unread_files(m) {
+        s += &format!("Not read: {file} (old name; the file under the current name is read)\n");
+    }
     match outline {
         Some(outline) => s += &outline.text(),
         None => {
@@ -184,6 +191,12 @@ fn default(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> 
         }
     }
     Ok(s)
+}
+
+/// The recording's files under an old name (`… - réunion.md`, `… - enregistrement.mp4`) that
+/// Greffier leaves aside, because one under the current name is there too.
+fn unread_files(m: &Recording) -> Vec<String> {
+    m.old_files.iter().filter(|f| !f.read).map(|f| format!("{} - {}", m.folder_name, f.suffix)).collect()
 }
 
 fn summary(e: &Entry, json: bool) -> Result<String, Failure> {
@@ -199,7 +212,7 @@ fn sheet(reading: &Reading, e: &Entry, json: bool) -> Result<String, Failure> {
     if !e.recording.files.contains(&Role::Sheet) {
         return Err(missing());
     }
-    let s = std::fs::read_to_string(reading.folder.file(&e.recording.folder_name, Role::Sheet)).map_err(|_| missing())?;
+    let s = std::fs::read_to_string(reading.folder.on_disk(&e.recording.folder_name, Role::Sheet)).map_err(|_| missing())?;
     if json {
         return Ok(crate::json(&serde_json::json!({ "identifier": e.identifier, "sheet": s })));
     }

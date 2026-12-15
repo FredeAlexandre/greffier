@@ -151,7 +151,7 @@ fn placed_markers_are_kept_in_the_sheet_and_read_back_on_next_launch() {
     let id = bench.finish_capture();
     let name = bench.recording(id).folder_name.clone();
 
-    let sheet = bench.read(&bench.folder.join(format!("{name}/{name} - réunion.md")));
+    let sheet = bench.read(&bench.folder.join(format!("{name}/{name} - fiche.md")));
     assert!(sheet.contains("reperes:\n  - instant: \"0:05:12\"\n    libelle: \"Repère 1\"\n  - instant: \"0:05:22.5\"\n    libelle: \"Repère 2\"\n"), "{sheet}");
 
     bench.reopen();

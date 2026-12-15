@@ -4,12 +4,13 @@
 //! This module names the folders and files, and reads everything that exists, including
 //! incomplete recordings (a media alone, a media and its transcription…).
 //! File fingerprints (`watch`) tell what changed outside the app; `renaming` follows the
-//! title. A deleted recording goes whole to the Mac's trash (`Trash` adapter, see
+//! title; `old_names` reads and converts the names files had before ADR 0008. A deleted recording goes whole to the Mac's trash (`Trash` adapter, see
 //! `Greffier::delete`).
 
 pub mod sheet;
 pub(crate) mod import;
 pub(crate) mod mp4;
+mod old_names;
 mod renaming;
 pub mod watch;
 pub mod transcription;
@@ -29,6 +30,7 @@ use std::path::{Path, PathBuf};
 use crate::recording::{Stage, RecordingId, Recording, Status};
 use sheet::Sheet;
 use transcription::StructuredTranscription;
+pub use old_names::OldFile;
 pub use import::{FileKind, Import, ImportError, MEDIA_EXTENSIONS};
 use crate::time::DateTime;
 
@@ -47,11 +49,11 @@ impl Role {
 
     pub fn suffix(self) -> &'static str {
         match self {
-            Role::Sheet => "réunion.md",
+            Role::Sheet => "fiche.md",
             Role::Summary => "bilan.md",
             Role::ReadableTranscription => "transcription.md",
             Role::StructuredTranscription => "transcription.json",
-            Role::Media => "enregistrement.mp4",
+            Role::Media => "média.mp4",
         }
     }
 }
@@ -104,9 +106,27 @@ impl RecordingsFolder {
         self.root.join(name)
     }
 
-    /// A recording's file: `<name>/<name> - <role>`.
+    /// A recording's file, under its current name: `<name>/<name> - <role>`. To read a file that may
+    /// still bear its old name, see [`RecordingsFolder::on_disk`] and [`RecordingsFolder::media`].
     pub fn file(&self, name: &str, role: Role) -> PathBuf {
-        self.folder(name).join(format!("{name} - {}", role.suffix()))
+        self.suffixed(name, role.suffix())
+    }
+
+    fn suffixed(&self, name: &str, suffix: &str) -> PathBuf {
+        self.folder(name).join(format!("{name} - {suffix}"))
+    }
+
+    /// A recording's file where it is on disk: under its current name, otherwise under the name it
+    /// had before ADR 0008 if it still bears it. A file that does not exist is where Greffier would
+    /// write it. The media may also have another extension: see [`RecordingsFolder::media`].
+    pub fn on_disk(&self, name: &str, role: Role) -> PathBuf {
+        let current = self.file(name, role);
+        let old = match role {
+            Role::Sheet => self.old_sheet(name),
+            Role::Media => return self.media(name).unwrap_or(current),
+            _ => return current,
+        };
+        if !current.is_file() && old.is_file() { old } else { current }
     }
 
     /// Creates a recording's folder if it does not exist.
@@ -136,22 +156,27 @@ impl RecordingsFolder {
 
     /// The files present in a recording's folder.
     pub fn present_roles(&self, name: &str) -> Vec<Role> {
-        Role::ALL.into_iter().filter(|r| if *r == Role::Media { self.media(name).is_some() } else { self.file(name, *r).is_file() }).collect()
+        Role::ALL.into_iter().filter(|r| if *r == Role::Media { self.media(name).is_some() } else { self.on_disk(name, *r).is_file() }).collect()
     }
 
-    /// A recording's media as it is on disk: `… - enregistrement.mp4`, or another imported
-    /// media file that keeps its extension (`… - enregistrement.m4a`).
+    /// A recording's media as it is on disk: `… - média.mp4`, or another imported
+    /// media file that keeps its extension (`… - média.m4a`); otherwise the same under the name
+    /// it had before ADR 0008 (`… - enregistrement.mp4`).
     pub fn media(&self, name: &str) -> Option<PathBuf> {
-        let mp4 = self.file(name, Role::Media);
-        if mp4.is_file() {
-            return Some(mp4);
-        }
-        MEDIA_EXTENSIONS.iter().map(|e| self.media_file(name, e)).find(|f| f.is_file())
+        // `mp4` comes first in the extensions.
+        let current = MEDIA_EXTENSIONS.iter().map(|e| self.media_file(name, e));
+        let old = MEDIA_EXTENSIONS.iter().map(|e| self.old_media_file(name, e));
+        current.chain(old).find(|f| f.is_file())
     }
 
-    /// `<name>/<name> - enregistrement.<extension>`.
+    /// The recording's media if it is an MP4, the only one Greffier trims.
+    pub(crate) fn mp4_media(&self, name: &str) -> Option<PathBuf> {
+        self.media(name).filter(|f| import::extension(f) == "mp4")
+    }
+
+    /// `<name>/<name> - média.<extension>`.
     pub fn media_file(&self, name: &str, extension: &str) -> PathBuf {
-        self.folder(name).join(format!("{name} - enregistrement.{extension}"))
+        self.suffixed(name, &format!("média.{extension}"))
     }
 
     /// All the recordings in the folder, most recent first, numbered from `first_id`.
@@ -172,7 +197,7 @@ impl RecordingsFolder {
     pub fn read(&self, name: &str, id: RecordingId) -> Option<Recording> {
         let (start, title) = read_folder_name(name)?;
         let files = self.present_roles(name);
-        let read = |role: Role| if files.contains(&role) { std::fs::read_to_string(self.file(name, role)).ok() } else { None };
+        let read = |role: Role| if files.contains(&role) { std::fs::read_to_string(self.on_disk(name, role)).ok() } else { None };
         let mut r = Recording::new(id, name.to_string(), start, 0.0);
         r.title = title;
         let mut done = None;
@@ -206,6 +231,7 @@ impl RecordingsFolder {
             r.duration = video.or_else(|| r.utterances.iter().map(|x| x.end).reduce(f64::max)).unwrap_or(0.0);
         }
         r.files = files;
+        r.old_files = self.old_files(name);
         Some(r)
     }
 
@@ -221,8 +247,10 @@ impl RecordingsFolder {
         let name = &r.folder_name;
         let folder = self.folder(name);
         std::fs::create_dir_all(&folder).map_err(|e| format!("{} : {e}", folder.display()))?;
-        let media = self.media(name).map_or_else(|| Role::Media.suffix().to_string(), |f| format!("enregistrement.{}", import::extension(&f)));
-        write_atomically(&self.file(name, Role::Sheet), &Sheet::from_recording(r).markdown(name, &media))?;
+        // As on disk: a recording not converted yet keeps its old names, links included.
+        let media = self.on_disk(name, Role::Media);
+        let media = media.file_name().and_then(|f| f.to_str()).and_then(|f| f.strip_prefix(name)?.strip_prefix(" - ")).unwrap_or(Role::Media.suffix());
+        write_atomically(&self.on_disk(name, Role::Sheet), &Sheet::from_recording(r).markdown(name, media))?;
         if r.completed_stage.is_some() || !r.utterances.is_empty() {
             write_atomically(&self.file(name, Role::StructuredTranscription), &StructuredTranscription::from_recording(r).json())?;
             write_atomically(&self.file(name, Role::ReadableTranscription), &transcription::readable_transcription(r))?;
