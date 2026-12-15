@@ -4,8 +4,8 @@
 //! This module names the folders and files, and reads everything that exists, including
 //! incomplete recordings (a media alone, a media and its transcription…).
 //! File fingerprints (`watch`) tell what changed outside the app; `renaming` follows the
-//! title; `old_names` reads and converts the names files had before ADR 0008. A deleted recording goes whole to the Mac's trash (`Trash` adapter, see
-//! `Greffier::delete`).
+//! title; `old_names` reads and converts the names files had before ADR 0008. A deleted
+//! recording goes whole to the Mac's trash (`Trash` adapter, see `Greffier::delete`).
 
 pub mod sheet;
 pub(crate) mod import;
@@ -156,7 +156,7 @@ impl RecordingsFolder {
 
     /// The files present in a recording's folder.
     pub fn present_roles(&self, name: &str) -> Vec<Role> {
-        Role::ALL.into_iter().filter(|r| if *r == Role::Media { self.media(name).is_some() } else { self.on_disk(name, *r).is_file() }).collect()
+        Role::ALL.into_iter().filter(|r| self.on_disk(name, *r).is_file()).collect()
     }
 
     /// A recording's media as it is on disk: `… - média.mp4`, or another imported
